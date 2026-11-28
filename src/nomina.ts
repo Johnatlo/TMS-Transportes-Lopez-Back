@@ -47,6 +47,7 @@ import {
   producidoPorConductor,
   validarUpcs,
 } from "./calculoNomina";
+import { entraAlProducido, periodoConductores } from "./calculoConductores";
 import type { CalculoLinea, EntradaLinea, ParametrosNomina, ProducidoConductor, UpcBeneficiario, ViajeProducido } from "./calculoNomina";
 import { gastos, EMPRESAS } from "./gastos";
 import { conductores } from "./conductores";
@@ -129,6 +130,25 @@ export interface LineaNomina {
   repartoManual: boolean;
   /** Lo que va al gasto: al reparto del empleado (general) y a su vehiculo (UPC). */
   gasto: { general: number; upc: number; total: number };
+  /**
+   * Conductor ya liquidado en Cuentas conductores > Liquidacion: su linea
+   * queda con los valores de esa liquidacion (no se edita) y su costo ya se
+   * cargo a los vehiculos desde alla. null si aun no se liquida.
+   */
+  liquidada: LineaLiquidada | null;
+}
+
+/** La liquidacion del conductor que se refleja en su linea de nomina. */
+export interface LineaLiquidada {
+  fechaPago: string;
+  /** Lo que se le pago (neto + cuentas de viaje - prestamos). */
+  totalPagado: number;
+  neto: number;
+  producido: number;
+  integro: number;
+  viajes: number;
+  /** Lo que se cargo a los vehiculos al liquidarlo; null si no se cargo nada alla (se carga al aprobar la nomina). */
+  costo: number | null;
 }
 
 /** Una nomina con sus lineas y totales. */
@@ -448,6 +468,8 @@ export const nomina = {
     const empleados = new Map((await this.empleados()).map((e) => [e.id, e]));
     const parametros = new Map((await this.parametros()).map((p) => [p.anio, p]));
     const placas = new Map((await pool.query<RowDataPacket[]>("SELECT id, placa FROM vehiculos"))[0].map((v) => [v.id as number, v.placa as string]));
+    // Conductores ya liquidados en Cuentas conductores: su linea queda como se liquido.
+    const liquidadas = await liquidacionesDe(filas.map((n) => mesDeNomina(n)));
     // Producido del sistema de cada nomina en borrador (las aprobadas lo tienen guardado).
     const producidos = new Map<number, Map<number, ProducidoConductor>>();
     const asignaciones = [...empleados.values()].flatMap((e) =>
@@ -480,12 +502,14 @@ export const nomina = {
             : aprobada
               ? json<ProducidoConductor>(l.detalleProducido, { total: 0, porVehiculo: [], viajes: [] })
               : (producidos.get(n.id)?.get(e.id) ?? { total: 0, porVehiculo: [], viajes: [] });
-        const manual = !!l.producidoManual;
+        const liq = e.tipo === "CONDUCTOR" ? (liquidadas.get(`${mesDeNomina(n)}|${e.id}`) ?? null) : null;
+        const manual = !liq && !!l.producidoManual;
         // Los viajes integros se pagan completos: no van al producido del % (el escrito a mano tampoco los incluye).
-        const integro = e.tipo === "CONDUCTOR" ? (sistema.integro ?? 0) : 0;
+        // Liquidado: el producido y los integros con que se liquido.
+        const integro = liq ? liq.integro : e.tipo === "CONDUCTOR" ? (sistema.integro ?? 0) : 0;
         const valores = {
           dias: Number(l.dias),
-          producido: manual || e.tipo !== "CONDUCTOR" ? Number(l.producido) : c2(sistema.total - integro),
+          producido: liq ? liq.producido : manual || e.tipo !== "CONDUCTOR" ? Number(l.producido) : c2(sistema.total - integro),
           integro,
           ajuste: Number(l.ajuste),
           upcAdicional: Number(l.upcAdicional ?? 0),
@@ -493,7 +517,14 @@ export const nomina = {
         const entrada = aprobada ? json<EntradaLinea>(l.entrada, entradaDe(e, valores)) : entradaDe(e, valores);
         const guardado = aprobada ? json<CalculoLinea | null>(l.calculo, null) : null;
         // Las aprobadas antes de la UPC adicional no la traen: 0.
-        const calculo = aprobada ? (guardado ? { ...guardado, upcAdicional: guardado.upcAdicional ?? 0 } : null) : p ? calcularLinea(entrada, p) : null;
+        // Liquidado: el calculo con que se liquido (las liquidaciones viejas no lo guardaban: se calcula con su producido).
+        const calculo = aprobada
+          ? guardado
+            ? { ...guardado, upcAdicional: guardado.upcAdicional ?? 0 }
+            : null
+          : p
+            ? (liq?.calculo ?? calcularLinea(entrada, p))
+            : null;
         const excluidos = json<string[]>(l.excluidos, []);
         const upcs = json<UpcBeneficiario[]>(l.upcs, []);
         const calculoFinal = calculo ?? calcularLinea(entrada, { ...VACIOS, anio });
@@ -514,6 +545,8 @@ export const nomina = {
         else if (upcs.length && !e.cedula) problema = "Falta la cedula del empleado (cotizante de la UPC adicional): ponla en Empleados.";
         else if (e.tipo === "CONDUCTOR" && !reparto.length && gastoDeLinea(calculoFinal, excluidos).general > 0)
           problema = "Elige el vehiculo o el reparto entre vehiculos.";
+        // Liquidado con su gasto: el vehiculo y el reparto ya se usaron alla.
+        if (p && liq && liq.costo !== null) problema = null;
         propias.push({
           id: l.id,
           empleadoId: e.id,
@@ -541,6 +574,17 @@ export const nomina = {
           reparto,
           repartoManual: !!repartoGuardado,
           gasto: gastoDeLinea(calculoFinal, excluidos),
+          liquidada: liq
+            ? {
+                fechaPago: liq.fechaPago,
+                totalPagado: liq.totalPagado,
+                neto: calculoFinal.neto,
+                producido: liq.producido,
+                integro: liq.integro,
+                viajes: liq.viajes,
+                costo: liq.costo,
+              }
+            : null,
         });
       }
       const suma = (k: keyof CalculoLinea) => Math.round(propias.reduce((s, l) => s + l.calculo[k], 0) * 100) / 100;
@@ -569,11 +613,13 @@ export const nomina = {
     if (hasta < desde) throw new ErrorCuadro("El periodo termina antes de empezar.");
     const [[cruce]] = await pool.query<RowDataPacket[]>("SELECT id FROM nominas WHERE desde <= ? AND hasta >= ? LIMIT 1", [hasta, desde]);
     if (cruce) throw new ErrorCuadro("Ya hay una nomina que cubre parte de ese periodo.");
-    const mes = mesDe(desde);
+    // El producido por defecto: el mismo corte de la Liquidacion de conductores (del 27 del mes anterior al 26); se puede cambiar.
+    const mes = periodoConductores(desde.slice(0, 7));
     const [res] = await pool.query<ResultSetHeader>(
       "INSERT INTO nominas (desde, hasta, producidoDesde, producidoHasta, nota, creadoPorId) VALUES (?, ?, ?, ?, ?, ?)",
       [desde, hasta, mes.desde, mes.hasta, texto(d.nota, 300), usuarioId],
     );
+
     const activos = (await this.empleados()).filter((e) => e.fechaIngreso <= hasta && (!e.fechaRetiro || e.fechaRetiro >= desde));
     if (activos.length) {
       const anteriores = await ultimasLineas(activos.map((e) => e.id));
@@ -605,9 +651,97 @@ export const nomina = {
     return (f?.empresa as EmpresaVehiculo) ?? null;
   },
 
+  /** Si el conductor de la linea ya se liquido en Cuentas conductores, su linea no se cambia (queda como se liquido). */
+  async exigirNoLiquidada(nominaId: number, lineaId: number): Promise<void> {
+    const [[f]] = await pool.query<RowDataPacket[]>(
+      `SELECT l.empleadoId, n.desde, n.producidoDesde, n.producidoHasta FROM nomina_lineas l JOIN nominas n ON n.id = l.nominaId WHERE l.id = ? AND l.nominaId = ?`,
+      [lineaId, nominaId],
+    );
+    if (!f) return;
+    const mes = mesDeNomina(f);
+    const liq = (await liquidacionesDe([mes])).get(`${mes}|${f.empleadoId}`);
+    if (liq)
+      throw new ErrorCuadro(
+        `Este conductor ya se liquido el ${fechaTexto(liq.fechaPago)} en Cuentas conductores > Liquidacion: su nomina queda como se liquido. Quita la liquidacion alla para cambiarla.`,
+      );
+  },
+
+  /**
+   * El costo de la nomina de un conductor al liquidarlo en Cuentas
+   * conductores, para cargarlo de una vez a sus vehiculos: el de su linea en
+   * la nomina del mes (con su reparto y su UPC adicional) o, si aun no hay
+   * nomina, el calculo provisional con el producido de la liquidacion,
+   * repartido segun lo que produjo en cada vehiculo y los dias que tuvo cada
+   * uno. `yaEnGastos`: la nomina del mes ya se aprobo con su gasto (no se
+   * carga otra vez).
+   */
+  async costoLiquidacion(
+    empleadoId: number,
+    mes: string,
+    liquidacion: { producido: number; integro: number },
+    viajes: Array<{ cuadroViajeId: number; vehiculoId: number | null; producido: number | null; integro: boolean }>,
+  ): Promise<{
+    calculo: CalculoLinea;
+    general: number;
+    upcs: UpcBeneficiario[];
+    reparto: Array<{ vehiculoId: number; porcentaje: number }>;
+    causaDesde: string;
+    causaHasta: string;
+    yaEnGastos: boolean;
+  }> {
+    const n = (await this.nominas({})).find((x) => x.producidoHasta.slice(0, 7) === mes) ?? null;
+    const l = n?.lineas.find((x) => x.empleadoId === empleadoId) ?? null;
+    if (n && l) {
+      if (n.estado === "APROBADA" && l.gastoId)
+        return { calculo: l.calculo, general: 0, upcs: [], reparto: [], causaDesde: n.desde, causaHasta: n.hasta, yaEnGastos: true };
+      if (l.problema && l.gasto.total > 0) throw new ErrorCuadro(`Nomina de ${l.nombre}: ${l.problema}`);
+      return {
+        calculo: l.calculo,
+        general: l.gasto.general,
+        upcs: l.gasto.upc > 0 ? l.upcs.map(({ cedula, nombre, valor, vehiculoId }) => ({ cedula, nombre, valor, vehiculoId })) : [],
+        reparto: l.reparto.map(({ vehiculoId, porcentaje }) => ({ vehiculoId, porcentaje })),
+        causaDesde: n.desde,
+        causaHasta: n.hasta,
+        yaEnGastos: false,
+      };
+    }
+    const [e] = await this.empleados({ id: empleadoId });
+    if (!e) throw new ErrorCuadro("Ese empleado no existe.");
+    const calculo = await this.provisional(empleadoId, mes, liquidacion.producido, liquidacion.integro);
+    const excluidos = json<string[]>((await ultimasLineas([empleadoId])).get(empleadoId)?.excluidos, []);
+    const periodo = mesDe(`${mes}-01`);
+    // Lo que produjo en cada vehiculo, para repartir su costo como en la nomina.
+    const porVehiculo = new Map<number, { vehiculoId: number; producido: number; integro: number; viajes: number; sinTarifa: number }>();
+    for (const v of viajes) {
+      if (!v.vehiculoId) continue;
+      const x = porVehiculo.get(v.vehiculoId) ?? { vehiculoId: v.vehiculoId, producido: 0, integro: 0, viajes: 0, sinTarifa: 0 };
+      x.viajes += 1;
+      if (v.producido === null) x.sinTarifa += 1;
+      else {
+        x.producido = c2(x.producido + v.producido);
+        if (v.integro) x.integro = c2(x.integro + v.producido);
+      }
+      porVehiculo.set(v.vehiculoId, x);
+    }
+    const sistema: ProducidoConductor = {
+      total: c2(liquidacion.producido + liquidacion.integro),
+      integro: liquidacion.integro,
+      porVehiculo: [...porVehiculo.values()],
+      viajes: viajes.map((v) => v.cuadroViajeId),
+    };
+    const gasto = gastoDeLinea(calculo, excluidos);
+    const reparto = repartoAutomatico(calculo, sistema, e, periodo.desde, periodo.hasta, e.vehiculos[0]?.vehiculoId ?? null);
+    if (gasto.general > 0 && !reparto.length)
+      throw new ErrorCuadro(
+        `${e.nombre} no tiene viajes ni vehiculo asignado: no se sabe a que vehiculo cargar su nomina. Asignale el vehiculo en Nomina > Empleados.`,
+      );
+    return { calculo, general: gasto.general, upcs: [], reparto, causaDesde: periodo.desde, causaHasta: periodo.hasta, yaEnGastos: false };
+  },
+
   /** Cambia dias, producido, vehiculo o ajuste de una linea. */
   async actualizarLinea(nominaId: number, lineaId: number, d: Record<string, unknown>): Promise<void> {
     await this.exigirBorrador(nominaId);
+    await this.exigirNoLiquidada(nominaId, lineaId);
     const sets: string[] = [];
     const valores: unknown[] = [];
     if ("dias" in d) {
@@ -691,7 +825,9 @@ export const nomina = {
     if (!n || !l) throw new ErrorCuadro("Esa linea no existe.");
     const [[fila]] = await pool.query<RowDataPacket[]>("SELECT detalleProducido FROM nomina_lineas WHERE id = ?", [lineaId]);
     let ids: number[];
-    if (n.estado === "APROBADA") ids = json<ProducidoConductor>(fila?.detalleProducido, { total: 0, porVehiculo: [], viajes: [] }).viajes;
+    const liquidados = l.liquidada ? await viajesLiquidados(l.empleadoId, n.producidoHasta.slice(0, 7)) : null;
+    if (liquidados) ids = liquidados;
+    else if (n.estado === "APROBADA") ids = json<ProducidoConductor>(fila?.detalleProducido, { total: 0, porVehiculo: [], viajes: [] }).viajes;
     else {
       const empleados = await this.empleados();
       const asignaciones = empleados.flatMap((e) => e.vehiculos.map((v) => ({ empleadoId: e.id, vehiculoId: v.vehiculoId, desde: v.desde, hasta: v.hasta })));
@@ -749,6 +885,7 @@ export const nomina = {
   /** Quita una linea de la nomina. */
   async quitarLinea(nominaId: number, lineaId: number): Promise<void> {
     await this.exigirBorrador(nominaId);
+    await this.exigirNoLiquidada(nominaId, lineaId);
     await pool.query("DELETE FROM nomina_lineas WHERE id = ? AND nominaId = ?", [lineaId, nominaId]);
   },
 
@@ -759,8 +896,10 @@ export const nomina = {
   },
 
   /**
-   * Aprueba la nomina: guarda el calculo de cada linea y crea un gasto por
-   * empleado (su costo total) causado por dias en los meses del periodo.
+   * Aprueba (cierra) la nomina: guarda el calculo de cada linea (planillas y
+   * contabilidad) y crea un gasto por empleado (su costo total) causado por
+   * dias en los meses del periodo. Los conductores ya liquidados en Cuentas
+   * conductores no generan gasto otra vez: el suyo salio al liquidarlos.
    */
   async aprobar(nominaId: number, usuarioId: number | null): Promise<void> {
     await this.exigirBorrador(nominaId);
@@ -770,7 +909,7 @@ export const nomina = {
     if (conProblema) throw new ErrorCuadro(`${conProblema.nombre}: ${conProblema.problema}`);
     const p = await parametrosDelAnio(n.anioParametros);
     const empleados = new Map((await this.empleados()).map((e) => [e.id, e]));
-    const conCosto = n.lineas.filter((l) => l.gasto.total > 0);
+    const conCosto = n.lineas.filter((l) => l.gasto.total > 0 && !(l.liquidada && l.liquidada.costo !== null));
     // Los viajes de cada conductor (para guardar el detalle del producido), calculados una vez.
     const asignaciones = [...empleados.values()].flatMap((e) =>
       e.vehiculos.map((v) => ({ empleadoId: e.id, vehiculoId: v.vehiculoId, desde: v.desde, hasta: v.hasta })),
@@ -835,7 +974,7 @@ export const nomina = {
           l.id,
         ]);
       }
-      for (const l of n.lineas.filter((x) => x.gasto.total <= 0))
+      for (const l of n.lineas.filter((x) => !conCosto.includes(x)))
         await pool.query("UPDATE nomina_lineas SET entrada = ?, calculo = ?, detalleProducido = ? WHERE id = ?", [
           JSON.stringify(l.entrada),
           JSON.stringify(l.calculo),
@@ -899,20 +1038,31 @@ function periodoProducido(n: RowDataPacket): { desde: string; hasta: string } {
 }
 
 /**
- * Viajes del cuadro (no anulados) de la flota propia entre dos fechas, con su
+ * Viajes del cuadro (no anulados) de la flota propia del producido de una
+ * nomina (su periodo de `desde` a `hasta`; el mes es el de `hasta`), con su
  * PRODUCIDO CONDUCTOR como flete (matriz de fletes conductor o el escrito a
  * mano en su cuenta de viaje; null = sin valor, no suma) y el empleado al
  * que se le cuenta: quien lo manejo o el asignado al vehiculo, igual que en
- * Cuentas conductores (conductores.producidoEntre).
+ * Cuentas conductores (conductores.producidoEntre). Los viajes movidos de mes
+ * en la Liquidacion de conductores van con el mes al que se movieron
+ * (entraAlProducido): la nomina y la liquidacion cuentan los mismos viajes.
  */
 async function viajesDelCuadro(desde: string, hasta: string): Promise<ViajeProducido[]> {
-  const [filas] = await pool.query<RowDataPacket[]>(
-    `SELECT c.id, c.fecha, COALESCE(c.vehiculoId, v.id) AS vehiculoId
+  const mes = hasta.slice(0, 7);
+  const [todas] = await pool.query<RowDataPacket[]>(
+    `SELECT c.id, c.fecha, COALESCE(c.vehiculoId, v.id) AS vehiculoId, m.mes AS mesMovido
        FROM cuadro_viajes c LEFT JOIN vehiculos v ON v.placa = c.placa AND v.eliminado = 0
-      WHERE c.anulado = 0 AND c.reconocidoDeViajeId IS NULL AND c.fecha BETWEEN ? AND ?`,
-    [desde, hasta],
+       LEFT JOIN viajes_mes_conductor m ON m.cuadroViajeId = c.id
+      WHERE c.anulado = 0 AND c.reconocidoDeViajeId IS NULL AND (c.fecha BETWEEN ? AND ? OR m.mes = ?)`,
+    [desde, hasta, mes],
   );
-  const producido = await conductores.producidoEntre(desde, hasta);
+  const filas = todas.filter((f) => entraAlProducido(dia(f.fecha)!, f.mesMovido ?? null, desde, hasta, mes));
+  // El producido de los traidos de fuera del periodo tambien: se pide del primero al ultimo.
+  const fechas = filas
+    .map((f) => dia(f.fecha)!)
+    .concat(desde, hasta)
+    .sort();
+  const producido = await conductores.producidoEntre(fechas[0], fechas[fechas.length - 1]);
   return filas
     .filter((f) => f.vehiculoId)
     .map((f) => ({
@@ -948,6 +1098,58 @@ function repartoAutomatico(
   if (!dias.size && vehiculoId) dias.set(vehiculoId, 1);
   const reparto = porcentajesDe(pesosConductor(calculo, producido, dias));
   return reparto.length ? reparto : vehiculoId ? [{ vehiculoId, porcentaje: 100 }] : [];
+}
+
+/** El mes de la nomina para Cuentas conductores: el del fin de su periodo de producido. */
+const mesDeNomina = (n: RowDataPacket) => periodoProducido(n).hasta.slice(0, 7);
+
+/** Una liquidacion de conductor hecha (Cuentas conductores > Liquidacion), como la ve la nomina. */
+interface LiquidacionHecha {
+  id: number;
+  fechaPago: string;
+  totalPagado: number;
+  producido: number;
+  integro: number;
+  viajes: number;
+  /** El calculo de nomina con que se liquido (null en las liquidaciones viejas). */
+  calculo: CalculoLinea | null;
+  /** Lo que se cargo a los vehiculos al liquidar (null: nada). */
+  costo: number | null;
+}
+
+/** Las liquidaciones de conductores de unos meses, por "mes|empleadoId". */
+async function liquidacionesDe(meses: string[]): Promise<Map<string, LiquidacionHecha>> {
+  const r = new Map<string, LiquidacionHecha>();
+  if (!meses.length) return r;
+  const [filas] = await pool.query<RowDataPacket[]>(
+    `SELECT l.id, l.empleadoId, l.mes, l.fechaPago, l.total, l.detalle,
+            (SELECT SUM(g.monto) FROM gastos g WHERE g.liquidacionConductorId = l.id AND g.anulado = 0) AS costo
+       FROM liquidaciones_conductor l WHERE l.mes IN (?)`,
+    [[...new Set(meses)]],
+  );
+  for (const f of filas) {
+    const foto = json<{ producido?: number; integro?: number; viajes?: number; calculoNomina?: CalculoLinea } | null>(f.detalle, null);
+    r.set(`${f.mes}|${f.empleadoId}`, {
+      id: f.id,
+      fechaPago: dia(f.fechaPago)!,
+      totalPagado: Number(f.total),
+      producido: Number(foto?.producido ?? 0),
+      integro: Number(foto?.integro ?? 0),
+      viajes: Number(foto?.viajes ?? 0),
+      calculo: foto?.calculoNomina ?? null,
+      costo: f.costo === null ? null : Number(f.costo),
+    });
+  }
+  return r;
+}
+
+/** Los viajes con que se liquido a un conductor en un mes (los guardados al liquidar o, en las viejas, los de su liquidacion de hoy). */
+async function viajesLiquidados(empleadoId: number, mes: string): Promise<number[] | null> {
+  const [[f]] = await pool.query<RowDataPacket[]>("SELECT detalle FROM liquidaciones_conductor WHERE empleadoId = ? AND mes = ?", [empleadoId, mes]);
+  if (!f) return null;
+  const guardados = json<{ viajesIds?: number[] } | null>(f.detalle, null)?.viajesIds;
+  if (guardados) return guardados;
+  return (await conductores.viajes(mes, null)).filter((v) => v.empleadoId === empleadoId).map((v) => v.cuadroViajeId);
 }
 
 /** Lo de la ultima linea de nomina de cada empleado (exclusiones y UPC adicional), para la nomina siguiente. */

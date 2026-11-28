@@ -189,6 +189,8 @@ export interface LiquidacionMesConductor extends LiquidacionConductor {
   pagada: { fechaPago: string; total: number } | null;
   /** true: es la foto guardada al pagar (no se recalcula). */
   congelada?: boolean;
+  /** Lo que se cargo a los vehiculos al liquidarlo (la nomina del conductor); null si no se cargo nada. */
+  costoVehiculos?: number | null;
 }
 
 /** Los viajes de la flota propia (no anulados, sin reconocidos) entre dos fechas, con su cuenta. */
@@ -982,27 +984,90 @@ export const conductores = {
     };
   },
 
-  /** Liquida al conductor en un mes ({ fechaPago }: la fecha en que el gerente lo liquida), con su total de ese momento. No depende de la nomina. */
+  /**
+   * Liquida al conductor en un mes ({ fechaPago }: la fecha en que el gerente
+   * lo liquida), con su total de ese momento, y carga de una vez el costo de
+   * su nomina a sus vehiculos (gasto NOMINA en el libro, para la rentabilidad
+   * y el reparto a socios sin esperar a cerrar la nomina). La nomina toma
+   * estos valores y al aprobarla no lo carga otra vez. Si ya estaba
+   * liquidado, solo cambia la fecha.
+   */
   async pagar(empleadoId: number, mes: unknown, d: Record<string, unknown>, usuarioId: number | null, empresa: EmpresaVehiculo | null): Promise<void> {
     const m = mesDe(mes);
     const fechaPago = String(d.fechaPago ?? "").slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaPago)) throw new ErrorCuadro("Escribe la fecha en que se le pago.");
+    const [[ya]] = await pool.query<RowDataPacket[]>("SELECT id FROM liquidaciones_conductor WHERE empleadoId = ? AND mes = ?", [empleadoId, m]);
+    if (ya) {
+      await pool.query("UPDATE liquidaciones_conductor SET fechaPago = ? WHERE id = ?", [fechaPago, ya.id]);
+      return;
+    }
     const l = (await this.liquidacion(m, empresa)).conductores.find((c) => c.empleadoId === empleadoId);
     if (!l) throw new ErrorCuadro("Ese conductor no tiene liquidacion en el mes (o es de la otra empresa).");
     if (l.totalAPagar === null) throw new ErrorCuadro(`Faltan los parametros de nomina de ${m.slice(0, 4)}: agregalos en Nomina > Parametros.`);
-    await pool.query(
-      `INSERT INTO liquidaciones_conductor (empleadoId, mes, fechaPago, total, detalle, creadoPorId) VALUES (?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE fechaPago = VALUES(fechaPago), total = VALUES(total), detalle = VALUES(detalle)`,
-      [empleadoId, m, fechaPago, l.totalAPagar, JSON.stringify(l), usuarioId],
+    // Sus viajes de la liquidacion (los mismos con que se calculo) y el costo de su nomina para los vehiculos.
+    const suyos = (await this.viajes(m, empresa)).filter((v) => v.empleadoId === empleadoId);
+    const { nomina } = await import("./nomina");
+    const costo = await nomina.costoLiquidacion(empleadoId, m, { producido: l.producido, integro: l.integro }, suyos);
+    const costoVehiculos = costo.yaEnGastos ? null : c2(costo.general + costo.upcs.reduce((s, u) => s + u.valor, 0)) || null;
+    const foto = { ...l, calculoNomina: costo.calculo, viajesIds: suyos.map((v) => v.cuadroViajeId), costoVehiculos };
+    const [res] = await pool.query<ResultSetHeader>(
+      "INSERT INTO liquidaciones_conductor (empleadoId, mes, fechaPago, total, detalle, creadoPorId) VALUES (?, ?, ?, ?, ?, ?)",
+      [empleadoId, m, fechaPago, l.totalAPagar, JSON.stringify(foto), usuarioId],
     );
+    const liquidacionConductorId = res.insertId;
+    const origen = { origen: "LIQUIDACION", creditoId: null, liquidacionConductorId };
+    try {
+      if (costo.general > 0)
+        await gastos.crear(
+          {
+            empresa: l.empresa,
+            tipo: "GASTO",
+            categoria: "NOMINA",
+            descripcion: `Nomina ${m}: ${l.nombre} (liquidado en Cuentas conductores)`,
+            monto: costo.general,
+            causaDesde: costo.causaDesde,
+            causaHasta: costo.causaHasta,
+            destinos: costo.reparto.map((r) => ({ tipo: "VEHICULO", id: r.vehiculoId, modo: "PARTE", valor: r.porcentaje })),
+          },
+          usuarioId,
+          origen,
+        );
+      for (const u of costo.upcs)
+        await gastos.crear(
+          {
+            empresa: l.empresa,
+            tipo: "GASTO",
+            categoria: "NOMINA",
+            descripcion: `UPC adicional ${m}: ${u.nombre} (CC ${u.cedula}), cotizante ${l.nombre}`,
+            monto: u.valor,
+            causaDesde: costo.causaDesde,
+            causaHasta: costo.causaHasta,
+            destinos: [{ tipo: "VEHICULO", id: u.vehiculoId, modo: "PARTE", valor: 1 }],
+          },
+          usuarioId,
+          origen,
+        );
+    } catch (exc) {
+      // Si no se pudo cargar (mes cerrado, por ejemplo), no queda liquidado a medias.
+      await pool.query("DELETE FROM gastos WHERE liquidacionConductorId = ?", [liquidacionConductorId]);
+      await pool.query("DELETE FROM liquidaciones_conductor WHERE id = ?", [liquidacionConductorId]);
+      throw exc;
+    }
   },
 
-  /** Quita la marca de pagada. */
+  /** Quita la liquidacion y el costo que cargo a los vehiculos (no si la nomina del mes ya se aprobo con ella). */
   async quitarPago(empleadoId: number, mes: unknown, empresa: EmpresaVehiculo | null): Promise<void> {
     const m = mesDe(mes);
     if (empresa && !(await this.liquidacion(m, empresa)).conductores.some((c) => c.empleadoId === empleadoId))
       throw new ErrorCuadro("Ese conductor es de la otra empresa.");
-    await pool.query("DELETE FROM liquidaciones_conductor WHERE empleadoId = ? AND mes = ?", [empleadoId, m]);
+    const [[liq]] = await pool.query<RowDataPacket[]>("SELECT id FROM liquidaciones_conductor WHERE empleadoId = ? AND mes = ?", [empleadoId, m]);
+    if (!liq) return;
+    const { nomina } = await import("./nomina");
+    const aprobada = (await nomina.nominas({})).find((n) => n.producidoHasta.slice(0, 7) === m && n.estado === "APROBADA");
+    if (aprobada?.lineas.some((x) => x.empleadoId === empleadoId))
+      throw new ErrorCuadro("La nomina de ese mes ya se aprobo con esta liquidacion: reabrela en Nomina antes de quitarla.");
+    await gastos.borrarDeLiquidacion(liq.id);
+    await pool.query("DELETE FROM liquidaciones_conductor WHERE id = ?", [liq.id]);
   },
 };
 

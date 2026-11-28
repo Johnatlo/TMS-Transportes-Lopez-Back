@@ -555,14 +555,14 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1203 funciones, componentes, métodos y rutas en 80 archivos._
+_1210 funciones, componentes, métodos y rutas en 80 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
 - [`src/anticipos.ts`](#srcanticiposts) (37)
 - [`src/auth.ts`](#srcauthts) (38)
 - [`src/bitacora.ts`](#srcbitacorats) (13)
-- [`src/calculoConductores.ts`](#srccalculoconductorests) (18)
+- [`src/calculoConductores.ts`](#srccalculoconductorests) (19)
 - [`src/calculoNomina.ts`](#srccalculonominats) (18)
 - [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (10)
 - [`src/cifrado.ts`](#srccifradots) (4)
@@ -581,13 +581,13 @@ _1203 funciones, componentes, métodos y rutas en 80 archivos._
 - [`src/facturacion.ts`](#srcfacturacionts) (13)
 - [`src/fechas.ts`](#srcfechasts) (1)
 - [`src/flota.ts`](#srcflotats) (1)
-- [`src/gastos.ts`](#srcgastosts) (38)
+- [`src/gastos.ts`](#srcgastosts) (39)
 - [`src/importaciones.ts`](#srcimportacionests) (14)
 - [`src/index.ts`](#srcindexts) (1)
 - [`src/inicioResumen.ts`](#srcinicioresuments) (19)
 - [`src/inicioUsuario.ts`](#srciniciousuariots) (6)
 - [`src/liquidacionDuenos.ts`](#srcliquidacionduenosts) (8)
-- [`src/nomina.ts`](#srcnominats) (38)
+- [`src/nomina.ts`](#srcnominats) (43)
 - [`src/perfilVehiculos.ts`](#srcperfilvehiculosts) (3)
 - [`src/preoperacional.ts`](#srcpreoperacionalts) (13)
 - [`src/prorrateo.ts`](#srcprorrateots) (12)
@@ -1157,6 +1157,16 @@ _1203 funciones, componentes, métodos y rutas en 80 archivos._
 - **`periodoConductores(mes)`** · _función_
   Fechas del periodo de las cuentas de los conductores de un mes ("AAAA-MM").
 
+- **`entraAlProducido(fecha, mesMovido, desde, hasta, mes)`** · _función_
+  Si un viaje entra al producido de la nomina del mes `mes` (su periodo de
+  producido va de `desde` a `hasta`): solo si en Cuentas conductores tambien
+  es de ese mes, asi la nomina y la Liquidacion de conductores cuentan los
+  mismos viajes. Los que se movieron de mes ("Quitar de este mes" / "Traer
+  viajes del cierre") van con el mes al que se movieron; los demas, por su
+  fecha dentro del periodo y del corte (del 27 al 26). Antes la nomina contaba
+  otra vez un viaje ya pagado el mes anterior, y los del 27 en adelante
+  entraban a la nomina de este mes y a la liquidacion del siguiente.
+
 - **`mesConductores(fecha)`** · _función_
   El mes de las cuentas de los conductores al que pertenece un viaje (despues del cierre, el siguiente).
 
@@ -1641,10 +1651,15 @@ _1203 funciones, componentes, métodos y rutas en 80 archivos._
     (sueldo, % y aportes), los prestamos y si ya se le pago.
 
   - **`conductores.pagar(empleadoId, mes, d, usuarioId, empresa)`** · _método_
-    Liquida al conductor en un mes ({ fechaPago }: la fecha en que el gerente lo liquida), con su total de ese momento. No depende de la nomina.
+    Liquida al conductor en un mes ({ fechaPago }: la fecha en que el gerente
+    lo liquida), con su total de ese momento, y carga de una vez el costo de
+    su nomina a sus vehiculos (gasto NOMINA en el libro, para la rentabilidad
+    y el reparto a socios sin esperar a cerrar la nomina). La nomina toma
+    estos valores y al aprobarla no lo carga otra vez. Si ya estaba
+    liquidado, solo cambia la fecha.
 
   - **`conductores.quitarPago(empleadoId, mes, empresa)`** · _método_
-    Quita la marca de pagada.
+    Quita la liquidacion y el costo que cargo a los vehiculos (no si la nomina del mes ya se aprobo con ella).
 
 ### `src/config.ts`
 
@@ -2416,6 +2431,9 @@ _1203 funciones, componentes, métodos y rutas en 80 archivos._
   - **`gastos.borrarDeNomina(nominaId)`** · _método_
     Borra los gastos que genero una nomina (al reabrirla). Sus meses deben estar abiertos.
 
+  - **`gastos.borrarDeLiquidacion(liquidacionConductorId)`** · _método_
+    Borra los gastos que genero la liquidacion de un conductor (al quitarla). Sus meses deben estar abiertos.
+
   - **`gastos.borrarDeCuenta(cuentaViajeId)`** · _método_
     Borra el gasto de una cuenta de viaje (sus meses deben estar abiertos).
 
@@ -2815,6 +2833,18 @@ _1203 funciones, componentes, métodos y rutas en 80 archivos._
   - **`nomina.empresaDeLinea(lineaId)`** · _método_
     Empresa del empleado de una linea (para el filtro de M&C).
 
+  - **`nomina.exigirNoLiquidada(nominaId, lineaId)`** · _método_
+    Si el conductor de la linea ya se liquido en Cuentas conductores, su linea no se cambia (queda como se liquido).
+
+  - **`nomina.costoLiquidacion(empleadoId, mes, liquidacion, viajes)`** · _método_
+    El costo de la nomina de un conductor al liquidarlo en Cuentas
+    conductores, para cargarlo de una vez a sus vehiculos: el de su linea en
+    la nomina del mes (con su reparto y su UPC adicional) o, si aun no hay
+    nomina, el calculo provisional con el producido de la liquidacion,
+    repartido segun lo que produjo en cada vehiculo y los dias que tuvo cada
+    uno. `yaEnGastos`: la nomina del mes ya se aprobo con su gasto (no se
+    carga otra vez).
+
   - **`nomina.actualizarLinea(nominaId, lineaId, d)`** · _método_
     Cambia dias, producido, vehiculo o ajuste de una linea.
 
@@ -2834,8 +2864,10 @@ _1203 funciones, componentes, métodos y rutas en 80 archivos._
     Borra una nomina en borrador.
 
   - **`nomina.aprobar(nominaId, usuarioId)`** · _método_
-    Aprueba la nomina: guarda el calculo de cada linea y crea un gasto por
-    empleado (su costo total) causado por dias en los meses del periodo.
+    Aprueba (cierra) la nomina: guarda el calculo de cada linea (planillas y
+    contabilidad) y crea un gasto por empleado (su costo total) causado por
+    dias en los meses del periodo. Los conductores ya liquidados en Cuentas
+    conductores no generan gasto otra vez: el suyo salio al liquidarlos.
 
   - **`nomina.reabrir(nominaId)`** · _método_
     Reabre una nomina aprobada: borra sus gastos (sus meses deben estar abiertos).
@@ -2847,17 +2879,29 @@ _1203 funciones, componentes, métodos y rutas en 80 archivos._
   Periodo del producido de una nomina (fila de la base); si no tiene, el mes en que empieza.
 
 - **`viajesDelCuadro(desde, hasta)`** · _función_
-  Viajes del cuadro (no anulados) de la flota propia entre dos fechas, con su
+  Viajes del cuadro (no anulados) de la flota propia del producido de una
+  nomina (su periodo de `desde` a `hasta`; el mes es el de `hasta`), con su
   PRODUCIDO CONDUCTOR como flete (matriz de fletes conductor o el escrito a
   mano en su cuenta de viaje; null = sin valor, no suma) y el empleado al
   que se le cuenta: quien lo manejo o el asignado al vehiculo, igual que en
-  Cuentas conductores (conductores.producidoEntre).
+  Cuentas conductores (conductores.producidoEntre). Los viajes movidos de mes
+  en la Liquidacion de conductores van con el mes al que se movieron
+  (entraAlProducido): la nomina y la liquidacion cuentan los mismos viajes.
 
 - **`repartoAutomatico(calculo, sistema, e, desde, hasta, vehiculoId)`** · _función_
   A quien va el costo de un conductor: si manejo varios carros en el periodo,
   la parte del producido segun lo que produjo en cada uno y el resto segun
   los dias que tuvo cada uno (ver pesosConductor); si no hay datos, el
   vehiculo de la linea.
+
+- **`mesDeNomina(n)`** · _función_
+  El mes de la nomina para Cuentas conductores: el del fin de su periodo de producido.
+
+- **`liquidacionesDe(meses)`** · _función_
+  Las liquidaciones de conductores de unos meses, por "mes|empleadoId".
+
+- **`viajesLiquidados(empleadoId, mes)`** · _función_
+  Los viajes con que se liquido a un conductor en un mes (los guardados al liquidar o, en las viejas, los de su liquidacion de hoy).
 
 - **`ultimasLineas(empleados)`** · _función_
   Lo de la ultima linea de nomina de cada empleado (exclusiones y UPC adicional), para la nomina siguiente.

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  entraAlProducido,
   esIntegro,
   fleteConductorEn,
   liquidarConductor,
@@ -123,6 +124,23 @@ describe("flete conductor INTEGRO", () => {
     });
     expect([l.producido, l.integro]).toEqual([4_200_000, 200_000]);
     expect(l.salarial + l.viaticos).toBeCloseTo(4_200_000 * 0.09 + 200_000, 2);
+  });
+});
+
+describe("viajes del producido de la nomina (los mismos de la liquidacion)", () => {
+  test("un viaje movido a otro mes no entra aunque su fecha este en el periodo", () => {
+    // El caso real: viaje del 28/10 que se pago en octubre ("Quitar de este mes"), nomina de noviembre del 27/10 al 27/11.
+    expect(entraAlProducido("2026-10-28", "2026-10", "2026-10-27", "2026-11-27", "2026-11")).toBe(false);
+  });
+  test("un viaje traido a este mes entra aunque su fecha este fuera del periodo", () => {
+    expect(entraAlProducido("2026-11-28", "2026-11", "2026-10-27", "2026-11-26", "2026-11")).toBe(true);
+  });
+  test("los demas van por su fecha", () => {
+    expect(entraAlProducido("2026-11-05", null, "2026-10-27", "2026-11-26", "2026-11")).toBe(true);
+    expect(entraAlProducido("2026-11-27", null, "2026-10-27", "2026-11-26", "2026-11")).toBe(false);
+    // El 27 ya es del mes siguiente en la liquidacion: no entra aunque el periodo de la nomina llegue al 27.
+    expect(entraAlProducido("2026-11-27", null, "2026-10-27", "2026-11-27", "2026-11")).toBe(false);
+    expect(entraAlProducido("2026-10-27", null, "2026-10-27", "2026-11-27", "2026-11")).toBe(true);
   });
 });
 

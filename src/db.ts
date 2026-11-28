@@ -1263,6 +1263,9 @@ export async function initSchema(): Promise<void> {
     ["cuadro_viajes", "remisionUrl", "VARCHAR(500)"],
     // El gasto del libro que sale de una cuenta de viaje (modulo Cuentas vehiculos).
     ["gastos", "cuentaViajeId", "INT"],
+    // El gasto de la nomina del conductor que sale al liquidarlo en Cuentas conductores (antes salia solo al aprobar la nomina).
+    ["gastos", "liquidacionConductorId", "INT"],
+
     // Tarifa que ya no viene en la matriz importada pero la usan viajes o la matriz de fletes conductor: queda, retirada.
     ["tarifas_flete", "retirada", "TINYINT(1) NOT NULL DEFAULT 0"],
     ["cuadro_viajes", "facturaUrl", "VARCHAR(500)"],

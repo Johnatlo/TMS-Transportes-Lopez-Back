@@ -41,6 +41,21 @@ export function periodoConductores(mes: string): { desde: string; hasta: string 
   return { desde: `${mesAnterior(mes)}-${DIA_CORTE + 1}`, hasta: `${mes}-${DIA_CORTE}` };
 }
 
+/**
+ * Si un viaje entra al producido de la nomina del mes `mes` (su periodo de
+ * producido va de `desde` a `hasta`): solo si en Cuentas conductores tambien
+ * es de ese mes, asi la nomina y la Liquidacion de conductores cuentan los
+ * mismos viajes. Los que se movieron de mes ("Quitar de este mes" / "Traer
+ * viajes del cierre") van con el mes al que se movieron; los demas, por su
+ * fecha dentro del periodo y del corte (del 27 al 26). Antes la nomina contaba
+ * otra vez un viaje ya pagado el mes anterior, y los del 27 en adelante
+ * entraban a la nomina de este mes y a la liquidacion del siguiente.
+ */
+export function entraAlProducido(fecha: string, mesMovido: string | null, desde: string, hasta: string, mes: string): boolean {
+  if (mesMovido) return mesMovido === mes;
+  return fecha >= desde && fecha <= hasta && mesConductores(fecha) === mes;
+}
+
 /** El mes de las cuentas de los conductores al que pertenece un viaje (despues del cierre, el siguiente). */
 export function mesConductores(fecha: string): string {
   const [a, m, d] = fecha.slice(0, 10).split("-").map(Number);

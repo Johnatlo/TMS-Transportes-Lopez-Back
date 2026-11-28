@@ -466,7 +466,8 @@ export const utilidades = {
     // 3, 4, 5 y lo de la empresa: lo que le toco a cada vehiculo, socio o a la empresa del libro de gastos.
     const [filas] = await pool.query<RowDataPacket[]>(
       `SELECT r.gastoId, r.vehiculoId, r.socioId, SUM(r.monto) AS monto, g.descripcion, g.categoria, g.tipo, g.destinos, g.empresa,
-              MAX(e.tipo = 'CONDUCTOR') AS nominaConductor
+              MAX(e.tipo = 'CONDUCTOR' OR g.liquidacionConductorId IS NOT NULL) AS nominaConductor
+
          FROM gastos_reparto r JOIN gastos g ON g.id = r.gastoId
          LEFT JOIN nomina_lineas nl ON nl.gastoId = g.id LEFT JOIN empleados e ON e.id = nl.empleadoId
         WHERE g.anulado = 0 AND r.fecha BETWEEN ? AND ?

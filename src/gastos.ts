@@ -324,6 +324,8 @@ function exigirManual(g: Gasto, accion: "cambiar" | "anular" = "cambiar"): void 
   if (g.origen === "CREDITO") throw new ErrorCuadro("Este gasto sale de un credito: se cambia desde el credito (pago de la cuota).");
   if (g.origen === "NOMINA") throw new ErrorCuadro("Este gasto sale de la nomina: reabre la nomina para cambiarlo.");
   if (g.origen === "CUENTA_VIAJE") throw new ErrorCuadro("Este gasto sale de una cuenta de viaje: se cambia en Cuentas vehiculos > Cuentas de viaje.");
+  if (g.origen === "LIQUIDACION")
+    throw new ErrorCuadro("Este gasto sale de la liquidacion de un conductor: quita la liquidacion en Cuentas conductores > Liquidacion para cambiarlo.");
   // Un periodo de un recurrente se puede anular (ese mes no se pago), pero su valor se cambia en el recurrente.
   if (g.origen === "RECURRENTE" && accion === "cambiar")
     throw new ErrorCuadro("Este gasto sale de un recurrente: cambia su valor desde una fecha en Recurrentes.");
@@ -456,6 +458,8 @@ export const gastos = {
       recurrenteId?: number | null;
       periodo?: string | null;
       cuentaViajeId?: number | null;
+      /** La liquidacion del conductor que lo genero (Cuentas conductores > Liquidacion). */
+      liquidacionConductorId?: number | null;
     } = {
       origen: "MANUAL",
       creditoId: null,
@@ -474,8 +478,9 @@ export const gastos = {
     return enTransaccion(async (con) => {
       const [res] = await con.query<ResultSetHeader>(
         `INSERT INTO gastos (empresa, tipo, categoria, descripcion, monto, fechaPago, soporteUrl, causaDesde, causaCuotas, causaHasta, destinos, origen,
-                             creditoId, nominaId, creadoPorId, forma, periodicidad, proveedor, numeroFactura, tipoFactura, recurrenteId, periodo, cuentaViajeId)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                             creditoId, nominaId, creadoPorId, forma, periodicidad, proveedor, numeroFactura, tipoFactura, recurrenteId, periodo, cuentaViajeId,
+                             liquidacionConductorId)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           g.empresa,
           g.tipo,
@@ -500,6 +505,7 @@ export const gastos = {
           origen.recurrenteId ?? null,
           origen.periodo ?? null,
           origen.cuentaViajeId ?? null,
+          origen.liquidacionConductorId ?? null,
         ],
       );
       await escribirReparto(con, res.insertId, g);
@@ -800,6 +806,16 @@ export const gastos = {
     ]);
     await exigirAbierto(caus.map((c) => dia(c.fecha)!));
     await pool.query("DELETE FROM gastos WHERE nominaId = ?", [nominaId]);
+  },
+
+  /** Borra los gastos que genero la liquidacion de un conductor (al quitarla). Sus meses deben estar abiertos. */
+  async borrarDeLiquidacion(liquidacionConductorId: number): Promise<void> {
+    const [caus] = await pool.query<RowDataPacket[]>(
+      "SELECT c.fecha FROM gastos_causaciones c JOIN gastos g ON g.id = c.gastoId WHERE g.liquidacionConductorId = ?",
+      [liquidacionConductorId],
+    );
+    await exigirAbierto(caus.map((c) => dia(c.fecha)!));
+    await pool.query("DELETE FROM gastos WHERE liquidacionConductorId = ?", [liquidacionConductorId]);
   },
 
   /** Borra el gasto de una cuenta de viaje (sus meses deben estar abiertos). */
