@@ -555,14 +555,14 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1210 funciones, componentes, métodos y rutas en 80 archivos._
+_1214 funciones, componentes, métodos y rutas en 80 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
-- [`src/anticipos.ts`](#srcanticiposts) (37)
+- [`src/anticipos.ts`](#srcanticiposts) (38)
 - [`src/auth.ts`](#srcauthts) (38)
 - [`src/bitacora.ts`](#srcbitacorats) (13)
-- [`src/calculoConductores.ts`](#srccalculoconductorests) (19)
+- [`src/calculoConductores.ts`](#srccalculoconductorests) (22)
 - [`src/calculoNomina.ts`](#srccalculonominats) (18)
 - [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (10)
 - [`src/cifrado.ts`](#srccifradots) (4)
@@ -740,6 +740,11 @@ _1210 funciones, componentes, métodos y rutas en 80 archivos._
 > sugiere como galones x descuento por galon (250), en pesos. Los dos se
 > pueden cambiar en cada tramo.
 
+- **`avisoFechaLejana(fechaAnticipo, fechaViaje)`** · _función_
+  Aviso si la fecha del anticipo esta a mas de DIAS_ANTICIPO_LEJANO dias de la
+  del viaje: casi siempre es que se abrio otro viaje de la placa (uno viejo)
+  o que la fecha quedo en la de hoy al registrarlo tarde. null si esta bien.
+
 - **`placaNormal(p)`** · _función_
   Placa comparable: mayusculas sin guion ni espacios ("SZP-339" -> "SZP339").
 
@@ -820,8 +825,9 @@ _1210 funciones, componentes, métodos y rutas en 80 archivos._
     (se asigna solo al proximo viaje de la placa). Todo en una transaccion.
 
   - **`anticipos.revisarRepetido(cuadroViajeId, d)`** · _método_
-    Revisa si el anticipo que se va a registrar en un viaje se repite con los
-    de la misma placa ese dia (ver avisosRepetido). No guarda nada.
+    Revisa el anticipo que se va a registrar en un viaje: si se repite con los
+    de la misma placa ese dia (ver avisosRepetido) o si su fecha esta lejos de
+    la del viaje (avisoFechaLejana). No guarda nada ni bloquea: son avisos.
 
   - **`anticipos.vueltasSugeridas()`** · _método_
     Sugerencia para cada vuelta pendiente: el proximo viaje de su placa (el
@@ -1193,6 +1199,20 @@ _1210 funciones, componentes, métodos y rutas en 80 archivos._
 
 - **`tipoFleteConductor(t)`** · _función_
   El tipo de un texto (de la base o del Excel): por defecto TON.
+
+- **`errorFleteConductor(valor, tipo)`** · _función_
+  Por que un flete conductor no se puede guardar (null si esta bien).
+
+- **`tipoDelExcel(t, valor)`** · _función_
+  El tipo de un flete del Excel: el de su columna TIPO o, si viene vacia, por el valor (un valor de viaje es fijo).
+
+- **`filasConsolidadas(viajes)`** · _función_
+  Manifiestos consolidados (un viaje con varios clientes: en el Cuadro pagos
+  una fila por cliente con el mismo manifiesto y placa): para el conductor es
+  un solo viaje. Entre las filas de cada manifiesto, la del mayor producido
+  conductor lo conserva y las demas quedan en 0 (salvo las que tienen el
+  producido escrito a mano en su cuenta de viaje). Antes cada fila sumaba un
+  flete conductor completo. Devuelve los ids de las filas que quedan en 0.
 
 - **`fleteConductorEn(fletes, tarifaFleteId, fecha)`** · _función_
   El flete conductor vigente de una tarifa en una fecha (el ultimo que empezo antes o ese dia).

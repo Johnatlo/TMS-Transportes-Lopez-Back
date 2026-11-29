@@ -4,7 +4,7 @@ import { describe, expect, test, vi } from "vitest";
 vi.mock("./db", () => ({ pool: {} }));
 
 import { ErrorCuadro } from "./cuadro";
-import { avisosRepetido, combustibleSegunFormula, descuentoSugerido, placaNormal, resumirBomba, validarAnticipo } from "./anticipos";
+import { avisosRepetido, combustibleSegunFormula, descuentoSugerido, placaNormal, resumirBomba, validarAnticipo, avisoFechaLejana } from "./anticipos";
 
 describe("anticipo que se registra en un viaje", () => {
   test("un solo recorrido: efectivo y combustible, sin vuelta", () => {
@@ -139,5 +139,16 @@ describe("aviso de anticipo repetido", () => {
   test("sin anticipos ese dia, o con otro valor, no avisa", () => {
     expect(avisosRepetido([2_200_000], [])).toEqual([]);
     expect(avisosRepetido([2_200_000, 0], [{ tramo: "IDA", total: 1_800_000, manifiesto: null }])).toEqual([]);
+  });
+});
+
+describe("anticipo con fecha lejos de su viaje", () => {
+  test("avisa si esta a mas de 15 dias (el caso real: anticipo del 28/11 en el viaje del 28/10)", () => {
+    expect(avisoFechaLejana("2026-11-28", "2026-10-28")).toMatch(/31 dias despues/);
+    expect(avisoFechaLejana("2026-10-01", "2026-10-28")).toMatch(/27 dias antes/);
+  });
+  test("no avisa si es cercano", () => {
+    expect(avisoFechaLejana("2026-10-30", "2026-10-28")).toBeNull();
+    expect(avisoFechaLejana("2026-10-28", "2026-10-28")).toBeNull();
   });
 });

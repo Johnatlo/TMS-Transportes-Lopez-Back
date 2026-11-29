@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
 import {
   entraAlProducido,
+  errorFleteConductor,
+  filasConsolidadas,
+  tipoDelExcel,
   esIntegro,
   fleteConductorEn,
   liquidarConductor,
@@ -199,5 +202,43 @@ describe("pasar un viaje a la liquidacion de otro mes", () => {
     expect(problemaAlMover("2026-11", "2026-10", new Set(["2026-11"]))).toMatch(/2026-11.*quitala primero para sacar/);
     expect(problemaAlMover("2026-11", "2026-12", new Set(["2026-12"]))).toMatch(/2026-12.*quitala primero para pasarle/);
     expect(problemaAlMover("2026-11", "2026-11", new Set(["2026-11"]))).toBeNull();
+  });
+});
+
+describe("manifiestos consolidados (varios clientes, un solo viaje para el conductor)", () => {
+  const fila = (cuadroViajeId: number, manifiesto: string | null, producido: number | null, producidoManual = false, placa = "SWO-594") => ({
+    cuadroViajeId,
+    manifiesto,
+    placa,
+    producido,
+    producidoManual,
+  });
+  test("solo cuenta la fila con el mayor producido; las demas quedan en 0", () => {
+    // El caso real: 00006725 del SWO-594 con 4 clientes (4.200.000 y tres de 4.300.000).
+    const r = filasConsolidadas([
+      fila(1, "00006725", 4_200_000),
+      fila(2, "00006725", 4_300_000),
+      fila(3, "00006725", 4_300_000),
+      fila(4, "00006725", 4_300_000),
+    ]);
+    expect([...r].sort()).toEqual([1, 3, 4]);
+  });
+  test("las escritas a mano y los viajes sin manifiesto no se tocan; otra placa es otro viaje", () => {
+    expect([
+      ...filasConsolidadas([fila(1, "7", 100), fila(2, "7", 50, true), fila(3, null, 10), fila(4, null, 10), fila(5, "7", 80, false, "XJB-207")]),
+    ]).toEqual([]);
+  });
+});
+
+describe("fletes conductor por tonelada con valor de viaje", () => {
+  test("por tonelada no puede pasar de 1.000.000 (es el valor del viaje mal marcado)", () => {
+    expect(errorFleteConductor(4_300_000, "TON")).toMatch(/Fijo por viaje/);
+    expect(errorFleteConductor(100_000, "TON")).toBeNull();
+    expect(errorFleteConductor(4_300_000, "FIJO")).toBeNull();
+  });
+  test("del Excel sin TIPO: un valor de viaje es fijo, uno por tonelada es TON", () => {
+    expect(tipoDelExcel("", 4_300_000)).toBe("FIJO");
+    expect(tipoDelExcel(null, 95_000)).toBe("TON");
+    expect(tipoDelExcel("Integro", 200_000)).toBe("INTEGRO");
   });
 });

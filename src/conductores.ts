@@ -40,6 +40,9 @@ import {
   saldoPrestamo,
   tarifaConductorDeducida,
   tipoFleteConductor,
+  tipoDelExcel,
+  filasConsolidadas,
+  errorFleteConductor,
   totalGastos,
 } from "./calculoConductores";
 import type { Concepto, FleteConductor, TipoFleteConductor, GastosCuenta, LiquidacionConductor, NominaConductor } from "./calculoConductores";
@@ -122,6 +125,12 @@ export interface ViajeConductor {
   producido: number | null;
   producidoMatriz: number | null;
   producidoManual: boolean;
+  /**
+   * Fila de un manifiesto consolidado (varios clientes, una fila por cliente)
+   * que no es la que cuenta: su producido conductor queda en 0 porque el viaje
+   * se le cuenta una sola vez, en la fila con el mayor (filasConsolidadas).
+   */
+  consolidado: boolean;
   /** Flete conductor INTEGRO: se le paga completo (no va al %). */
   integro: boolean;
   /** Lo que recibio: anticipos de la bomba (efectivo + combustible), transferencia del Cuadro pagos y las del gerente. */
@@ -253,7 +262,7 @@ async function viajesEntre(desde: string, hasta: string, empresa: EmpresaVehicul
     catalogo.set(k, { id: c.id, cedula: c.cedula ?? null });
   }
   for (const k of repetidos) catalogo.delete(k);
-  return filas.map((f) => {
+  const viajes = filas.map((f): ViajeConductor => {
     const fecha = dia(f.fecha)!;
     // A quien se le cuenta: quien lo manejo y, si no esta en Nomina, el asignado al vehiculo (como en la nomina).
     const manejo = conductorDelViaje(
@@ -322,6 +331,7 @@ async function viajesEntre(desde: string, hasta: string, empresa: EmpresaVehicul
       producido: manual ?? matriz,
       producidoMatriz: matriz,
       producidoManual: manual !== null,
+      consolidado: false,
       integro: esIntegro(viaje, fletes),
       efectivo,
       combustible,
@@ -331,6 +341,9 @@ async function viajesEntre(desde: string, hasta: string, empresa: EmpresaVehicul
       cuenta,
     };
   });
+  // Manifiesto consolidado: para el conductor es un solo viaje (el mayor de sus filas).
+  const enCero = filasConsolidadas(viajes);
+  return viajes.map((v) => (enCero.has(v.cuadroViajeId) ? { ...v, producido: 0, consolidado: true, integro: false } : v));
 }
 
 /**
@@ -494,6 +507,8 @@ export const conductores = {
     if (!valor || valor <= 0) throw new ErrorCuadro("Escribe el flete del conductor (mayor que cero).");
     const desde = String(d.desde ?? "").slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(desde)) throw new ErrorCuadro("Escribe desde cuando aplica.");
+    const error = errorFleteConductor(valor, tipoFleteConductor(d.tipo));
+    if (error) throw new ErrorCuadro(error);
     await exigirFleteLibre(tarifaFleteId, desde, "nuevo");
     await pool.query(
       `INSERT INTO fletes_conductor (tarifaFleteId, valor, tipo, desde, creadoPorId) VALUES (?, ?, ?, ?, ?)
@@ -535,7 +550,12 @@ export const conductores = {
         continue;
       }
       const desde = /^\d{4}-\d{2}-\d{2}$/.test(String(f.desde ?? "").slice(0, 10)) ? String(f.desde).slice(0, 10) : "1999-04-01";
-      const tipo = tipoFleteConductor(f.tipo);
+      const tipo = tipoDelExcel(f.tipo, valor);
+      const malo = errorFleteConductor(valor, tipo);
+      if (malo) {
+        resultado.protegidas.push({ nombre, motivo: malo });
+        continue;
+      }
       // Igual a lo que ya esta: nada que hacer. Si cambiaria meses congelados, no se importa.
       const [[igual]] = await pool.query<RowDataPacket[]>(
         "SELECT 1 AS si FROM fletes_conductor WHERE tarifaFleteId = ? AND desde = ? AND valor = ? AND tipo = ?",

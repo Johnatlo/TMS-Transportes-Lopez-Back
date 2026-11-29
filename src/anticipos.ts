@@ -37,6 +37,21 @@ import { sqlFlota } from "./flota";
 
 export type Tramo = "IDA" | "VUELTA";
 
+/** Dias de diferencia entre el anticipo y su viaje desde los que se avisa (el anticipo se da al cargar). */
+export const DIAS_ANTICIPO_LEJANO = 15;
+
+/**
+ * Aviso si la fecha del anticipo esta a mas de DIAS_ANTICIPO_LEJANO dias de la
+ * del viaje: casi siempre es que se abrio otro viaje de la placa (uno viejo)
+ * o que la fecha quedo en la de hoy al registrarlo tarde. null si esta bien.
+ */
+export function avisoFechaLejana(fechaAnticipo: string, fechaViaje: string): string | null {
+  const dias = Math.round((Date.parse(`${fechaAnticipo}T12:00:00Z`) - Date.parse(`${fechaViaje}T12:00:00Z`)) / 86_400_000);
+  if (Math.abs(dias) <= DIAS_ANTICIPO_LEJANO) return null;
+  const f = (x: string) => x.split("-").reverse().join("/");
+  return `El anticipo es del ${f(fechaAnticipo)} y el viaje del ${f(fechaViaje)} (${Math.abs(dias)} dias ${dias > 0 ? "despues" : "antes"}): revisa que sea de este viaje y que la fecha este bien.`;
+}
+
 /** Placa comparable: mayusculas sin guion ni espacios ("SZP-339" -> "SZP339"). */
 export const placaNormal = (p: unknown) =>
   String(p ?? "")
@@ -521,12 +536,13 @@ export const anticipos = {
   },
 
   /**
-   * Revisa si el anticipo que se va a registrar en un viaje se repite con los
-   * de la misma placa ese dia (ver avisosRepetido). No guarda nada.
+   * Revisa el anticipo que se va a registrar en un viaje: si se repite con los
+   * de la misma placa ese dia (ver avisosRepetido) o si su fecha esta lejos de
+   * la del viaje (avisoFechaLejana). No guarda nada ni bloquea: son avisos.
    */
   async revisarRepetido(cuadroViajeId: number, d: Record<string, unknown>): Promise<string[]> {
     const a = validarAnticipo(d);
-    const [viajes] = await pool.query<RowDataPacket[]>("SELECT placa FROM cuadro_viajes WHERE id = ?", [cuadroViajeId]);
+    const [viajes] = await pool.query<RowDataPacket[]>("SELECT placa, fecha FROM cuadro_viajes WHERE id = ?", [cuadroViajeId]);
     if (!viajes[0]) throw new ErrorCuadro("Viaje no encontrado en el cuadro.");
     const [filas] = await pool.query<RowDataPacket[]>(
       `SELECT a.tramo, COALESCE(a.efectivo, 0) + COALESCE(a.combustible, 0) AS total, c.manifiesto
@@ -539,7 +555,8 @@ export const anticipos = {
       total: Number(f.total),
       manifiesto: f.manifiesto ?? null,
     }));
-    return avisosRepetido([a.efectivo + a.combustible, a.idaYVuelta ? a.efectivoVuelta + a.combustibleVuelta : 0], existentes);
+    const lejos = avisoFechaLejana(a.fecha, dia(viajes[0].fecha)!);
+    return [...(lejos ? [lejos] : []), ...avisosRepetido([a.efectivo + a.combustible, a.idaYVuelta ? a.efectivoVuelta + a.combustibleVuelta : 0], existentes)];
   },
 
   /**

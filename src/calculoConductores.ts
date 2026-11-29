@@ -129,6 +129,55 @@ export const tipoFleteConductor = (t: unknown): TipoFleteConductor => {
   return x === "FIJO" ? "FIJO" : x === "INTEGRO" ? "INTEGRO" : "TON";
 };
 
+/**
+ * Lo maximo que puede valer una tonelada para el conductor. Los valores por
+ * tonelada van de 90.000 a 100.000; 4.300.000 "por tonelada" es el valor del
+ * viaje mal marcado y da producidos absurdos (4,3 millones x 33 toneladas).
+ */
+export const MAX_FLETE_TON = 1_000_000;
+
+/** Por que un flete conductor no se puede guardar (null si esta bien). */
+export function errorFleteConductor(valor: number, tipo: TipoFleteConductor): string | null {
+  if (tipo === "TON" && valor > MAX_FLETE_TON)
+    return `Por tonelada no puede pasar de ${MAX_FLETE_TON.toLocaleString("es-CO")}: ${valor.toLocaleString("es-CO")} parece el valor del viaje. Elige "Fijo por viaje".`;
+  return null;
+}
+
+/** El tipo de un flete del Excel: el de su columna TIPO o, si viene vacia, por el valor (un valor de viaje es fijo). */
+export function tipoDelExcel(t: unknown, valor: number): TipoFleteConductor {
+  const x = String(t ?? "").trim();
+  if (!x) return valor > MAX_FLETE_TON ? "FIJO" : "TON";
+  return tipoFleteConductor(x);
+}
+
+/**
+ * Manifiestos consolidados (un viaje con varios clientes: en el Cuadro pagos
+ * una fila por cliente con el mismo manifiesto y placa): para el conductor es
+ * un solo viaje. Entre las filas de cada manifiesto, la del mayor producido
+ * conductor lo conserva y las demas quedan en 0 (salvo las que tienen el
+ * producido escrito a mano en su cuenta de viaje). Antes cada fila sumaba un
+ * flete conductor completo. Devuelve los ids de las filas que quedan en 0.
+ */
+export function filasConsolidadas(
+  viajes: ReadonlyArray<{ cuadroViajeId: number; manifiesto: string | null; placa: string; producido: number | null; producidoManual: boolean }>,
+): Set<number> {
+  const grupos = new Map<string, typeof viajes>();
+  for (const v of viajes) {
+    const m = (v.manifiesto ?? "").trim();
+    if (!m) continue;
+    const k = `${m}|${v.placa.toUpperCase().replace(/[^A-Z0-9]/g, "")}`;
+    grupos.set(k, [...(grupos.get(k) ?? []), v]);
+  }
+  const enCero = new Set<number>();
+  for (const g of grupos.values()) {
+    if (g.length < 2) continue;
+    // La que cuenta: la de mayor producido (a igual valor, la primera).
+    const mayor = g.reduce((a, b) => ((b.producido ?? -1) > (a.producido ?? -1) ? b : a));
+    for (const v of g) if (v !== mayor && !v.producidoManual) enCero.add(v.cuadroViajeId);
+  }
+  return enCero;
+}
+
 /** Un valor de la matriz de fletes conductor desde una fecha. */
 export interface FleteConductor {
   tarifaFleteId: number;
