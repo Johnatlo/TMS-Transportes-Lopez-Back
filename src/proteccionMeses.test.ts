@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { mesesTocados, primerDiaLibre } from "./proteccionMeses";
+import { primerDiaLibre, viajesBloqueados } from "./proteccionMeses";
 
 describe("meses congelados (cerrados, reparto aprobado, nomina aprobada, liquidacion pagada)", () => {
   const congelados = new Set(["2026-09", "2026-10"]);
@@ -12,13 +12,15 @@ describe("meses congelados (cerrados, reparto aprobado, nomina aprobada, liquida
     expect(primerDiaLibre(congelados, "2026-11-01")).toBeNull();
     expect(primerDiaLibre(new Set(), "2020-01-01")).toBeNull();
   });
-  test("fletes conductor: solo cuentan los viajes de la tarifa en el tramo donde rige el valor", () => {
-    const viajes = ["2026-09-30", "2026-10-05", "2026-11-02", "2026-12-01"];
-    // El valor rige del 01/10 al 30/11: toca octubre (congelado) y noviembre (libre).
-    expect(mesesTocados(viajes, "2026-10-01", "2026-12-01", congelados)).toEqual(["2026-10"]);
-    // Un valor nuevo desde el 01/11 no toca nada congelado.
-    expect(mesesTocados(viajes, "2026-11-01", null, congelados)).toEqual([]);
-    // Corregir el valor de siempre (desde 1999) toca septiembre y octubre.
-    expect(mesesTocados(viajes, "1999-04-01", null, congelados)).toEqual(["2026-09", "2026-10"]);
+  test("fletes conductor: una liquidacion pagada solo protege los viajes de ese conductor", () => {
+    const v = (fecha: string, empleadoId: number | null, mesConductor = fecha.slice(0, 7)) => ({ fecha, empleadoId, mesConductor });
+    const c = { mesesCerrados: new Set(["2026-09"]), nominasAprobadas: [{ desde: "2026-07-01", hasta: "2026-07-31" }], liquidados: new Set(["7|2026-11"]) };
+    // El caso real: Ferney y Jose liquidados en noviembre no deben impedir corregir el viaje del XJB-207 (otro conductor).
+    expect(viajesBloqueados([v("2026-11-21", 9)], c)).toEqual([]);
+    expect(viajesBloqueados([v("2026-11-21", 7)], c).map((b) => b.motivo)).toEqual(["su conductor ya se liquido"]);
+    expect(viajesBloqueados([v("2026-09-10", null)], c).map((b) => b.motivo)).toEqual(["mes cerrado en Gastos"]);
+    expect(viajesBloqueados([v("2026-07-15", 9)], c).map((b) => b.motivo)).toEqual(["nomina aprobada"]);
+    // El 27 de octubre ya es de la liquidacion de noviembre.
+    expect(viajesBloqueados([v("2026-10-27", 7, "2026-11")], c).length).toBe(1);
   });
 });

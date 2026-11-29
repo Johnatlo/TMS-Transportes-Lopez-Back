@@ -555,7 +555,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1214 funciones, componentes, métodos y rutas en 80 archivos._
+_1213 funciones, componentes, métodos y rutas en 80 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -591,7 +591,7 @@ _1214 funciones, componentes, métodos y rutas en 80 archivos._
 - [`src/perfilVehiculos.ts`](#srcperfilvehiculosts) (3)
 - [`src/preoperacional.ts`](#srcpreoperacionalts) (13)
 - [`src/prorrateo.ts`](#srcprorrateots) (12)
-- [`src/proteccion.ts`](#srcproteccionts) (3)
+- [`src/proteccion.ts`](#srcproteccionts) (2)
 - [`src/proteccionMeses.ts`](#srcproteccionmesests) (3)
 - [`src/reglasGastos.ts`](#srcreglasgastosts) (6)
 - [`src/relacionesBomba.ts`](#srcrelacionesbombats) (19)
@@ -3084,18 +3084,14 @@ _1214 funciones, componentes, métodos y rutas en 80 archivos._
 > - Cerrados en Gastos (periodos_cierre) o con el reparto de utilidades
 >   aprobado (repartos_utilidades): congelan las matrices de Rentabilidad
 >   (comisiones y ReteICA por cliente).
-> - Ademas, para la matriz de fletes conductor: los meses del producido de
->   una nomina aprobada y los meses con alguna liquidacion de conductor
->   pagada.
+> - La matriz de fletes conductor se protege por viaje (viajesBloqueados):
+>   mes cerrado, nomina aprobada o su conductor ya liquidado en ese mes.
 >
 > Un cambio de una matriz que rija desde una fecha no puede tocar viajes de un
 > mes congelado: el valor nuevo debe empezar despues del ultimo de esos meses.
 
 - **`mesesCerrados()`** · _función_
   Meses ("AAAA-MM") cerrados en Gastos o con el reparto de utilidades aprobado.
-
-- **`mesesCongeladosConductores()`** · _función_
-  Meses congelados para el producido conductor: cerrados + nomina aprobada (mes de su producido) + liquidacion pagada.
 
 - **`exigirVigenciaLibre(desde, que)`** · _función_
   Una matriz de Rentabilidad no puede regir desde una fecha que caiga en un
@@ -3115,10 +3111,13 @@ _1214 funciones, componentes, métodos y rutas en 80 archivos._
   posterior), el primer dia desde el que si podria regir (el 1 del mes
   siguiente al ultimo congelado); null si no toca ninguno.
 
-- **`mesesTocados(fechasViajes, desde, hasta, congelados)`** · _función_
-  Los meses congelados que tocaria cambiar un valor de la matriz de fletes
-  conductor: los de los viajes (fechas) de esa tarifa que caen en el tramo en
-  que rige el valor (desde `desde` hasta antes de `hasta`, o sin fin).
+- **`viajesBloqueados(viajes, c)`** · _función_
+  Los viajes que un cambio de la matriz de fletes conductor no puede tocar,
+  con el motivo: su mes esta cerrado en Gastos (o con el reparto aprobado),
+  esta dentro del producido de una nomina aprobada, o su conductor ya se
+  liquido en ese mes de Cuentas conductores. Es por viaje: una liquidacion
+  pagada solo protege los viajes de ese conductor (antes congelaba el mes
+  entero para todas las tarifas y no dejaba corregir valores mal puestos).
 
 ### `src/reglasGastos.ts`
 

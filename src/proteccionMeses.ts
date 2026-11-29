@@ -20,10 +20,22 @@ export function primerDiaLibre(congelados: Set<string>, desde: string): string |
 }
 
 /**
- * Los meses congelados que tocaria cambiar un valor de la matriz de fletes
- * conductor: los de los viajes (fechas) de esa tarifa que caen en el tramo en
- * que rige el valor (desde `desde` hasta antes de `hasta`, o sin fin).
+ * Los viajes que un cambio de la matriz de fletes conductor no puede tocar,
+ * con el motivo: su mes esta cerrado en Gastos (o con el reparto aprobado),
+ * esta dentro del producido de una nomina aprobada, o su conductor ya se
+ * liquido en ese mes de Cuentas conductores. Es por viaje: una liquidacion
+ * pagada solo protege los viajes de ese conductor (antes congelaba el mes
+ * entero para todas las tarifas y no dejaba corregir valores mal puestos).
  */
-export function mesesTocados(fechasViajes: string[], desde: string, hasta: string | null, congelados: Set<string>): string[] {
-  return [...new Set(fechasViajes.filter((f) => f >= desde && (!hasta || f < hasta)).map((f) => f.slice(0, 7)))].filter((m) => congelados.has(m)).sort();
+export function viajesBloqueados<V extends { fecha: string; empleadoId: number | null; mesConductor: string }>(
+  viajes: V[],
+  c: { mesesCerrados: Set<string>; nominasAprobadas: Array<{ desde: string; hasta: string }>; liquidados: Set<string> },
+): Array<{ viaje: V; motivo: string }> {
+  const r: Array<{ viaje: V; motivo: string }> = [];
+  for (const v of viajes) {
+    if (c.mesesCerrados.has(v.fecha.slice(0, 7))) r.push({ viaje: v, motivo: "mes cerrado en Gastos" });
+    else if (c.nominasAprobadas.some((n) => v.fecha >= n.desde && v.fecha <= n.hasta)) r.push({ viaje: v, motivo: "nomina aprobada" });
+    else if (v.empleadoId && c.liquidados.has(`${v.empleadoId}|${v.mesConductor}`)) r.push({ viaje: v, motivo: "su conductor ya se liquido" });
+  }
+  return r;
 }

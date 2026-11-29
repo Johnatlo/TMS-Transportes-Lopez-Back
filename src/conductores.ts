@@ -50,8 +50,8 @@ import { finDeMes } from "./calculoUtilidades";
 import { conductorDelViaje, nombreNormal, reconocerConductor } from "./calculoNomina";
 import type { EmpleadoIdentidad } from "./calculoNomina";
 import { gastos } from "./gastos";
-import { mesesCongeladosConductores } from "./proteccion";
-import { mesesTocados } from "./proteccionMeses";
+import { mesesCerrados } from "./proteccion";
+import { viajesBloqueados } from "./proteccionMeses";
 import type { EmpresaVehiculo } from "./roles";
 
 /** Centavos exactos. */
@@ -392,25 +392,26 @@ async function exigirFleteLibre(tarifaFleteId: number, desde: string, accion: "n
   // Un valor nuevo solo cambia viajes que ya tenian valor (los que caen despues de un valor anterior).
   const anterior = fechas.filter((f) => f < desde).pop() ?? null;
   if (accion === "nuevo" && !existe && !anterior) return;
-  const [viajes] = await pool.query<RowDataPacket[]>(
-    "SELECT DISTINCT fecha FROM cuadro_viajes WHERE tarifaFleteId = ? AND anulado = 0 AND fecha >= ? AND (? IS NULL OR fecha < ?)",
-    [tarifaFleteId, desde, hasta, hasta],
+  // Los viajes que cambiarian: los de esa tarifa (la del Cuadro o la deducida) en el tramo en que rige el valor.
+  const finTramo = hasta ? new Date(Date.parse(`${hasta}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10) : "2999-12-31";
+  const viajes = (await viajesEntre(desde, finTramo, null)).filter((v) => v.tarifaFleteId === tarifaFleteId);
+  if (!viajes.length) return;
+  const [nominas] = await pool.query<RowDataPacket[]>(
+    "SELECT COALESCE(producidoDesde, desde) AS desde, COALESCE(producidoHasta, hasta) AS hasta FROM nominas WHERE estado = 'APROBADA'",
   );
-  const tocados = mesesTocados(
-    viajes.map((v) => dia(v.fecha)!),
-    desde,
-    hasta,
-    await mesesCongeladosConductores(),
-  );
-  if (!tocados.length) return;
-  const ultimo = tocados[tocados.length - 1];
-  const [a, m] = ultimo.split("-").map(Number);
-  const libre = m === 12 ? `${a + 1}-01-01` : `${a}-${String(m + 1).padStart(2, "0")}-01`;
+  const [pagadas] = await pool.query<RowDataPacket[]>("SELECT empleadoId, mes FROM liquidaciones_conductor");
+  const bloqueados = viajesBloqueados(viajes, {
+    mesesCerrados: await mesesCerrados(),
+    nominasAprobadas: nominas.map((n) => ({ desde: dia(n.desde)!, hasta: dia(n.hasta)! })),
+    liquidados: new Set(pagadas.map((p) => `${p.empleadoId}|${p.mes}`)),
+  });
+  if (!bloqueados.length) return;
+  const lista = bloqueados
+    .slice(0, 5)
+    .map((b) => `${b.viaje.fecha.split("-").reverse().join("/")} ${b.viaje.placa}${b.viaje.conductor ? ` (${b.viaje.conductor})` : ""}: ${b.motivo}`)
+    .join("; ");
   throw new ErrorCuadro(
-    `Ese cambio tocaria viajes de ${tocados.join(", ")}, que ya estan cerrados o con nomina aprobada o liquidacion pagada. Pon el valor nuevo desde el ${libre
-      .split("-")
-      .reverse()
-      .join("/")} (los meses anteriores conservan el suyo).`,
+    `Ese cambio tocaria ${bloqueados.length} viaje(s) que ya no se pueden cambiar: ${lista}${bloqueados.length > 5 ? "..." : ""}. Quita esa liquidacion (o reabre la nomina o el mes) o pon el valor desde una fecha posterior a esos viajes.`,
   );
 }
 
