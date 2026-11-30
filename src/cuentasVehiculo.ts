@@ -24,6 +24,8 @@ import type { Cascada, ClaveDescuento } from "./calculoUtilidades";
 import { rentabilidad } from "./rentabilidad";
 import { utilidades } from "./utilidades";
 import type { EmpresaVehiculo } from "./roles";
+import { CONCEPTOS_GASTO } from "./calculoNomina";
+import type { CalculoLinea } from "./calculoNomina";
 
 /** Centavos exactos. */
 const c2 = (v: number) => Math.round(v * 100 + Number.EPSILON) / 100;
@@ -85,6 +87,59 @@ export interface CuentaVehiculo {
   /** La cascada de Utilidades: ingresos, descuentos, anticipos y gastos y lo que queda. */
   cascada: Cascada;
   conductores: ConductorCuentaVehiculo[];
+  /**
+   * La nomina cargada al vehiculo en el mes, concepto por concepto (sueldo,
+   * %, el rojo de los viajes, aportes y prestaciones), por gasto de nomina.
+   * Suma lo mismo que el paso 4 de la cascada.
+   */
+  nomina: NominaEnVehiculo[];
+}
+
+/** Una linea de nomina cargada al vehiculo, desglosada. */
+export interface NominaEnVehiculo {
+  gastoId: number;
+  descripcion: string;
+  /** Lo que le toco al vehiculo en el mes. */
+  monto: number;
+  conceptos: Array<{ clave: string; nombre: string; monto: number }>;
+}
+
+/** Nombre de cada concepto del desglose. */
+const NOMBRES_NOMINA: Record<string, string> = {
+  ...Object.fromEntries(CONCEPTOS_GASTO.map(([k, n]) => [k, n])),
+  rojo: "Rojo de los viajes (adelanto o reembolso del sueldo)",
+  otros: "Conceptos que no van al gasto",
+};
+
+/**
+ * Desglosa la parte de un gasto de nomina que le toco al vehiculo en el mes
+ * (`monto`, de un gasto de `total`): los conceptos del calculo con que se
+ * cargo y el rojo de los viajes, en la proporcion de esa parte. Lo que no
+ * cuadre (conceptos que se excluyeron del gasto) queda en "otros" y el
+ * redondeo en el concepto mas grande, para que la suma sea exactamente `monto`.
+ * Sin calculo: una sola linea.
+ */
+export function desglosarNomina(
+  monto: number,
+  total: number,
+  calculo: CalculoLinea | null,
+  rojo: number,
+): Array<{ clave: string; nombre: string; monto: number }> {
+  if (!calculo || !total) return [{ clave: "otros", nombre: "Nomina", monto }];
+  // La UPC adicional va en su propio gasto (al vehiculo que se elija).
+  const f = monto / total;
+  const base = c2(total - rojo);
+  const crudos = CONCEPTOS_GASTO.filter(([k]) => k !== "upcAdicional" && calculo[k]).map(([k]) => ({ clave: k as string, valor: calculo[k] }));
+  const sumaCalculo = crudos.reduce((s, x) => s + x.valor, 0);
+  if (Math.abs(sumaCalculo - base) > 1) crudos.push({ clave: "otros", valor: c2(base - sumaCalculo) });
+  if (rojo) crudos.push({ clave: "rojo", valor: rojo });
+  const lineas = crudos.map((x) => ({ clave: x.clave, nombre: NOMBRES_NOMINA[x.clave] ?? x.clave, monto: c2(x.valor * f) }));
+  const diferencia = c2(monto - lineas.reduce((s, x) => s + x.monto, 0));
+  if (diferencia && lineas.length) {
+    const mayor = lineas.reduce((a, b) => (b.monto > a.monto ? b : a));
+    mayor.monto = c2(mayor.monto + diferencia);
+  }
+  return lineas;
 }
 
 /** Las cuentas de los vehiculos de un mes (con viajes o gastos), con la marca de mes aprobado en Utilidades. */
@@ -105,6 +160,36 @@ export async function cuentasVehiculos(
   const deRent = new Map(filasRent.map((f) => [f.id, f]));
   // El % (salarial + viaticos) de cada empleado, por su id (no por el nombre: puede repetirse).
   const pct = new Map(empleados.map((e) => [e.id as number, (Number(e.pctSalarial) + Number(e.pctViaticos)) / 100]));
+  // Los gastos de nomina del mes (paso 4) con el calculo con que se cargaron: liquidacion del conductor o linea de la nomina.
+  const idsNomina = [...new Set(u.vehiculos.flatMap((v) => v.cascada.conductor.map((p) => p.gastoId)))];
+  const fuente = new Map<number, { total: number; calculo: CalculoLinea | null; rojo: number }>();
+  if (idsNomina.length) {
+    const [gs] = await pool.query<RowDataPacket[]>(
+      `SELECT g.id, g.monto, g.descripcion, l.detalle, nl.calculo
+         FROM gastos g LEFT JOIN liquidaciones_conductor l ON l.id = g.liquidacionConductorId
+         LEFT JOIN nomina_lineas nl ON nl.gastoId = g.id
+        WHERE g.id IN (?)`,
+      [idsNomina],
+    );
+    const leer = <T>(x: unknown): T | null => {
+      if (!x) return null;
+      try {
+        return (typeof x === "string" ? JSON.parse(x) : x) as T;
+      } catch {
+        return null;
+      }
+    };
+    for (const g of gs) {
+      const foto = leer<{ calculoNomina?: CalculoLinea; rojoViajes?: number }>(g.detalle);
+      // La UPC adicional va en su propio gasto: no se desglosa.
+      const esUpc = /^UPC adicional/i.test(String(g.descripcion ?? ""));
+      fuente.set(g.id, {
+        total: Number(g.monto),
+        calculo: esUpc ? null : (foto?.calculoNomina ?? leer<CalculoLinea>(g.calculo)),
+        rojo: esUpc ? 0 : Number(foto?.rojoViajes ?? 0),
+      });
+    }
+  }
   const vehiculos: CuentaVehiculo[] = [];
   for (const v of u.vehiculos) {
     // M&C: sus vehiculos y los visibles para todos (XGJ-197).
@@ -165,6 +250,19 @@ export async function cuentasVehiculos(
       viajes: viajes.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.id - b.id),
       cascada: c,
       conductores: [...porConductor.values()],
+      nomina: c.conductor.map((p) => {
+        const s = fuente.get(p.gastoId);
+        return {
+          gastoId: p.gastoId,
+          descripcion: p.descripcion,
+          monto: p.monto,
+          conceptos: s?.calculo
+            ? desglosarNomina(p.monto, s.total, s.calculo, s.rojo)
+            : /^UPC adicional/i.test(p.descripcion)
+              ? [{ clave: "upcAdicional", nombre: NOMBRES_NOMINA.upcAdicional, monto: p.monto }]
+              : [{ clave: "otros", nombre: p.descripcion, monto: p.monto }],
+        };
+      }),
     });
   }
   return { mes: u.mes, aprobado: !!u.aprobado, cerrado: u.cerrado, vehiculos };

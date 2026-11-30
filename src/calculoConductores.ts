@@ -242,6 +242,34 @@ export const totalGastos = (g: Partial<GastosCuenta>) => suma(CONCEPTOS.map(([k]
  */
 export const saldoCuenta = (gastos: number, recibido: number) => c2(gastos - recibido);
 
+/**
+ * El gasto de la nomina del conductor con el rojo de sus viajes (como el
+ * "sueldo" del cuadro SWK-973: % + rojo + sueldo): a cada vehiculo le toca su
+ * parte del costo (por el reparto) mas el rojo de los viajes que hizo en el.
+ * El rojo es un adelanto del sueldo (negativo: recibio de mas) o un reembolso
+ * (positivo: puso de su bolsillo); el viaje queda cargando lo que recibio.
+ * Devuelve el valor de cada vehiculo (en pesos, suman el gasto), o null si no
+ * se puede (algun vehiculo quedaria en cero o negativo): entonces la nomina va
+ * sin el rojo y los viajes siguen cargando sus gastos, como antes.
+ */
+export function nominaConRojo(
+  general: number,
+  reparto: Array<{ vehiculoId: number; porcentaje: number }>,
+  rojos: Map<number, number>,
+): { monto: number; vehiculos: Array<{ vehiculoId: number; valor: number }> } | null {
+  if (general <= 0 || !reparto.length) return null;
+  const valores = new Map<number, number>();
+  // La parte del costo de cada vehiculo; el redondeo lo absorbe el de mayor porcentaje.
+  const mayor = reparto.reduce((a, b) => (b.porcentaje > a.porcentaje ? b : a));
+  for (const r of reparto) valores.set(r.vehiculoId, c2((general * r.porcentaje) / 100));
+  const diferencia = c2(general - [...valores.values()].reduce((s, v) => s + v, 0));
+  valores.set(mayor.vehiculoId, c2(valores.get(mayor.vehiculoId)! + diferencia));
+  for (const [vehiculoId, rojo] of rojos) valores.set(vehiculoId, c2((valores.get(vehiculoId) ?? 0) + rojo));
+  const vehiculos = [...valores].map(([vehiculoId, valor]) => ({ vehiculoId, valor }));
+  if (vehiculos.some((v) => v.valor <= 0)) return null;
+  return { monto: suma(vehiculos.map((v) => v.valor)), vehiculos };
+}
+
 /** Saldo de un prestamo: el monto menos lo descontado. */
 export const saldoPrestamo = (monto: number, descuentos: number[]) => c2(monto - suma(descuentos));
 

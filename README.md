@@ -555,19 +555,19 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1267 funciones, componentes, métodos y rutas en 83 archivos._
+_1270 funciones, componentes, métodos y rutas en 83 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
 - [`src/anticipos.ts`](#srcanticiposts) (38)
 - [`src/auth.ts`](#srcauthts) (38)
 - [`src/bitacora.ts`](#srcbitacorats) (13)
-- [`src/calculoConductores.ts`](#srccalculoconductorests) (22)
+- [`src/calculoConductores.ts`](#srccalculoconductorests) (23)
 - [`src/calculoNomina.ts`](#srccalculonominats) (18)
 - [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (10)
 - [`src/cifrado.ts`](#srccifradots) (4)
 - [`src/clientesCobro.ts`](#srcclientescobrots) (3)
-- [`src/conductores.ts`](#srcconductorests) (36)
+- [`src/conductores.ts`](#srcconductorests) (37)
 - [`src/config.ts`](#srcconfigts) (3)
 - [`src/consecutivos.ts`](#srcconsecutivosts) (5)
 - [`src/contexto.ts`](#srccontextots) (1)
@@ -575,7 +575,7 @@ _1267 funciones, componentes, métodos y rutas en 83 archivos._
 - [`src/correo.ts`](#srccorreots) (9)
 - [`src/cuadro.ts`](#srccuadrots) (46)
 - [`src/cuentasPagar.ts`](#srccuentaspagarts) (24)
-- [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (2)
+- [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (3)
 - [`src/db.ts`](#srcdbts) (4)
 - [`src/documentosEmpresa.ts`](#srcdocumentosempresats) (7)
 - [`src/duenos.ts`](#srcduenosts) (1)
@@ -1243,6 +1243,16 @@ _1267 funciones, componentes, métodos y rutas en 83 archivos._
   (anticipo + transferencia). Positivo: la empresa le debe; negativo: el
   conductor debe (el "rojo").
 
+- **`nominaConRojo(general, reparto, rojos)`** · _función_
+  El gasto de la nomina del conductor con el rojo de sus viajes (como el
+  "sueldo" del cuadro SWK-973: % + rojo + sueldo): a cada vehiculo le toca su
+  parte del costo (por el reparto) mas el rojo de los viajes que hizo en el.
+  El rojo es un adelanto del sueldo (negativo: recibio de mas) o un reembolso
+  (positivo: puso de su bolsillo); el viaje queda cargando lo que recibio.
+  Devuelve el valor de cada vehiculo (en pesos, suman el gasto), o null si no
+  se puede (algun vehiculo quedaria en cero o negativo): entonces la nomina va
+  sin el rojo y los viajes siguen cargando sus gastos, como antes.
+
 - **`saldoPrestamo(monto, descuentos)`** · _función_
   Saldo de un prestamo: el monto menos lo descontado.
 
@@ -1635,7 +1645,10 @@ _1267 funciones, componentes, métodos y rutas en 83 archivos._
   - **`conductores.sincronizarGasto(cuadroViajeId, usuarioId)`** · _método_
     Deja el gasto del libro igual a la cuenta de viaje: lo borra y lo vuelve a
     crear con el total (si es mayor que cero), en la fecha del viaje y al
-    vehiculo. Si el mes esta cerrado, no deja cambiarla.
+    vehiculo. Si el rojo del viaje ya paso a la nomina del conductor (al
+    liquidarlo), el viaje carga el total menos ese rojo: lo que recibio el
+    conductor (y lo que cambie la cuenta despues). Si el mes esta cerrado, no
+    deja cambiarla.
 
   - **`conductores.agregarTransferencia(cuadroViajeId, d, usuarioId, empresa)`** · _método_
     Agrega una transferencia del gerente a un viaje ({ fecha, valor, nota }):
@@ -1683,6 +1696,10 @@ _1267 funciones, componentes, métodos y rutas en 83 archivos._
 
   - **`conductores.quitarPago(empleadoId, mes, empresa)`** · _método_
     Quita la liquidacion y el costo que cargo a los vehiculos (no si la nomina del mes ya se aprobo con ella).
+
+  - **`conductores.devolverRojo(liquidacionConductorId, usuarioId, viajes)`** · _método_
+    Devuelve a sus viajes el rojo que una liquidacion paso a la nomina: las
+    cuentas vuelven a cargar todos sus gastos (como antes de liquidar).
 
 ### `src/config.ts`
 
@@ -2233,6 +2250,14 @@ _1267 funciones, componentes, métodos y rutas en 83 archivos._
 
 - **`c2(v)`** · _función_
   Centavos exactos.
+
+- **`desglosarNomina(monto, total, calculo, rojo)`** · _función_
+  Desglosa la parte de un gasto de nomina que le toco al vehiculo en el mes
+  (`monto`, de un gasto de `total`): los conceptos del calculo con que se
+  cargo y el rojo de los viajes, en la proporcion de esa parte. Lo que no
+  cuadre (conceptos que se excluyeron del gasto) queda en "otros" y el
+  redondeo en el concepto mas grande, para que la suma sea exactamente `monto`.
+  Sin calculo: una sola linea.
 
 - **`cuentasVehiculos(mes, empresa)`** · _función_
   Las cuentas de los vehiculos de un mes (con viajes o gastos), con la marca de mes aprobado en Utilidades.

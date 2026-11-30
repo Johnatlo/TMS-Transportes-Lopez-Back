@@ -465,13 +465,13 @@ export const utilidades = {
     const anticipoSocios = c2(viajes.reduce((t, v) => t + v.anticipoRenta, 0));
     // 3, 4, 5 y lo de la empresa: lo que le toco a cada vehiculo, socio o a la empresa del libro de gastos.
     const [filas] = await pool.query<RowDataPacket[]>(
-      `SELECT r.gastoId, r.vehiculoId, r.socioId, SUM(r.monto) AS monto, g.descripcion, g.categoria, g.tipo, g.destinos, g.empresa,
+      `SELECT r.gastoId, r.vehiculoId, r.socioId, SUM(r.monto) AS monto, g.descripcion, g.categoria, g.tipo, g.destinos, g.empresa, g.origen,
               MAX(e.tipo = 'CONDUCTOR' OR g.liquidacionConductorId IS NOT NULL) AS nominaConductor
 
          FROM gastos_reparto r JOIN gastos g ON g.id = r.gastoId
          LEFT JOIN nomina_lineas nl ON nl.gastoId = g.id LEFT JOIN empleados e ON e.id = nl.empleadoId
         WHERE g.anulado = 0 AND r.fecha BETWEEN ? AND ?
-        GROUP BY r.gastoId, r.vehiculoId, r.socioId, g.descripcion, g.categoria, g.tipo, g.destinos, g.empresa`,
+        GROUP BY r.gastoId, r.vehiculoId, r.socioId, g.descripcion, g.categoria, g.tipo, g.destinos, g.empresa, g.origen`,
       [desde, hasta],
     );
     const partidas: PartidaGasto[] = filas.map((f) => {
@@ -484,6 +484,7 @@ export const utilidades = {
         vehiculoId: f.vehiculoId ?? null,
         socioId: f.socioId ?? null,
         empresa: f.empresa,
+        origen: f.origen ?? null,
         paso: pasoDe({
           esNominaConductor: !!Number(f.nominaConductor),
           destinosVehiculo: destinos.filter((d) => d.tipo === "VEHICULO").length,

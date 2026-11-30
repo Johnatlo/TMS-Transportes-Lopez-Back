@@ -1271,6 +1271,11 @@ export async function initSchema(): Promise<void> {
     // anticipo ya estaba escrito a mano en la cartera antes del cruce (no se cuentan dos veces).
     ["cartera_anticipos_cliente_registros", "cuadroViajeId", "INT"],
     ["cuadro_viajes", "anticipoEnCarteraManual", "TINYINT(1) NOT NULL DEFAULT 0"],
+    // El rojo de la cuenta de viaje que paso a la nomina del conductor al liquidarlo
+    // (es un adelanto o un reembolso de su sueldo): el viaje carga lo que recibio y la
+    // nomina carga el costo + el rojo. Se limpia al quitar la liquidacion.
+    ["cuentas_viaje", "rojoLiquidado", "DECIMAL(15,2)"],
+    ["cuentas_viaje", "liquidacionConductorId", "INT"],
 
     // Tarifa que ya no viene en la matriz importada pero la usan viajes o la matriz de fletes conductor: queda, retirada.
     ["tarifas_flete", "retirada", "TINYINT(1) NOT NULL DEFAULT 0"],

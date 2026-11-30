@@ -149,6 +149,8 @@ export interface LineaLiquidada {
   viajes: number;
   /** Lo que se cargo a los vehiculos al liquidarlo; null si no se cargo nada alla (se carga al aprobar la nomina). */
   costo: number | null;
+  /** El rojo de sus viajes que paso a su nomina al liquidarlo (negativo: adelanto del sueldo). */
+  rojoViajes: number;
 }
 
 /** Una nomina con sus lineas y totales. */
@@ -583,6 +585,7 @@ export const nomina = {
                 integro: liq.integro,
                 viajes: liq.viajes,
                 costo: liq.costo,
+                rojoViajes: liq.rojoViajes,
               }
             : null,
         });
@@ -1115,6 +1118,8 @@ interface LiquidacionHecha {
   calculo: CalculoLinea | null;
   /** Lo que se cargo a los vehiculos al liquidar (null: nada). */
   costo: number | null;
+  /** El rojo de sus viajes que paso a la nomina al liquidar. */
+  rojoViajes: number;
 }
 
 /** Las liquidaciones de conductores de unos meses, por "mes|empleadoId". */
@@ -1128,7 +1133,7 @@ async function liquidacionesDe(meses: string[]): Promise<Map<string, Liquidacion
     [[...new Set(meses)]],
   );
   for (const f of filas) {
-    const foto = json<{ producido?: number; integro?: number; viajes?: number; calculoNomina?: CalculoLinea } | null>(f.detalle, null);
+    const foto = json<{ producido?: number; integro?: number; viajes?: number; calculoNomina?: CalculoLinea; rojoViajes?: number } | null>(f.detalle, null);
     r.set(`${f.mes}|${f.empleadoId}`, {
       id: f.id,
       fechaPago: dia(f.fechaPago)!,
@@ -1138,6 +1143,7 @@ async function liquidacionesDe(meses: string[]): Promise<Map<string, Liquidacion
       viajes: Number(foto?.viajes ?? 0),
       calculo: foto?.calculoNomina ?? null,
       costo: f.costo === null ? null : Number(f.costo),
+      rojoViajes: Number(foto?.rojoViajes ?? 0),
     });
   }
   return r;

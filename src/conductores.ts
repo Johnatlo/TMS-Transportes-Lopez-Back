@@ -38,6 +38,7 @@ import {
   producidoConductor,
   saldoCuenta,
   saldoPrestamo,
+  nominaConRojo,
   tarifaConductorDeducida,
   tipoFleteConductor,
   tipoDelExcel,
@@ -150,6 +151,11 @@ export interface ViajeConductor {
         total: number;
         saldo: number;
         gastoId: number | null;
+        /**
+         * El rojo que paso a la nomina del conductor al liquidarlo (null: aun no).
+         * Desde ahi el viaje carga lo que recibio el conductor y la nomina el rojo.
+         */
+        rojoLiquidado?: number | null;
       })
     | null;
 }
@@ -224,7 +230,7 @@ async function viajesEntre(desde: string, hasta: string, empresa: EmpresaVehicul
             (SELECT COALESCE(SUM(a.efectivo), 0) FROM cuadro_anticipos a WHERE a.cuadroViajeId = c.id) AS efectivo,
             (SELECT COALESCE(SUM(a.combustible), 0) FROM cuadro_anticipos a WHERE a.cuadroViajeId = c.id) AS combustible,
             cv.id AS cuentaId, cv.producidoManual, cv.acpm, cv.peajes, cv.cargue, cv.descargue, cv.parqueo, cv.llantas, cv.lavada, cv.comision,
-            cv.engrase, cv.propinas, cv.arreglos, cv.accesorios, cv.otros, cv.otrosConcepto, cv.nota, cv.gastoId,
+            cv.engrase, cv.propinas, cv.arreglos, cv.accesorios, cv.otros, cv.otrosConcepto, cv.nota, cv.gastoId, cv.rojoLiquidado,
             vm.mes AS mesMovido, vm.nota AS notaMovido,
             c.conductor AS conductorCuadro, c.conductorManifiesto, vj.conductorId AS conductorRndcId, co.cedula AS conductorCedula, co.nombre AS conductorNombre
        FROM cuadro_viajes c
@@ -316,6 +322,7 @@ async function viajesEntre(desde: string, hasta: string, empresa: EmpresaVehicul
         total,
         saldo: saldoCuenta(total, recibido),
         gastoId: f.gastoId ?? null,
+        rojoLiquidado: num(f.rojoLiquidado),
       };
     }
     return {
@@ -708,7 +715,10 @@ export const conductores = {
   /**
    * Deja el gasto del libro igual a la cuenta de viaje: lo borra y lo vuelve a
    * crear con el total (si es mayor que cero), en la fecha del viaje y al
-   * vehiculo. Si el mes esta cerrado, no deja cambiarla.
+   * vehiculo. Si el rojo del viaje ya paso a la nomina del conductor (al
+   * liquidarlo), el viaje carga el total menos ese rojo: lo que recibio el
+   * conductor (y lo que cambie la cuenta despues). Si el mes esta cerrado, no
+   * deja cambiarla.
    */
   async sincronizarGasto(cuadroViajeId: number, usuarioId: number | null): Promise<void> {
     const [[c]] = await pool.query<RowDataPacket[]>("SELECT fecha FROM cuadro_viajes WHERE id = ?", [cuadroViajeId]);
@@ -717,15 +727,19 @@ export const conductores = {
     if (!viaje?.cuenta) return;
     await gastos.borrarDeCuenta(viaje.cuenta.id);
     let gastoId: number | null = null;
-    if (viaje.cuenta.total > 0 && viaje.vehiculoId) {
+    const enNomina = viaje.cuenta.rojoLiquidado ?? 0;
+    const monto = c2(viaje.cuenta.total - enNomina);
+    if (monto > 0 && viaje.vehiculoId) {
       const doc = viaje.remision ? `rem. ${viaje.remision}` : viaje.manifiesto ? `manif. ${viaje.manifiesto}` : `viaje ${viaje.cuadroViajeId}`;
       gastoId = await gastos.crear(
         {
           empresa: viaje.empresaVehiculo,
           tipo: "GASTO",
           categoria: "VEHICULO",
-          descripcion: `Cuenta de viaje ${viaje.placa} ${viaje.cliente} (${doc})${viaje.conductor ? ` - ${viaje.conductor}` : ""}`,
-          monto: viaje.cuenta.total,
+          descripcion:
+            `Cuenta de viaje ${viaje.placa} ${viaje.cliente} (${doc})${viaje.conductor ? ` - ${viaje.conductor}` : ""}` +
+            (enNomina ? ` (lo recibido por el conductor; su rojo de ${Math.round(enNomina).toLocaleString("es-CO")} va en su nomina)` : ""),
+          monto,
           forma: "UNICO",
           fechaPago: fecha,
           causaDesde: fecha,
@@ -1059,30 +1073,53 @@ export const conductores = {
     const suyos = (await this.viajes(m, empresa)).filter((v) => v.empleadoId === empleadoId);
     const { nomina } = await import("./nomina");
     const costo = await nomina.costoLiquidacion(empleadoId, m, { producido: l.producido, integro: l.integro }, suyos);
-    const costoVehiculos = costo.yaEnGastos ? null : c2(costo.general + costo.upcs.reduce((s, u) => s + u.valor, 0)) || null;
-    const foto = { ...l, calculoNomina: costo.calculo, viajesIds: suyos.map((v) => v.cuadroViajeId), costoVehiculos };
+    // El rojo de sus viajes (adelanto o reembolso del sueldo) pasa a su nomina, por vehiculo;
+    // esos viajes quedan cargando lo que recibio. Solo las cuentas que aun no pasaron.
+    const conRojo = suyos.filter((v) => v.cuenta && v.vehiculoId && v.cuenta.rojoLiquidado == null && v.cuenta.saldo !== 0);
+    const rojos = new Map<number, number>();
+    for (const v of conRojo) rojos.set(v.vehiculoId!, c2((rojos.get(v.vehiculoId!) ?? 0) + v.cuenta!.saldo));
+    const nominaRojo = costo.yaEnGastos ? null : nominaConRojo(costo.general, costo.reparto, rojos);
+    const rojoViajes = nominaRojo ? c2(conRojo.reduce((s, v) => s + v.cuenta!.saldo, 0)) : 0;
+    const general = nominaRojo ? nominaRojo.monto : costo.general;
+    const costoVehiculos = costo.yaEnGastos ? null : c2(general + costo.upcs.reduce((s, u) => s + u.valor, 0)) || null;
+    const foto = { ...l, calculoNomina: costo.calculo, viajesIds: suyos.map((v) => v.cuadroViajeId), costoVehiculos, rojoViajes };
     const [res] = await pool.query<ResultSetHeader>(
       "INSERT INTO liquidaciones_conductor (empleadoId, mes, fechaPago, total, detalle, creadoPorId) VALUES (?, ?, ?, ?, ?, ?)",
       [empleadoId, m, fechaPago, l.totalAPagar, JSON.stringify(foto), usuarioId],
     );
     const liquidacionConductorId = res.insertId;
     const origen = { origen: "LIQUIDACION", creditoId: null, liquidacionConductorId };
+    const cuentasMarcadas: number[] = [];
     try {
-      if (costo.general > 0)
+      if (general > 0)
         await gastos.crear(
           {
             empresa: l.empresa,
             tipo: "GASTO",
             categoria: "NOMINA",
-            descripcion: `Nomina ${m}: ${l.nombre} (liquidado en Cuentas conductores)`,
-            monto: costo.general,
+            descripcion:
+              `Nomina ${m}: ${l.nombre} (liquidado en Cuentas conductores)` +
+              (rojoViajes ? `; incluye el rojo de sus viajes: ${Math.round(rojoViajes).toLocaleString("es-CO")}` : ""),
+            monto: general,
             causaDesde: costo.causaDesde,
             causaHasta: costo.causaHasta,
-            destinos: costo.reparto.map((r) => ({ tipo: "VEHICULO", id: r.vehiculoId, modo: "PARTE", valor: r.porcentaje })),
+            destinos: nominaRojo
+              ? nominaRojo.vehiculos.map((v) => ({ tipo: "VEHICULO", id: v.vehiculoId, modo: "FIJO", valor: v.valor }))
+              : costo.reparto.map((r) => ({ tipo: "VEHICULO", id: r.vehiculoId, modo: "PARTE", valor: r.porcentaje })),
           },
           usuarioId,
           origen,
         );
+      if (nominaRojo)
+        for (const v of conRojo) {
+          await pool.query("UPDATE cuentas_viaje SET rojoLiquidado = ?, liquidacionConductorId = ? WHERE id = ?", [
+            v.cuenta!.saldo,
+            liquidacionConductorId,
+            v.cuenta!.id,
+          ]);
+          cuentasMarcadas.push(v.cuadroViajeId);
+          await this.sincronizarGasto(v.cuadroViajeId, usuarioId);
+        }
       for (const u of costo.upcs)
         await gastos.crear(
           {
@@ -1101,6 +1138,7 @@ export const conductores = {
     } catch (exc) {
       // Si no se pudo cargar (mes cerrado, por ejemplo), no queda liquidado a medias.
       await pool.query("DELETE FROM gastos WHERE liquidacionConductorId = ?", [liquidacionConductorId]);
+      await this.devolverRojo(liquidacionConductorId, usuarioId, cuentasMarcadas).catch(() => {});
       await pool.query("DELETE FROM liquidaciones_conductor WHERE id = ?", [liquidacionConductorId]);
       throw exc;
     }
@@ -1118,7 +1156,19 @@ export const conductores = {
     if (aprobada?.lineas.some((x) => x.empleadoId === empleadoId))
       throw new ErrorCuadro("La nomina de ese mes ya se aprobo con esta liquidacion: reabrela en Nomina antes de quitarla.");
     await gastos.borrarDeLiquidacion(liq.id);
+    await this.devolverRojo(liq.id, null);
     await pool.query("DELETE FROM liquidaciones_conductor WHERE id = ?", [liq.id]);
+  },
+
+  /**
+   * Devuelve a sus viajes el rojo que una liquidacion paso a la nomina: las
+   * cuentas vuelven a cargar todos sus gastos (como antes de liquidar).
+   */
+  async devolverRojo(liquidacionConductorId: number, usuarioId: number | null, viajes?: number[]): Promise<void> {
+    const [cuentas] = await pool.query<RowDataPacket[]>("SELECT cuadroViajeId FROM cuentas_viaje WHERE liquidacionConductorId = ?", [liquidacionConductorId]);
+    const ids = [...new Set([...cuentas.map((c) => c.cuadroViajeId as number), ...(viajes ?? [])])];
+    await pool.query("UPDATE cuentas_viaje SET rojoLiquidado = NULL, liquidacionConductorId = NULL WHERE liquidacionConductorId = ?", [liquidacionConductorId]);
+    for (const id of ids) await this.sincronizarGasto(id, usuarioId);
   },
 };
 

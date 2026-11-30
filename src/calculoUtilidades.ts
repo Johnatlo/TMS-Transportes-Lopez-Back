@@ -101,6 +101,8 @@ export interface PartidaGasto {
   paso: PasoGasto;
   /** Empresa del gasto (LOPEZ o MYC). */
   empresa: string;
+  /** De donde salio el gasto (MANUAL, CUENTA_VIAJE, LIQUIDACION, NOMINA...); null en las fotos viejas. */
+  origen?: string | null;
 }
 
 /** Los descuentos del viaje, uno por uno. */

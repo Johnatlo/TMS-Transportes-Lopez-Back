@@ -18,6 +18,7 @@ import {
   saldoPrestamo,
   tipoFleteConductor,
   totalGastos,
+  nominaConRojo,
 } from "./calculoConductores";
 
 const fletes = [
@@ -240,5 +241,38 @@ describe("fletes conductor por tonelada con valor de viaje", () => {
     expect(tipoDelExcel("", 4_300_000)).toBe("FIJO");
     expect(tipoDelExcel(null, 95_000)).toBe("TON");
     expect(tipoDelExcel("Integro", 200_000)).toBe("INTEGRO");
+  });
+});
+
+describe("nomina del conductor con el rojo de sus viajes", () => {
+  test("Luis, noviembre: costo 6.685.036 y rojo -3.152.426 en SWK-973 -> la nomina carga 3.532.610", () => {
+    const r = nominaConRojo(6_685_036, [{ vehiculoId: 9, porcentaje: 100 }], new Map([[9, -3_152_426]]));
+    expect(r).toEqual({ monto: 3_532_610, vehiculos: [{ vehiculoId: 9, valor: 3_532_610 }] });
+  });
+
+  test("con dos carros, cada uno lleva su parte del costo y el rojo de sus propios viajes", () => {
+    const r = nominaConRojo(
+      1_000_000,
+      [
+        { vehiculoId: 1, porcentaje: 60 },
+        { vehiculoId: 2, porcentaje: 40 },
+      ],
+      new Map([
+        [1, -100_000],
+        [2, 50_000],
+      ]),
+    );
+    expect(r).toEqual({
+      monto: 950_000,
+      vehiculos: [
+        { vehiculoId: 1, valor: 500_000 },
+        { vehiculoId: 2, valor: 450_000 },
+      ],
+    });
+  });
+
+  test("si un carro quedaria en cero o negativo, no se pasa el rojo (los viajes siguen con sus gastos)", () => {
+    expect(nominaConRojo(1_000_000, [{ vehiculoId: 1, porcentaje: 100 }], new Map([[1, -1_000_000]]))).toBeNull();
+    expect(nominaConRojo(0, [{ vehiculoId: 1, porcentaje: 100 }], new Map())).toBeNull();
   });
 });
