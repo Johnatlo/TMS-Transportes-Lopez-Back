@@ -22,6 +22,7 @@ import { authRouter } from "./routes/auth";
 import { usuariosRouter } from "./routes/usuarios";
 import { accesoCuadro, accesoSeguimiento, exigirArea } from "./accesos";
 import { gastosRouter } from "./routes/gastos";
+import { cuentasPagarRouter } from "./routes/cuentasPagar";
 import { nominaRouter } from "./routes/nomina";
 import { conductoresRouter } from "./routes/conductores";
 import { utilidadesRouter } from "./routes/utilidades";
@@ -83,6 +84,7 @@ async function main() {
   app.use("/api/seguimiento", exigirSesion, accesoSeguimiento, seguimientoRouter);
   app.use("/api/preoperacional", exigirSesion, preoperacionalRouter);
   app.use("/api/gastos", exigirSesion, exigirArea("GASTOS"), gastosRouter);
+  app.use("/api/cuentas-pagar", exigirSesion, exigirArea("GASTOS"), cuentasPagarRouter);
   app.use("/api/nomina", exigirSesion, exigirArea("GASTOS"), nominaRouter);
   app.use("/api/conductores", exigirSesion, exigirArea("CONDUCTORES"), conductoresRouter);
   app.use("/api/utilidades", exigirSesion, exigirArea("LIQUIDACION"), utilidadesRouter);

@@ -555,7 +555,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1214 funciones, componentes, métodos y rutas en 80 archivos._
+_1260 funciones, componentes, métodos y rutas en 83 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -574,6 +574,7 @@ _1214 funciones, componentes, métodos y rutas en 80 archivos._
 - [`src/contingencia.ts`](#srccontingenciats) (9)
 - [`src/correo.ts`](#srccorreots) (9)
 - [`src/cuadro.ts`](#srccuadrots) (46)
+- [`src/cuentasPagar.ts`](#srccuentaspagarts) (22)
 - [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (2)
 - [`src/db.ts`](#srcdbts) (4)
 - [`src/documentosEmpresa.ts`](#srcdocumentosempresats) (7)
@@ -584,7 +585,7 @@ _1214 funciones, componentes, métodos y rutas en 80 archivos._
 - [`src/gastos.ts`](#srcgastosts) (39)
 - [`src/importaciones.ts`](#srcimportacionests) (14)
 - [`src/index.ts`](#srcindexts) (1)
-- [`src/inicioResumen.ts`](#srcinicioresuments) (19)
+- [`src/inicioResumen.ts`](#srcinicioresuments) (20)
 - [`src/inicioUsuario.ts`](#srciniciousuariots) (6)
 - [`src/liquidacionDuenos.ts`](#srcliquidacionduenosts) (8)
 - [`src/nomina.ts`](#srcnominats) (43)
@@ -598,6 +599,7 @@ _1214 funciones, componentes, métodos y rutas en 80 archivos._
 - [`src/rentabilidad.ts`](#srcrentabilidadts) (13)
 - [`src/repo.ts`](#srcrepots) (96)
 - [`src/reportes.ts`](#srcreportests) (10)
+- [`src/retenciones.ts`](#srcretencionests) (8)
 - [`src/rndc/builders.ts`](#srcrndcbuildersts) (44)
 - [`src/rndc/client.ts`](#srcrndcclientts) (12)
 - [`src/rndc/conexion.ts`](#srcrndcconexionts) (4)
@@ -615,6 +617,7 @@ _1214 funciones, componentes, métodos y rutas en 80 archivos._
 - [`src/routes/conductores.ts`](#srcroutesconductorests) (24)
 - [`src/routes/control.ts`](#srcroutescontrolts) (5)
 - [`src/routes/cuadro.ts`](#srcroutescuadrots) (54)
+- [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (15)
 - [`src/routes/despacho.ts`](#srcroutesdespachots) (50)
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (28)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
@@ -2108,6 +2111,95 @@ _1214 funciones, componentes, métodos y rutas en 80 archivos._
     Cambia nombre, ciudad y/o si esta activa. Una bomba inactiva ya no se
     ofrece al registrar anticipos, pero sus anticipos viejos se conservan.
 
+### `src/cuentasPagar.ts`
+
+> Cuentas por pagar (fase 1): proveedores, conceptos de retencion, facturas
+> de proveedor y pagos. Las reglas sin base de datos estan en retenciones.ts.
+>
+> - Toda factura de proveedor pasa por aqui, de credito o de contado (la de
+>   contado se registra y se paga en el mismo paso).
+> - Cada factura crea su gasto en el libro (origen PROVEEDOR) por el
+>   TOTAL (subtotal + IVA), con su reparto a vehiculos, socios o la empresa.
+>   Ese gasto se cambia o se anula desde la factura, no desde el libro.
+> - Al proveedor se le debe el neto: total menos retefuente, ReteIVA y
+>   ReteICA. Las retenciones se calculan con el concepto y el proveedor (ver
+>   retenciones.ts) y se pueden cambiar a mano.
+> - Un pago (comprobante de egreso) abona a una o varias facturas del mismo
+>   proveedor y empresa, sin pasarse del saldo. Cuando una factura queda en
+>   cero, su gasto toma la fecha del ultimo pago (flujo de caja); si se anula
+>   un pago, vuelve a quedar por pagar. Sin datos bancarios: solo la forma de
+>   pago y una referencia.
+
+- **`texto(v, max)`** · _función_
+  Texto recortado, o null si queda vacio.
+
+- **`plata(v)`** · _función_
+  Pesos con dos decimales como maximo.
+
+- **`si(v)`** · _función_
+  Si/no que llega del navegador.
+
+- **`fechaDe(v, campo)`** · _función_
+  Fecha "AAAA-MM-DD" valida o error con el nombre del campo.
+
+- **`valorDe(v, campo, {...})`** · _función_
+  Valor en pesos mayor o igual que cero (o error).
+
+- **`enTransaccion(fn)`** · _función_
+  Ejecuta en una transaccion.
+
+- **`aConcepto(r)`** · _función_
+  Concepto de la base al tipo.
+
+- **`cuentasPagar`** · _módulo_
+  Cuentas por pagar: proveedores, conceptos de retencion, facturas y pagos.
+
+  - **`cuentasPagar.conceptos()`** · _método_
+    Conceptos de retencion (los inactivos al final).
+
+  - **`cuentasPagar.guardarConcepto(d, id)`** · _método_
+    Crea o cambia un concepto. Cambiarlo no toca las facturas ya registradas.
+
+  - **`cuentasPagar.proveedores(filtro)`** · _método_
+    Proveedores con lo que se les debe.
+
+  - **`cuentasPagar.guardarProveedor(d, id)`** · _método_
+    Crea o cambia un proveedor (el NIT no se repite).
+
+  - **`cuentasPagar.facturas(filtro)`** · _método_
+    Facturas de proveedor con su saldo y sus pagos, las mas recientes primero.
+
+  - **`cuentasPagar.leerFactura(d, id)`** · _método_
+    Valida la factura y calcula sus retenciones (salvo que vengan a mano).
+    Devuelve las columnas de la factura y los datos del gasto que crea.
+
+  - **`cuentasPagar.crearFactura(d, usuarioId)`** · _método_
+    Registra una factura y su gasto. De contado (pagoContado con fecha y
+    forma): queda pagada en el mismo paso. Devuelve el id.
+
+  - **`cuentasPagar.actualizarFactura(id, d)`** · _método_
+    Cambia una factura y su gasto. El neto no puede quedar por debajo de lo ya pagado.
+
+  - **`cuentasPagar.anularFactura(id)`** · _método_
+    Anula una factura sin pagos y su gasto (queda en el libro como anulado).
+
+  - **`cuentasPagar.registrarPago(d, usuarioId)`** · _método_
+    Registra un pago a un proveedor. Con aplicaciones ({ facturaId, valor }),
+    abona a esas facturas; con solo el valor, abona primero a la que vence
+    antes. Nunca deja una factura con saldo negativo. Devuelve el id.
+
+  - **`cuentasPagar.anularPago(id)`** · _método_
+    Anula un pago: sus facturas vuelven a quedar con saldo.
+
+  - **`cuentasPagar.sincronizarGasto(facturaIds)`** · _método_
+    Fecha de pago del gasto de cada factura: la del ultimo pago si quedo en cero; si no, por pagar.
+
+  - **`cuentasPagar.pagos(filtro)`** · _método_
+    Pagos a proveedores, los mas recientes primero.
+
+  - **`cuentasPagar.porVencer(dias)`** · _método_
+    Facturas con saldo vencidas o que vencen en los proximos dias (para Sofi en el Inicio).
+
 ### `src/cuentasVehiculo.ts`
 
 > Cuenta de cada vehiculo en el mes (como el cuadro SWK-973 de Excel): para
@@ -2414,14 +2506,18 @@ _1214 funciones, componentes, métodos y rutas en 80 archivos._
   - **`gastos.crear(d, usuarioId, origen)`** · _método_
     Registra un gasto con sus causaciones y su reparto. Devuelve el id.
 
-  - **`gastos.actualizar(id, d)`** · _método_
-    Cambia un gasto y recalcula su reparto (solo si sus meses, los de antes y los nuevos, estan abiertos).
+  - **`gastos.actualizar(id, d, {...})`** · _método_
+    Cambia un gasto y recalcula su reparto (solo si sus meses, los de antes y
+    los nuevos, estan abiertos). desdeOrigen: lo cambia el modulo que lo creo
+    (la factura de proveedor), no el libro.
 
-  - **`gastos.pago(id, d)`** · _método_
-    Solo la fecha de pago y el link del soporte (no tocan el reparto, asi que se pueden cambiar con el mes cerrado).
+  - **`gastos.pago(id, d, {...})`** · _método_
+    Solo la fecha de pago y el link del soporte (no tocan el reparto, asi que
+    se pueden cambiar con el mes cerrado). La fecha de pago de una factura de
+    proveedor la ponen sus pagos en Cuentas por pagar (desdeOrigen).
 
-  - **`gastos.anular(id)`** · _método_
-    Anula un gasto: deja de contar (se borra su reparto) pero queda en el libro.
+  - **`gastos.anular(id, {...})`** · _método_
+    Anula un gasto: deja de contar (se borra su reparto) pero queda en el libro. desdeOrigen: lo anula la factura de proveedor.
 
   - **`gastos.revisarDuplicados(d)`** · _método_
     Gastos ya guardados que pueden ser el mismo que este (la misma factura, o
@@ -2651,6 +2747,10 @@ _1214 funciones, componentes, métodos y rutas en 80 archivos._
 
 - **`prioridadFacturacion(filas, hoy, desde)`** · _función_
   Prioridad 3: facturacion (la alerta de facturacion del seguimiento de cada viaje).
+
+- **`prioridadProveedores(facturas)`** · _función_
+  Prioridad 5, pagos a proveedores: facturas con saldo vencidas (urgentes) y
+  las que vencen en los proximos dias. Solo para quien ve Gastos.
 
 - **`diaCorto(d)`** · _función_
   "2026-11-25" -> "25/11".
@@ -3786,6 +3886,55 @@ _1214 funciones, componentes, métodos y rutas en 80 archivos._
 
   - **`reportes.bomba(q, hoy)`** · _método_
     Reporte de la bomba entre dos fechas ({ desde, hasta }).
+
+### `src/retenciones.ts`
+
+> Reglas de Cuentas por pagar sin base de datos (se prueban aparte en
+> retenciones.test.ts): retenciones de una factura de proveedor, su saldo,
+> su estado y la edad de la deuda.
+>
+> Una factura de proveedor se lee de dos maneras:
+> - El gasto (lo que carga el carro o la empresa): el total de la factura,
+>   subtotal + IVA. La retencion no es un descuento: es plata del proveedor
+>   que se le debe a la DIAN (o al municipio).
+> - La cuenta por pagar (lo que se le gira al proveedor): el total menos las
+>   retenciones.
+>
+> Retenciones (las dos empresas son agentes de retencion):
+> - Retefuente: tarifa del concepto sobre el subtotal SIN IVA, solo si el
+>   subtotal llega a la base minima del concepto. Al autorretenedor no se le
+>   practica.
+> - ReteIVA: tarifa (15%) sobre el IVA, si el concepto la lleva, el
+>   proveedor es responsable de IVA y el subtotal llega a la base minima.
+> - ReteICA: tarifa por mil del concepto sobre el subtotal, si el proveedor
+>   la lleva y el subtotal llega a la base minima de ICA del concepto.
+> Los valores se redondean al peso. Se pueden cambiar a mano en la factura.
+
+- **`pesos(n)`** · _función_
+  Pesos con puntos de miles (sin decimales), para los motivos.
+
+- **`calcularRetenciones(subtotal, iva, concepto, proveedor)`** · _función_
+  Retenciones de una factura segun el concepto y el proveedor.
+
+- **`valoresFactura(f)`** · _función_
+  Valores de una factura: total (el gasto) y neto (lo que se le paga al proveedor).
+
+- **`estadoFactura(f, hoy)`** · _función_
+  Estado segun lo pagado y el vencimiento.
+
+- **`diasEntreFechas(a, b)`** · _función_
+  Dias entre dos fechas "AAAA-MM-DD" (b - a).
+
+- **`edadDeuda(vencimiento, hoy)`** · _función_
+  Tramo de edad segun los dias de vencida (0 o menos: por vencer).
+
+- **`vencimientoDe(fecha, diasCredito)`** · _función_
+  Vencimiento: la fecha de la factura mas los dias de credito.
+
+- **`aplicarPago(valor, facturas)`** · _función_
+  Reparte un pago entre facturas, de la que vence primero a la ultima, sin
+  pasarse del saldo de cada una. Devuelve lo aplicado a cada factura y lo que
+  sobro (si el pago es mayor que la deuda).
 
 ### `src/rndc/builders.ts`
 
@@ -5314,6 +5463,56 @@ _1214 funciones, componentes, métodos y rutas en 80 archivos._
 
 - **`DELETE /:id/anticipos/:anticipoId`** · _ruta HTTP_
   DELETE /api/cuadro/:id/anticipos/:anticipoId: quita un anticipo.
+
+### `src/routes/cuentasPagar.ts`
+
+- **`exigirEmpresa(req, empresa)`** · _función_
+  M&C solo registra y paga en su empresa.
+
+- **`exigirFactura(req, id)`** · _función_
+  La factura existe y el usuario la puede cambiar.
+
+- **`GET /opciones`** · _ruta HTTP_
+  GET /api/cuentas-pagar/opciones: conceptos de retencion y proveedores.
+
+- **`GET /facturas`** · _ruta HTTP_
+  GET /api/cuentas-pagar/facturas: todas las facturas de proveedor con su saldo y pagos.
+
+- **`POST /facturas`** · _ruta HTTP_
+  POST /api/cuentas-pagar/facturas: registra una factura y su gasto
+  ({ empresa, proveedorId, numero, fecha, vencimiento?, conceptoId?, subtotal, iva,
+  retencionesManual?, retefuente?, reteiva?, reteica?, descripcion, categoria, destinos,
+  forma?, causaDesde?, causaCuotas?, periodicidad?, soporteUrl?, pagoContado? }).
+
+- **`PUT /facturas/:id`** · _ruta HTTP_
+  PUT /api/cuentas-pagar/facturas/:id: cambia la factura y su gasto.
+
+- **`DELETE /facturas/:id`** · _ruta HTTP_
+  DELETE /api/cuentas-pagar/facturas/:id: anula una factura sin pagos y su gasto.
+
+- **`GET /pagos`** · _ruta HTTP_
+  GET /api/cuentas-pagar/pagos: pagos a proveedores con las facturas que abonaron.
+
+- **`POST /pagos`** · _ruta HTTP_
+  POST /api/cuentas-pagar/pagos: registra un pago ({ empresa, proveedorId, fecha, forma, referencia?, nota?, aplicaciones? o valor }).
+
+- **`DELETE /pagos/:id`** · _ruta HTTP_
+  DELETE /api/cuentas-pagar/pagos/:id: anula un pago (sus facturas vuelven a quedar con saldo).
+
+- **`POST /proveedores`** · _ruta HTTP_
+  POST /api/cuentas-pagar/proveedores: crea un proveedor.
+
+- **`PUT /proveedores/:id`** · _ruta HTTP_
+  PUT /api/cuentas-pagar/proveedores/:id: cambia un proveedor.
+
+- **`exigirConceptos(req)`** · _función_
+  Los conceptos de retencion no los cambia M&C.
+
+- **`POST /conceptos`** · _ruta HTTP_
+  POST /api/cuentas-pagar/conceptos: crea un concepto de retencion.
+
+- **`PUT /conceptos/:id`** · _ruta HTTP_
+  PUT /api/cuentas-pagar/conceptos/:id: cambia un concepto (las facturas ya registradas no cambian).
 
 ### `src/routes/despacho.ts`
 

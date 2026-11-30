@@ -17,6 +17,7 @@ import {
   prioridadFacturacion,
   prioridadIncidencias,
   prioridadPapeles,
+  prioridadProveedores,
 } from "./inicioResumen";
 import { validarDocumento } from "./documentosEmpresa";
 
@@ -260,5 +261,20 @@ describe("documentos de las empresas", () => {
     expect(() => validarDocumento({ empresa: "OTRA", nombre: "x" })).toThrow(/empresa/);
     expect(() => validarDocumento({ empresa: "LOPEZ", nombre: "" })).toThrow(/nombre/);
     expect(() => validarDocumento({ empresa: "LOPEZ", nombre: "x", fechaVencimiento: "01/12/2026" })).toThrow(/fecha/);
+  });
+});
+
+describe("pagos a proveedores", () => {
+  test("las vencidas son urgentes y las que vencen pronto van aparte", () => {
+    const p = prioridadProveedores([
+      { id: 1, proveedor: "LLANTAS SA", numero: "FE-1", saldo: 1_165_000, diasVencida: 3 },
+      { id: 2, proveedor: "TALLER", numero: "88", saldo: 200_000, diasVencida: -2 },
+    ]);
+    expect(p.numero).toBe(5);
+    expect(p.grupos[0]).toMatchObject({ titulo: "Facturas vencidas", total: 1, urgentes: 1 });
+    expect(p.grupos[0].items[0]).toMatchObject({ texto: "LLANTAS SA · factura FE-1", ruta: "/cuentas-pagar?factura=1" });
+    expect(p.grupos[0].items[0].detalle).toContain("vencio hace 3 dia(s)");
+    expect(p.grupos[1].items[0]).toMatchObject({ nivel: "atencion" });
+    expect(p.grupos[1].items[0].detalle).toContain("vence en 2 dia(s)");
   });
 });

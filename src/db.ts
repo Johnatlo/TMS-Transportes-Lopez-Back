@@ -1265,6 +1265,7 @@ export async function initSchema(): Promise<void> {
     ["gastos", "cuentaViajeId", "INT"],
     // El gasto de la nomina del conductor que sale al liquidarlo en Cuentas conductores (antes salia solo al aprobar la nomina).
     ["gastos", "liquidacionConductorId", "INT"],
+    ["gastos", "facturaProveedorId", "INT"],
 
     // Tarifa que ya no viene en la matriz importada pero la usan viajes o la matriz de fletes conductor: queda, retirada.
     ["tarifas_flete", "retirada", "TINYINT(1) NOT NULL DEFAULT 0"],
@@ -1416,6 +1417,107 @@ export async function initSchema(): Promise<void> {
       gastoId INT,
       UNIQUE KEY uq_credito_cuota (creditoId, numero),
       CONSTRAINT fk_cuota_credito FOREIGN KEY (creditoId) REFERENCES creditos(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  // Cuentas por pagar (ver cuentasPagar.ts): conceptos de retencion, proveedores,
+  // facturas de proveedor (cada una con su gasto) y pagos (abonos a una o varias facturas).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS conceptos_retencion (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      nombre VARCHAR(80) NOT NULL,
+      tarifaRetefuente DECIMAL(6,3) NOT NULL DEFAULT 0,
+      baseMinima DECIMAL(15,2) NOT NULL DEFAULT 0,
+      tarifaReteIva DECIMAL(6,3) NOT NULL DEFAULT 15,
+      aplicaReteIva TINYINT(1) NOT NULL DEFAULT 1,
+      tarifaReteIca DECIMAL(7,3) NOT NULL DEFAULT 0,
+      baseMinimaIca DECIMAL(15,2) NOT NULL DEFAULT 0,
+      activo TINYINT(1) NOT NULL DEFAULT 1
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  // Conceptos de arranque (se cambian en Cuentas por pagar > Conceptos). Base minima de
+  // retefuente: 500.000 sin IVA (la regla de la empresa). ReteICA sin tarifa hasta que se ponga.
+  const [[hayConceptos]] = await pool.query<RowDataPacket[]>("SELECT COUNT(*) AS n FROM conceptos_retencion");
+  if (Number(hayConceptos.n) === 0)
+    await pool.query("INSERT INTO conceptos_retencion (nombre, tarifaRetefuente, baseMinima, aplicaReteIva, baseMinimaIca) VALUES ?", [
+      [
+        ["Compras", 2.5, 500000, 1, 500000],
+        ["Servicios generales", 4, 500000, 1, 500000],
+        ["Mantenimiento y reparacion de vehiculos", 4, 500000, 1, 500000],
+        ["Honorarios", 11, 0, 1, 0],
+        ["Arrendamiento de inmuebles", 3.5, 500000, 1, 500000],
+        ["Transporte de carga", 1, 500000, 1, 500000],
+        ["Combustibles", 0.1, 0, 0, 0],
+        ["Sin retencion", 0, 0, 0, 0],
+      ],
+    ]);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS proveedores (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      nit VARCHAR(20) NOT NULL,
+      nombre VARCHAR(150) NOT NULL,
+      responsableIva TINYINT(1) NOT NULL DEFAULT 1,
+      autorretenedor TINYINT(1) NOT NULL DEFAULT 0,
+      aplicaReteIca TINYINT(1) NOT NULL DEFAULT 1,
+      conceptoId INT,
+      diasCredito INT NOT NULL DEFAULT 30,
+      contacto VARCHAR(100),
+      telefono VARCHAR(30),
+      correo VARCHAR(120),
+      activo TINYINT(1) NOT NULL DEFAULT 1,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_proveedor_nit (nit)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS facturas_proveedor (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      empresa VARCHAR(10) NOT NULL,
+      proveedorId INT NOT NULL,
+      numero VARCHAR(40) NOT NULL,
+      fecha DATE NOT NULL,
+      vencimiento DATE NOT NULL,
+      conceptoId INT,
+      subtotal DECIMAL(15,2) NOT NULL,
+      iva DECIMAL(15,2) NOT NULL DEFAULT 0,
+      retefuente DECIMAL(15,2) NOT NULL DEFAULT 0,
+      reteiva DECIMAL(15,2) NOT NULL DEFAULT 0,
+      reteica DECIMAL(15,2) NOT NULL DEFAULT 0,
+      retencionesManual TINYINT(1) NOT NULL DEFAULT 0,
+      descripcion VARCHAR(300) NOT NULL,
+      gastoId INT,
+      soporteUrl VARCHAR(500),
+      anulada TINYINT(1) NOT NULL DEFAULT 0,
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_factura_proveedor (proveedorId),
+      INDEX idx_factura_vence (vencimiento)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pagos_proveedor (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      empresa VARCHAR(10) NOT NULL,
+      proveedorId INT NOT NULL,
+      fecha DATE NOT NULL,
+      forma VARCHAR(15) NOT NULL DEFAULT 'TRANSFERENCIA',
+      referencia VARCHAR(60),
+      valor DECIMAL(15,2) NOT NULL,
+      nota VARCHAR(300),
+      anulado TINYINT(1) NOT NULL DEFAULT 0,
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_pago_proveedor (proveedorId)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pagos_proveedor_facturas (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      pagoId INT NOT NULL,
+      facturaId INT NOT NULL,
+      valor DECIMAL(15,2) NOT NULL,
+      INDEX idx_aplicacion_factura (facturaId),
+      CONSTRAINT fk_aplicacion_pago FOREIGN KEY (pagoId) REFERENCES pagos_proveedor(id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
 

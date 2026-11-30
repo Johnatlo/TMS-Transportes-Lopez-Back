@@ -38,6 +38,8 @@ import { utilidades, vehiculosDeMyc } from "./utilidades";
 import type { UtilidadesMes, VistaUtilidades } from "./utilidades";
 import { rentabilidad } from "./rentabilidad";
 import { sqlFlota } from "./flota";
+import { cuentasPagar } from "./cuentasPagar";
+import type { FacturaProveedor } from "./cuentasPagar";
 
 /** Partes del resumen que se pueden pedir. */
 export type ParteResumen = "sofi" | "cifras" | "cobros" | "rentabilidad" | "reparto";
@@ -265,6 +267,27 @@ export function prioridadFacturacion(filas: FilaCuadro[], hoy: string, desde = S
     numero: 3,
     titulo: "Facturacion",
     grupos: [grupo("Listos para facturar", porFacturar, "/cuadro"), grupo("Enviados o facturados sin numero o sin fecha", enviados, "/cuadro")],
+  };
+}
+
+/**
+ * Prioridad 5, pagos a proveedores: facturas con saldo vencidas (urgentes) y
+ * las que vencen en los proximos dias. Solo para quien ve Gastos.
+ */
+export function prioridadProveedores(facturas: Pick<FacturaProveedor, "id" | "proveedor" | "numero" | "saldo" | "diasVencida">[]): PrioridadSofi {
+  const item = (f: (typeof facturas)[number]): ItemSofi => ({
+    nivel: f.diasVencida > 0 ? "urgente" : "atencion",
+    texto: `${f.proveedor} · factura ${f.numero}`,
+    detalle: `Saldo $ ${Math.round(f.saldo).toLocaleString("es-CO")}, ${cuandoVence(-f.diasVencida)}.`,
+    ruta: `/cuentas-pagar?factura=${f.id}`,
+  });
+  return {
+    numero: 5,
+    titulo: "Pagos a proveedores",
+    grupos: [
+      grupo("Facturas vencidas", facturas.filter((f) => f.diasVencida > 0).map(item), "/cuentas-pagar"),
+      grupo("Vencen esta semana", facturas.filter((f) => f.diasVencida <= 0).map(item), "/cuentas-pagar"),
+    ],
   };
 }
 
@@ -587,17 +610,19 @@ export async function resumenInicio(rol: Rol, pedidas: ParteResumen[]): Promise<
     tareas.push(
       (async () => {
         const filas = await filasCuadro;
-        const [alertas, empresa, incidencias, vigilar] = await Promise.all([
+        const [alertas, empresa, incidencias, vigilar, proveedores] = await Promise.all([
           revisarVencimientos(),
           documentosEmpresa.listar(),
           leerIncidencias(filas, hoy),
           vigilados(),
+          puede(rol, "GASTOS") ? cuentasPagar.porVencer() : Promise.resolve(null),
         ]);
         r.sofi = [
           prioridadDocumentos(alertasVigiladas([...alertas.vencidos, ...alertas.porVencer], vigilar), empresa, hoy),
           prioridadPapeles(filas, hoy),
           prioridadFacturacion(filas, hoy),
           prioridadIncidencias(incidencias),
+          ...(proveedores ? [prioridadProveedores(proveedores)] : []),
         ];
       })(),
     );

@@ -83,6 +83,8 @@ export interface Gasto {
   origen: string;
   creditoId: number | null;
   nominaId: number | null;
+  /** La factura de proveedor que lo genero (Cuentas por pagar). */
+  facturaProveedorId: number | null;
   anulado: boolean;
   creadoPor: string | null;
   creadoEn: string;
@@ -324,6 +326,7 @@ function exigirManual(g: Gasto, accion: "cambiar" | "anular" = "cambiar"): void 
   if (g.origen === "CREDITO") throw new ErrorCuadro("Este gasto sale de un credito: se cambia desde el credito (pago de la cuota).");
   if (g.origen === "NOMINA") throw new ErrorCuadro("Este gasto sale de la nomina: reabre la nomina para cambiarlo.");
   if (g.origen === "CUENTA_VIAJE") throw new ErrorCuadro("Este gasto sale de una cuenta de viaje: se cambia en Cuentas vehiculos > Cuentas de viaje.");
+  if (g.origen === "PROVEEDOR") throw new ErrorCuadro("Este gasto sale de una factura de proveedor: se cambia en Cuentas por pagar.");
   if (g.origen === "LIQUIDACION")
     throw new ErrorCuadro("Este gasto sale de la liquidacion de un conductor: quita la liquidacion en Cuentas conductores > Liquidacion para cambiarlo.");
   // Un periodo de un recurrente se puede anular (ese mes no se pago), pero su valor se cambia en el recurrente.
@@ -423,6 +426,7 @@ export const gastos = {
       origen: f.origen,
       nominaId: f.nominaId ?? null,
       creditoId: f.creditoId ?? null,
+      facturaProveedorId: f.facturaProveedorId ?? null,
       anulado: !!f.anulado,
       creadoPor: f.creadoPor ?? null,
       creadoEn: f.creadoEn instanceof Date ? f.creadoEn.toISOString() : String(f.creadoEn),
@@ -460,6 +464,8 @@ export const gastos = {
       cuentaViajeId?: number | null;
       /** La liquidacion del conductor que lo genero (Cuentas conductores > Liquidacion). */
       liquidacionConductorId?: number | null;
+      /** La factura de proveedor que lo genero (Cuentas por pagar). */
+      facturaProveedorId?: number | null;
     } = {
       origen: "MANUAL",
       creditoId: null,
@@ -479,8 +485,8 @@ export const gastos = {
       const [res] = await con.query<ResultSetHeader>(
         `INSERT INTO gastos (empresa, tipo, categoria, descripcion, monto, fechaPago, soporteUrl, causaDesde, causaCuotas, causaHasta, destinos, origen,
                              creditoId, nominaId, creadoPorId, forma, periodicidad, proveedor, numeroFactura, tipoFactura, recurrenteId, periodo, cuentaViajeId,
-                             liquidacionConductorId)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                             liquidacionConductorId, facturaProveedorId)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           g.empresa,
           g.tipo,
@@ -506,6 +512,7 @@ export const gastos = {
           origen.periodo ?? null,
           origen.cuentaViajeId ?? null,
           origen.liquidacionConductorId ?? null,
+          origen.facturaProveedorId ?? null,
         ],
       );
       await escribirReparto(con, res.insertId, g);
@@ -513,12 +520,16 @@ export const gastos = {
     });
   },
 
-  /** Cambia un gasto y recalcula su reparto (solo si sus meses, los de antes y los nuevos, estan abiertos). */
-  async actualizar(id: number, d: Record<string, unknown>): Promise<void> {
+  /**
+   * Cambia un gasto y recalcula su reparto (solo si sus meses, los de antes y
+   * los nuevos, estan abiertos). desdeOrigen: lo cambia el modulo que lo creo
+   * (la factura de proveedor), no el libro.
+   */
+  async actualizar(id: number, d: Record<string, unknown>, { desdeOrigen = false }: { desdeOrigen?: boolean } = {}): Promise<void> {
     const [actual] = await this.listar({ id });
     if (!actual) throw new ErrorCuadro("Ese gasto no existe.");
     if (actual.anulado) throw new ErrorCuadro("Ese gasto esta anulado.");
-    exigirManual(actual);
+    if (!desdeOrigen) exigirManual(actual);
     const g = await validarGasto(d);
     await exigirAbierto([...actual.causaciones.map((c) => c.fecha), ...causacionesDe(g).map((c) => c.fecha)]);
     await enTransaccion(async (con) => {
@@ -548,8 +559,16 @@ export const gastos = {
     });
   },
 
-  /** Solo la fecha de pago y el link del soporte (no tocan el reparto, asi que se pueden cambiar con el mes cerrado). */
-  async pago(id: number, d: Record<string, unknown>): Promise<void> {
+  /**
+   * Solo la fecha de pago y el link del soporte (no tocan el reparto, asi que
+   * se pueden cambiar con el mes cerrado). La fecha de pago de una factura de
+   * proveedor la ponen sus pagos en Cuentas por pagar (desdeOrigen).
+   */
+  async pago(id: number, d: Record<string, unknown>, { desdeOrigen = false }: { desdeOrigen?: boolean } = {}): Promise<void> {
+    if (!desdeOrigen && "fechaPago" in d) {
+      const [[g]] = await pool.query<RowDataPacket[]>("SELECT origen FROM gastos WHERE id = ?", [id]);
+      if (g?.origen === "PROVEEDOR") throw new ErrorCuadro("Este gasto es una factura de proveedor: registra el pago en Cuentas por pagar.");
+    }
     const sets: string[] = [];
     const valores: unknown[] = [];
     if ("fechaPago" in d) {
@@ -563,11 +582,11 @@ export const gastos = {
     if (sets.length) await pool.query(`UPDATE gastos SET ${sets.join(", ")} WHERE id = ?`, [...valores, id]);
   },
 
-  /** Anula un gasto: deja de contar (se borra su reparto) pero queda en el libro. */
-  async anular(id: number): Promise<void> {
+  /** Anula un gasto: deja de contar (se borra su reparto) pero queda en el libro. desdeOrigen: lo anula la factura de proveedor. */
+  async anular(id: number, { desdeOrigen = false }: { desdeOrigen?: boolean } = {}): Promise<void> {
     const [actual] = await this.listar({ id });
     if (!actual || actual.anulado) return;
-    exigirManual(actual, "anular");
+    if (!desdeOrigen) exigirManual(actual, "anular");
     await exigirAbierto(actual.causaciones.map((c) => c.fecha));
     await enTransaccion(async (con) => {
       await con.query("DELETE FROM gastos_reparto WHERE gastoId = ?", [id]);
