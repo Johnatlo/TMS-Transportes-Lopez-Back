@@ -1266,6 +1266,11 @@ export async function initSchema(): Promise<void> {
     // El gasto de la nomina del conductor que sale al liquidarlo en Cuentas conductores (antes salia solo al aprobar la nomina).
     ["gastos", "liquidacionConductorId", "INT"],
     ["gastos", "facturaProveedorId", "INT"],
+    // Anticipo de la empresa cruzado con la cartera (ver seguimiento.sincronizarAnticiposCartera):
+    // el registro de la cartera que es el anticipo pagado de un viaje, y los viajes cuyo
+    // anticipo ya estaba escrito a mano en la cartera antes del cruce (no se cuentan dos veces).
+    ["cartera_anticipos_cliente_registros", "cuadroViajeId", "INT"],
+    ["cuadro_viajes", "anticipoEnCarteraManual", "TINYINT(1) NOT NULL DEFAULT 0"],
 
     // Tarifa que ya no viene en la matriz importada pero la usan viajes o la matriz de fletes conductor: queda, retirada.
     ["tarifas_flete", "retirada", "TINYINT(1) NOT NULL DEFAULT 0"],
@@ -1851,6 +1856,12 @@ export async function initSchema(): Promise<void> {
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'gastos' AND COLUMN_NAME = 'forma'`,
   );
   const formaEsNueva = (conForma as unknown[]).length === 0;
+  // ¿Ya existia el cruce de anticipos con la cartera? Si no, se marcan los viajes cuyo anticipo ya estaba escrito a mano (abajo).
+  const [conCruceAnticipos] = await pool.query(
+    `SELECT 1 FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cuadro_viajes' AND COLUMN_NAME = 'anticipoEnCarteraManual'`,
+  );
+  const cruceAnticiposEsNuevo = (conCruceAnticipos as unknown[]).length === 0;
 
   for (const [tabla, columna, definicion] of columnas) {
     const [filas] = await pool.query(
@@ -2013,6 +2024,21 @@ export async function initSchema(): Promise<void> {
   );
   if ((indiceReconocido as unknown[]).length === 0) {
     await pool.query("ALTER TABLE cuadro_viajes ADD UNIQUE KEY uk_reconocido (reconocidoDeViajeId, reconocidoTipo)");
+  }
+
+  // Un registro de la cartera por anticipo de viaje (el cruce no lo duplica).
+  const [indiceAnticipoViaje] = await pool.query(
+    `SELECT 1 FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cartera_anticipos_cliente_registros' AND INDEX_NAME = 'uk_anticipo_viaje'`,
+  );
+  if ((indiceAnticipoViaje as unknown[]).length === 0) {
+    await pool.query("ALTER TABLE cartera_anticipos_cliente_registros ADD UNIQUE KEY uk_anticipo_viaje (cuadroViajeId)");
+  }
+  // Una sola vez: los anticipos de viajes que ya estaban escritos a mano en la
+  // cartera de su factura quedan marcados para no restarlos dos veces.
+  if (cruceAnticiposEsNuevo) {
+    const { marcarAnticiposYaEnCartera } = await import("./seguimiento");
+    await marcarAnticiposYaEnCartera();
   }
 
   // Filas del cuadro por viaje: el historial de Viajes busca las remisiones y

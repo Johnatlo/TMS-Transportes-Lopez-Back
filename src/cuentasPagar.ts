@@ -161,6 +161,67 @@ const aConcepto = (r: RowDataPacket): ConceptoRetencion => ({
 const SQL_PAGADO = `(SELECT COALESCE(SUM(pf.valor), 0) FROM pagos_proveedor_facturas pf
                       JOIN pagos_proveedor p ON p.id = pf.pagoId AND p.anulado = 0 WHERE pf.facturaId = f.id)`;
 
+/**
+ * Valida un pago y decide a que facturas abona: con aplicaciones ({ facturaId,
+ * valor }) las revisa contra el saldo; con solo el valor abona primero a la
+ * que vence antes. Bloquea las facturas del proveedor (dos pagos al tiempo no
+ * pasan del saldo). sinPagoId: al corregir un pago, su propio abono no cuenta
+ * como pagado.
+ */
+async function prepararPago(con: PoolConnection, d: Record<string, unknown>, empresa: EmpresaVehiculo, proveedorId: number, sinPagoId: number | null) {
+  const fecha = fechaDe(d.fecha, "la fecha en que se hizo el pago");
+  const forma = (FORMAS_PAGO.includes(d.forma as FormaPago) ? d.forma : "TRANSFERENCIA") as FormaPago;
+  const pedidas = Array.isArray(d.aplicaciones)
+    ? (d.aplicaciones as Array<Record<string, unknown>>)
+        .map((a) => ({ facturaId: Number(a.facturaId), valor: valorDe(a.valor, "el valor de cada abono") }))
+        .filter((a) => a.valor > 0)
+    : null;
+  const [abiertas] = await con.query<RowDataPacket[]>(
+    `SELECT f.id, f.numero, f.fecha, f.vencimiento, f.subtotal + f.iva - f.retefuente - f.reteiva - f.reteica -
+            (SELECT COALESCE(SUM(pf.valor), 0) FROM pagos_proveedor_facturas pf
+               JOIN pagos_proveedor p ON p.id = pf.pagoId AND p.anulado = 0 AND p.id <> ? WHERE pf.facturaId = f.id) AS saldo
+       FROM facturas_proveedor f WHERE f.proveedorId = ? AND f.empresa = ? AND f.anulada = 0 FOR UPDATE`,
+    [sinPagoId ?? 0, proveedorId, empresa],
+  );
+  const saldos = abiertas.map((f) => ({
+    id: f.id as number,
+    numero: f.numero as string,
+    vencimiento: dia(f.vencimiento)!,
+    fecha: dia(f.fecha)!,
+    saldo: Number(f.saldo),
+  }));
+  let aplicaciones: Array<{ facturaId: number; valor: number }>;
+  if (pedidas) {
+    for (const a of pedidas) {
+      const f = saldos.find((s) => s.id === a.facturaId);
+      if (!f) throw new ErrorCuadro("Una de las facturas no es de ese proveedor y empresa, o esta anulada.");
+      if (a.valor > plata(f.saldo))
+        throw new ErrorCuadro(`A la factura ${f.numero} le quedan ${f.saldo.toLocaleString("es-CO")}: el abono no puede ser mayor.`);
+    }
+    aplicaciones = pedidas;
+  } else {
+    const valor = valorDe(d.valor, "el valor del pago", { positivo: true });
+    const r = aplicarPago(
+      valor,
+      saldos.filter((s) => s.saldo > 0),
+    );
+    if (r.sobrante > 0) throw new ErrorCuadro(`El pago es mayor que lo que se le debe a este proveedor (sobran ${r.sobrante.toLocaleString("es-CO")}).`);
+    aplicaciones = r.aplicado.map((a) => ({ facturaId: a.id, valor: a.valor }));
+  }
+  if (!aplicaciones.length) throw new ErrorCuadro("Elige a que facturas abona el pago.");
+  if (new Set(aplicaciones.map((a) => a.facturaId)).size !== aplicaciones.length) throw new ErrorCuadro("Una factura aparece dos veces en el pago.");
+  const antes = aplicaciones.map((a) => saldos.find((s) => s.id === a.facturaId)!).find((f) => f.fecha > fecha);
+  if (antes) throw new ErrorCuadro(`El pago no puede ser antes de la factura ${antes.numero} (${antes.fecha.split("-").reverse().join("/")}).`);
+  return {
+    fecha,
+    forma,
+    referencia: texto(d.referencia, 60),
+    nota: texto(d.nota, 300),
+    aplicaciones,
+    total: plata(aplicaciones.reduce((s, a) => s + a.valor, 0)),
+  };
+}
+
 /** Cuentas por pagar: proveedores, conceptos de retencion, facturas y pagos. */
 export const cuentasPagar = {
   /** Conceptos de retencion (los inactivos al final). */
@@ -536,60 +597,45 @@ export const cuentasPagar = {
     const empresa = String(d.empresa ?? "") as EmpresaVehiculo;
     if (!EMPRESAS.includes(empresa)) throw new ErrorCuadro("Elige la empresa que paga.");
     const proveedorId = Number(d.proveedorId);
-    const fecha = fechaDe(d.fecha, "la fecha del pago");
-    const forma = (FORMAS_PAGO.includes(d.forma as FormaPago) ? d.forma : "TRANSFERENCIA") as FormaPago;
-    const pedidas = Array.isArray(d.aplicaciones)
-      ? (d.aplicaciones as Array<Record<string, unknown>>)
-          .map((a) => ({ facturaId: Number(a.facturaId), valor: valorDe(a.valor, "el valor de cada abono") }))
-          .filter((a) => a.valor > 0)
-      : null;
     const ids = await enTransaccion(async (con) => {
-      // Saldos con las facturas bloqueadas: dos pagos al tiempo no pasan del saldo.
-      const [abiertas] = await con.query<RowDataPacket[]>(
-        `SELECT f.id, f.numero, f.fecha, f.vencimiento, f.subtotal + f.iva - f.retefuente - f.reteiva - f.reteica - ${SQL_PAGADO} AS saldo
-           FROM facturas_proveedor f WHERE f.proveedorId = ? AND f.empresa = ? AND f.anulada = 0 FOR UPDATE`,
-        [proveedorId, empresa],
-      );
-      const saldos = abiertas.map((f) => ({
-        id: f.id as number,
-        numero: f.numero as string,
-        vencimiento: dia(f.vencimiento)!,
-        fecha: dia(f.fecha)!,
-        saldo: Number(f.saldo),
-      }));
-      let aplicaciones: Array<{ facturaId: number; valor: number }>;
-      if (pedidas) {
-        for (const a of pedidas) {
-          const f = saldos.find((s) => s.id === a.facturaId);
-          if (!f) throw new ErrorCuadro("Una de las facturas no es de ese proveedor y empresa, o esta anulada.");
-          if (a.valor > plata(f.saldo))
-            throw new ErrorCuadro(`A la factura ${f.numero} le quedan ${f.saldo.toLocaleString("es-CO")}: el abono no puede ser mayor.`);
-        }
-        aplicaciones = pedidas;
-      } else {
-        const valor = valorDe(d.valor, "el valor del pago", { positivo: true });
-        const r = aplicarPago(
-          valor,
-          saldos.filter((s) => s.saldo > 0),
-        );
-        if (r.sobrante > 0) throw new ErrorCuadro(`El pago es mayor que lo que se le debe a este proveedor (sobran ${r.sobrante.toLocaleString("es-CO")}).`);
-        aplicaciones = r.aplicado.map((a) => ({ facturaId: a.id, valor: a.valor }));
-      }
-      if (!aplicaciones.length) throw new ErrorCuadro("Elige a que facturas abona el pago.");
-      const antes = aplicaciones.map((a) => saldos.find((s) => s.id === a.facturaId)!).find((f) => f.fecha > fecha);
-      if (antes) throw new ErrorCuadro(`El pago no puede ser antes de la factura ${antes.numero} (${antes.fecha.split("-").reverse().join("/")}).`);
-      const total = plata(aplicaciones.reduce((s, a) => s + a.valor, 0));
+      const p = await prepararPago(con, d, empresa, proveedorId, null);
       const [res] = await con.query<ResultSetHeader>(
         "INSERT INTO pagos_proveedor (empresa, proveedorId, fecha, forma, referencia, valor, nota, creadoPorId) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        [empresa, proveedorId, fecha, forma, texto(d.referencia, 60), total, texto(d.nota, 300), usuarioId],
+        [empresa, proveedorId, p.fecha, p.forma, p.referencia, p.total, p.nota, usuarioId],
       );
       await con.query("INSERT INTO pagos_proveedor_facturas (pagoId, facturaId, valor) VALUES ?", [
-        aplicaciones.map((a) => [res.insertId, a.facturaId, a.valor]),
+        p.aplicaciones.map((a) => [res.insertId, a.facturaId, a.valor]),
       ]);
-      return { pagoId: res.insertId, facturas: aplicaciones.map((a) => a.facturaId) };
+      return { pagoId: res.insertId, facturas: p.aplicaciones.map((a) => a.facturaId) };
     });
     await this.sincronizarGasto(ids.facturas);
     return ids.pagoId;
+  },
+
+  /**
+   * Corrige un pago: la fecha en que se hizo, la forma, la referencia, la nota
+   * y a que facturas abona (y cuanto). La empresa y el proveedor no cambian.
+   * Las facturas que deja y las que toma recalculan su saldo y su gasto.
+   */
+  async actualizarPago(id: number, d: Record<string, unknown>): Promise<void> {
+    const [actual] = await this.pagos({ id });
+    if (!actual) throw new ErrorCuadro("Ese pago no existe.");
+    if (actual.anulado) throw new ErrorCuadro("Ese pago esta anulado.");
+    const nuevas = await enTransaccion(async (con) => {
+      const p = await prepararPago(con, d, actual.empresa, actual.proveedorId, id);
+      await con.query("UPDATE pagos_proveedor SET fecha = ?, forma = ?, referencia = ?, valor = ?, nota = ? WHERE id = ?", [
+        p.fecha,
+        p.forma,
+        p.referencia,
+        p.total,
+        p.nota,
+        id,
+      ]);
+      await con.query("DELETE FROM pagos_proveedor_facturas WHERE pagoId = ?", [id]);
+      await con.query("INSERT INTO pagos_proveedor_facturas (pagoId, facturaId, valor) VALUES ?", [p.aplicaciones.map((a) => [id, a.facturaId, a.valor])]);
+      return p.aplicaciones.map((a) => a.facturaId);
+    });
+    await this.sincronizarGasto([...actual.facturas.map((f) => f.facturaId), ...nuevas]);
   },
 
   /** Anula un pago: sus facturas vuelven a quedar con saldo. */

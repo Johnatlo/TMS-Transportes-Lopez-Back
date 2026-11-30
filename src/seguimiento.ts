@@ -199,9 +199,11 @@ export interface RegistroAnticipoCliente {
   valor: number;
   /** Fecha en que el cliente transfirio (null en los que venian de antes). */
   fecha: string | null;
-  /** MANUAL: en la cartera; EXCEL: de la importacion; ANTERIOR: el valor que habia antes. */
-  origen: "MANUAL" | "EXCEL" | "ANTERIOR";
+  /** MANUAL: en la cartera; EXCEL: de la importacion; ANTERIOR: el valor que habia antes; VIAJE: el anticipo pagado de un viaje. */
+  origen: "MANUAL" | "EXCEL" | "ANTERIOR" | "VIAJE";
   registradoPor: string | null;
+  /** El viaje del anticipo (origen VIAJE). */
+  viaje: { id: number; placa: string | null; manifiesto: string | null; remision: string | null; fecha: string | null } | null;
 }
 
 /** Valor de una placa dentro de una factura (antes del anticipo del cliente). */
@@ -727,6 +729,111 @@ export type FilaSeguimiento = FilaCuadro & { alertaPapeles: AlertaFila | null; a
 /** Llave de una factura en los mapas: "numero|empresa" (el mismo numero puede repetirse entre clientes). */
 const llaveFactura = (numero: string, empresa: string) => `${numero}|${empresa}`;
 
+// ---------- Anticipos de la empresa cruzados con la cartera ----------
+//
+// El anticipo que da la empresa (cliente) en un viaje es plata que el cliente
+// ya pago de la factura de ese viaje. Se escribe en el viaje (Cuadro pagos o
+// Anticipos: valor y fecha de pago) y la cartera lo resta de la factura: cada
+// anticipo pagado de un viaje facturado tiene su registro en la cartera
+// (origen VIAJE, ligado al viaje), que sigue al viaje. Al reves, lo que se
+// registra en la cartera paga primero los anticipos por cobrar de los viajes
+// de la factura, asi queda escrito en todas partes una sola vez.
+
+/** Margen en pesos para dar por iguales dos valores (redondeos de antes). */
+const MARGEN_PESOS = 10;
+
+/** Condicion SQL (alias c) de un viaje cuyo anticipo pagado cuenta en la cartera de su factura. */
+const SQL_ANTICIPO_EN_CARTERA = `c.anulado = 0 AND c.anticipoEmpresaNoAplica = 0 AND c.anticipoEmpresa > 0
+   AND c.anticipoEmpresaFechaPago IS NOT NULL AND c.facturaNumero IS NOT NULL AND c.facturaNumero <> ''
+   AND c.anticipoEnCarteraManual = 0`;
+
+/**
+ * Viajes (en su orden) cuyo anticipo ya queda cubierto por lo escrito a mano
+ * en la cartera: se toman mientras quepan en ese total (con el margen de los
+ * redondeos). Asi lo que ya estaba en la cartera no se resta dos veces.
+ */
+export function viajesCubiertos(escrito: number, viajes: Array<{ id: number; valor: number }>): number[] {
+  const cubiertos: number[] = [];
+  let usado = 0;
+  for (const v of viajes) {
+    if (usado + v.valor > escrito + MARGEN_PESOS) break;
+    usado += v.valor;
+    cubiertos.push(v.id);
+  }
+  return cubiertos;
+}
+
+/**
+ * Reparte un anticipo registrado en la cartera entre los anticipos por cobrar
+ * de los viajes de la factura (los mas antiguos primero): paga los que caben
+ * completos. Si sobra y hay UN solo viaje al que le falta escribir el
+ * anticipo, el sobrante es el suyo. Lo que quede es un abono suelto.
+ */
+export function repartirAnticipoCartera(
+  valor: number,
+  porCobrar: Array<{ id: number; valor: number }>,
+  faltaRegistrar: number[],
+): { pagados: number[]; registrar: { id: number; valor: number } | null; sobrante: number } {
+  let resto = Math.round(valor);
+  const pagados: number[] = [];
+  for (const v of porCobrar) {
+    const suyo = Math.round(v.valor);
+    if (suyo <= resto) {
+      pagados.push(v.id);
+      resto -= suyo;
+    }
+  }
+  const registrar = resto > 0 && faltaRegistrar.length === 1 ? { id: faltaRegistrar[0], valor: resto } : null;
+  return { pagados, registrar, sobrante: registrar ? 0 : resto };
+}
+
+/**
+ * Pone la cartera al dia con los anticipos de los viajes: crea el registro de
+ * cada anticipo pagado de un viaje facturado, corrige el que cambio (valor,
+ * fecha o factura) y quita el de los viajes que ya no cuentan (anulados, sin
+ * factura o con el anticipo por cobrar otra vez). Solo toca registros VIAJE.
+ */
+export async function sincronizarAnticiposCartera(): Promise<void> {
+  await pool.query(
+    `DELETE r FROM cartera_anticipos_cliente_registros r LEFT JOIN cuadro_viajes c ON c.id = r.cuadroViajeId
+      WHERE r.cuadroViajeId IS NOT NULL AND (c.id IS NULL OR NOT (${SQL_ANTICIPO_EN_CARTERA}))`,
+  );
+  await pool.query(
+    `UPDATE cartera_anticipos_cliente_registros r JOIN cuadro_viajes c ON c.id = r.cuadroViajeId
+        SET r.facturaNumero = c.facturaNumero, r.empresa = c.empresa, r.valor = ROUND(c.anticipoEmpresa), r.fecha = c.anticipoEmpresaFechaPago
+      WHERE NOT (r.facturaNumero = c.facturaNumero AND r.empresa = c.empresa AND r.valor = ROUND(c.anticipoEmpresa) AND r.fecha <=> c.anticipoEmpresaFechaPago)`,
+  );
+  await pool.query(
+    `INSERT IGNORE INTO cartera_anticipos_cliente_registros (facturaNumero, empresa, valor, fecha, origen, cuadroViajeId)
+     SELECT c.facturaNumero, c.empresa, ROUND(c.anticipoEmpresa), c.anticipoEmpresaFechaPago, 'VIAJE', c.id
+       FROM cuadro_viajes c LEFT JOIN cartera_anticipos_cliente_registros r ON r.cuadroViajeId = c.id
+      WHERE r.id IS NULL AND ${SQL_ANTICIPO_EN_CARTERA}`,
+  );
+}
+
+/**
+ * Una sola vez, al crear el cruce: en cada factura, los anticipos pagados de
+ * sus viajes que ya estaban escritos a mano en la cartera (registros sin
+ * viaje) quedan marcados como ya incluidos, para no restarlos dos veces.
+ */
+export async function marcarAnticiposYaEnCartera(): Promise<void> {
+  const [escritos] = await pool.query<RowDataPacket[]>(
+    "SELECT facturaNumero, empresa, SUM(valor) AS valor FROM cartera_anticipos_cliente_registros WHERE cuadroViajeId IS NULL GROUP BY facturaNumero, empresa",
+  );
+  if (!escritos.length) return;
+  const [viajes] = await pool.query<RowDataPacket[]>(
+    `SELECT c.id, c.facturaNumero, c.empresa, c.anticipoEmpresa FROM cuadro_viajes c WHERE ${SQL_ANTICIPO_EN_CARTERA} ORDER BY c.fecha, c.id`,
+  );
+  const marcar: number[] = [];
+  for (const e of escritos) {
+    const suyos = viajes
+      .filter((v) => v.facturaNumero === e.facturaNumero && String(v.empresa).toUpperCase() === String(e.empresa).toUpperCase())
+      .map((v) => ({ id: v.id as number, valor: Math.round(Number(v.anticipoEmpresa)) }));
+    marcar.push(...viajesCubiertos(Number(e.valor), suyos));
+  }
+  if (marcar.length) await pool.query("UPDATE cuadro_viajes SET anticipoEnCarteraManual = 1 WHERE id IN (?)", [marcar]);
+}
+
 /** Lectura y escritura del seguimiento de papeles y de la cartera. */
 export const seguimiento = {
   /**
@@ -884,6 +991,8 @@ export const seguimiento = {
 
   /** Anticipo del cliente de cada factura (la suma de sus registros), por llave "numero|empresa". */
   async anticiposCliente(): Promise<Map<string, number>> {
+    // Primero la cartera al dia con los anticipos pagados en los viajes.
+    await sincronizarAnticiposCartera();
     const [rows] = await pool.query<RowDataPacket[]>(
       "SELECT facturaNumero, empresa, SUM(valor) AS valor FROM cartera_anticipos_cliente_registros GROUP BY facturaNumero, empresa",
     );
@@ -964,9 +1073,12 @@ export const seguimiento = {
 
   /** Los anticipos del cliente de una factura, uno por transferencia (el mas reciente primero). */
   async registrosAnticipoCliente(facturaNumero: unknown, empresa: unknown): Promise<RegistroAnticipoCliente[]> {
+    await sincronizarAnticiposCartera();
     const [rows] = await pool.query<RowDataPacket[]>(
-      `SELECT r.id, r.valor, r.fecha, r.origen, r.creadoEn, u.nombre AS registradoPor
+      `SELECT r.id, r.valor, r.fecha, r.origen, r.creadoEn, r.cuadroViajeId, u.nombre AS registradoPor,
+              c.placa, c.manifiesto, c.remision, c.fecha AS fechaViaje
          FROM cartera_anticipos_cliente_registros r LEFT JOIN usuarios u ON u.id = r.creadoPorId
+         LEFT JOIN cuadro_viajes c ON c.id = r.cuadroViajeId
         WHERE r.facturaNumero = ? AND r.empresa = ?
         ORDER BY COALESCE(r.fecha, '1000-01-01') DESC, r.id DESC`,
       [String(facturaNumero ?? ""), String(empresa ?? "")],
@@ -975,8 +1087,11 @@ export const seguimiento = {
       id: r.id,
       valor: Number(r.valor),
       fecha: dia(r.fecha),
-      origen: r.origen === "EXCEL" ? "EXCEL" : r.origen === "ANTERIOR" ? "ANTERIOR" : "MANUAL",
+      origen: r.cuadroViajeId ? "VIAJE" : r.origen === "EXCEL" ? "EXCEL" : r.origen === "ANTERIOR" ? "ANTERIOR" : "MANUAL",
       registradoPor: r.registradoPor ?? null,
+      viaje: r.cuadroViajeId
+        ? { id: r.cuadroViajeId, placa: r.placa ?? null, manifiesto: r.manifiesto ?? null, remision: r.remision ?? null, fecha: dia(r.fechaViaje) }
+        : null,
     }));
   },
 
@@ -993,15 +1108,67 @@ export const seguimiento = {
     if (!Number.isFinite(valor) || valor <= 0) throw new ErrorCuadro("Escribe el valor del anticipo (mayor que cero).");
     const fecha = String(d.fecha ?? "").slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new ErrorCuadro("Escribe la fecha en que el cliente transfirio.");
-    await pool.query(
-      "INSERT INTO cartera_anticipos_cliente_registros (facturaNumero, empresa, valor, fecha, origen, creadoPorId) VALUES (?, ?, ?, ?, 'MANUAL', ?)",
-      [facturaNumero, empresa, Math.round(valor), fecha, usuarioId],
+    // Primero paga los anticipos por cobrar de los viajes de la factura (asi
+    // quedan pagados tambien en el Cuadro pagos y en Anticipos); lo que sobre
+    // queda como abono suelto de la factura.
+    const viajes = (await cuadro.listar()).filter((f) => !f.anulado && f.facturaNumero === facturaNumero && f.empresa === empresa);
+    const orden = (a: FilaCuadro, b: FilaCuadro) => a.fecha.localeCompare(b.fecha) || a.id - b.id;
+    const reparto = repartirAnticipoCartera(
+      valor,
+      viajes
+        .filter((f) => f.estadoAnticipoEmpresa === "POR_COBRAR")
+        .sort(orden)
+        .map((f) => ({ id: f.id, valor: f.anticipoEmpresa ?? 0 })),
+      viajes
+        .filter((f) => f.estadoAnticipoEmpresa === "FALTA_REGISTRAR")
+        .sort(orden)
+        .map((f) => f.id),
     );
+    if (reparto.pagados.length)
+      await pool.query("UPDATE cuadro_viajes SET anticipoEmpresaFechaPago = ? WHERE id IN (?) AND anticipoEmpresaFechaPago IS NULL", [fecha, reparto.pagados]);
+    if (reparto.registrar)
+      await pool.query("UPDATE cuadro_viajes SET anticipoEmpresa = ?, anticipoEmpresaFechaPago = ?, anticipoEmpresaNoAplica = 0 WHERE id = ?", [
+        reparto.registrar.valor,
+        fecha,
+        reparto.registrar.id,
+      ]);
+    if (reparto.sobrante > 0)
+      await pool.query(
+        "INSERT INTO cartera_anticipos_cliente_registros (facturaNumero, empresa, valor, fecha, origen, creadoPorId) VALUES (?, ?, ?, ?, 'MANUAL', ?)",
+        [facturaNumero, empresa, reparto.sobrante, fecha, usuarioId],
+      );
+    await sincronizarAnticiposCartera();
   },
 
   /** Borra un anticipo del cliente (si se digito mal). */
   async borrarAnticipoCliente(id: number): Promise<void> {
+    const [[r]] = await pool.query<RowDataPacket[]>("SELECT facturaNumero, empresa, cuadroViajeId FROM cartera_anticipos_cliente_registros WHERE id = ?", [id]);
+    if (!r) return;
+    if (r.cuadroViajeId) {
+      // Es el anticipo de un viaje: vuelve a quedar por cobrar en el viaje (y en todas partes).
+      await pool.query("UPDATE cuadro_viajes SET anticipoEmpresaFechaPago = NULL WHERE id = ?", [r.cuadroViajeId]);
+    }
     await pool.query("DELETE FROM cartera_anticipos_cliente_registros WHERE id = ?", [id]);
+    if (!r.cuadroViajeId) {
+      // Si lo borrado cubria anticipos de viajes, esos vuelven a contar desde el viaje (siguen pagados alla).
+      const [[escrito]] = await pool.query<RowDataPacket[]>(
+        "SELECT COALESCE(SUM(valor), 0) AS valor FROM cartera_anticipos_cliente_registros WHERE facturaNumero = ? AND empresa = ? AND cuadroViajeId IS NULL",
+        [r.facturaNumero, r.empresa],
+      );
+      const [marcados] = await pool.query<RowDataPacket[]>(
+        "SELECT id, anticipoEmpresa FROM cuadro_viajes WHERE facturaNumero = ? AND empresa = ? AND anticipoEnCarteraManual = 1 ORDER BY fecha, id",
+        [r.facturaNumero, r.empresa],
+      );
+      const siguen = new Set(
+        viajesCubiertos(
+          Number(escrito.valor),
+          marcados.map((v) => ({ id: v.id, valor: Math.round(Number(v.anticipoEmpresa) || 0) })),
+        ),
+      );
+      const sueltos = marcados.map((v) => v.id as number).filter((v) => !siguen.has(v));
+      if (sueltos.length) await pool.query("UPDATE cuadro_viajes SET anticipoEnCarteraManual = 0 WHERE id IN (?)", [sueltos]);
+    }
+    await sincronizarAnticiposCartera();
   },
 
   /**

@@ -193,8 +193,21 @@ export interface LiquidacionMesConductor extends LiquidacionConductor {
         pension: number;
       })
     | null;
-  /** Prestamos con saldo o con descuento este mes. */
-  prestamosDetalle: Array<{ prestamoId: number; fecha: string; monto: number; saldo: number; cuota: number | null; descuento: number | null }>;
+  /**
+   * Prestamos con saldo o con descuento este mes. nota: el concepto del
+   * prestamo. debe: lo que queda debiendo al cerrar este mes (monto menos lo
+   * descontado hasta este mes, incluido): va en la hoja como "DEBE".
+   */
+  prestamosDetalle: Array<{
+    prestamoId: number;
+    fecha: string;
+    monto: number;
+    saldo: number;
+    cuota: number | null;
+    descuento: number | null;
+    nota?: string | null;
+    debe?: number;
+  }>;
   pagada: { fechaPago: string; total: number } | null;
   /** true: es la foto guardada al pagar (no se recalcula). */
   congelada?: boolean;
@@ -960,6 +973,11 @@ export const conductores = {
       if (pagada?.detalle) {
         try {
           const foto = JSON.parse(String(pagada.detalle)) as LiquidacionMesConductor;
+          // Las fotos de antes no traen el concepto del prestamo: se toma del prestamo.
+          foto.prestamosDetalle = (foto.prestamosDetalle ?? []).map((p) => ({
+            ...p,
+            nota: p.nota ?? susPrestamos.find((x) => x.id === p.prestamoId)?.nota ?? null,
+          }));
           conductores.push({ ...foto, pagada: { fechaPago: dia(pagada.fechaPago)!, total: Number(pagada.total) }, congelada: true });
           continue;
         } catch {
@@ -989,7 +1007,19 @@ export const conductores = {
               pension: calculo.pensionEmpleado,
             }
           : null,
-        prestamosDetalle: visibles.map((p) => ({ prestamoId: p.id, fecha: p.fecha, monto: p.monto, saldo: p.saldo, cuota: p.cuota, descuento: descuento(p) })),
+        prestamosDetalle: visibles.map((p) => ({
+          prestamoId: p.id,
+          fecha: p.fecha,
+          monto: p.monto,
+          saldo: p.saldo,
+          cuota: p.cuota,
+          descuento: descuento(p),
+          nota: p.nota,
+          debe: saldoPrestamo(
+            p.monto,
+            p.descuentos.filter((x) => x.mes <= m).map((x) => x.valor),
+          ),
+        })),
         pagada: pagada ? { fechaPago: dia(pagada.fechaPago)!, total: Number(pagada.total) } : null,
       });
     }

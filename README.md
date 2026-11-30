@@ -555,7 +555,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1260 funciones, componentes, métodos y rutas en 83 archivos._
+_1267 funciones, componentes, métodos y rutas en 83 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -574,7 +574,7 @@ _1260 funciones, componentes, métodos y rutas en 83 archivos._
 - [`src/contingencia.ts`](#srccontingenciats) (9)
 - [`src/correo.ts`](#srccorreots) (9)
 - [`src/cuadro.ts`](#srccuadrots) (46)
-- [`src/cuentasPagar.ts`](#srccuentaspagarts) (22)
+- [`src/cuentasPagar.ts`](#srccuentaspagarts) (24)
 - [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (2)
 - [`src/db.ts`](#srcdbts) (4)
 - [`src/documentosEmpresa.ts`](#srcdocumentosempresats) (7)
@@ -617,7 +617,7 @@ _1260 funciones, componentes, métodos y rutas en 83 archivos._
 - [`src/routes/conductores.ts`](#srcroutesconductorests) (24)
 - [`src/routes/control.ts`](#srcroutescontrolts) (5)
 - [`src/routes/cuadro.ts`](#srcroutescuadrots) (54)
-- [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (15)
+- [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (16)
 - [`src/routes/despacho.ts`](#srcroutesdespachots) (50)
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (28)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
@@ -635,7 +635,7 @@ _1260 funciones, componentes, métodos y rutas en 83 archivos._
 - [`src/scripts/respaldo.ts`](#srcscriptsrespaldots) (3)
 - [`src/scripts/verificar-rndc.ts`](#srcscriptsverificarrndcts) (5)
 - [`src/seed.ts`](#srcseedts) (1)
-- [`src/seguimiento.ts`](#srcseguimientots) (44)
+- [`src/seguimiento.ts`](#srcseguimientots) (48)
 - [`src/tarifasFlete.ts`](#srctarifasfletets) (16)
 - [`src/terceros.ts`](#srctercerosts) (13)
 - [`src/utilidades.ts`](#srcutilidadests) (34)
@@ -2151,6 +2151,13 @@ _1260 funciones, componentes, métodos y rutas en 83 archivos._
 - **`aConcepto(r)`** · _función_
   Concepto de la base al tipo.
 
+- **`prepararPago(con, d, empresa, proveedorId, sinPagoId)`** · _función_
+  Valida un pago y decide a que facturas abona: con aplicaciones ({ facturaId,
+  valor }) las revisa contra el saldo; con solo el valor abona primero a la
+  que vence antes. Bloquea las facturas del proveedor (dos pagos al tiempo no
+  pasan del saldo). sinPagoId: al corregir un pago, su propio abono no cuenta
+  como pagado.
+
 - **`cuentasPagar`** · _módulo_
   Cuentas por pagar: proveedores, conceptos de retencion, facturas y pagos.
 
@@ -2187,6 +2194,11 @@ _1260 funciones, componentes, métodos y rutas en 83 archivos._
     Registra un pago a un proveedor. Con aplicaciones ({ facturaId, valor }),
     abona a esas facturas; con solo el valor, abona primero a la que vence
     antes. Nunca deja una factura con saldo negativo. Devuelve el id.
+
+  - **`cuentasPagar.actualizarPago(id, d)`** · _método_
+    Corrige un pago: la fecha en que se hizo, la forma, la referencia, la nota
+    y a que facturas abona (y cuanto). La empresa y el proveedor no cambian.
+    Las facturas que deja y las que toma recalculan su saldo y su gasto.
 
   - **`cuentasPagar.anularPago(id)`** · _método_
     Anula un pago: sus facturas vuelven a quedar con saldo.
@@ -5496,6 +5508,9 @@ _1260 funciones, componentes, métodos y rutas en 83 archivos._
 - **`POST /pagos`** · _ruta HTTP_
   POST /api/cuentas-pagar/pagos: registra un pago ({ empresa, proveedorId, fecha, forma, referencia?, nota?, aplicaciones? o valor }).
 
+- **`PUT /pagos/:id`** · _ruta HTTP_
+  PUT /api/cuentas-pagar/pagos/:id: corrige un pago ({ fecha, forma, referencia?, nota?, aplicaciones }); empresa y proveedor no cambian.
+
 - **`DELETE /pagos/:id`** · _ruta HTTP_
   DELETE /api/cuentas-pagar/pagos/:id: anula un pago (sus facturas vuelven a quedar con saldo).
 
@@ -6639,6 +6654,28 @@ _1260 funciones, componentes, métodos y rutas en 83 archivos._
 
 - **`llaveFactura(numero, empresa)`** · _función_
   Llave de una factura en los mapas: "numero|empresa" (el mismo numero puede repetirse entre clientes).
+
+- **`viajesCubiertos(escrito, viajes)`** · _función_
+  Viajes (en su orden) cuyo anticipo ya queda cubierto por lo escrito a mano
+  en la cartera: se toman mientras quepan en ese total (con el margen de los
+  redondeos). Asi lo que ya estaba en la cartera no se resta dos veces.
+
+- **`repartirAnticipoCartera(valor, porCobrar, faltaRegistrar)`** · _función_
+  Reparte un anticipo registrado en la cartera entre los anticipos por cobrar
+  de los viajes de la factura (los mas antiguos primero): paga los que caben
+  completos. Si sobra y hay UN solo viaje al que le falta escribir el
+  anticipo, el sobrante es el suyo. Lo que quede es un abono suelto.
+
+- **`sincronizarAnticiposCartera()`** · _función_
+  Pone la cartera al dia con los anticipos de los viajes: crea el registro de
+  cada anticipo pagado de un viaje facturado, corrige el que cambio (valor,
+  fecha o factura) y quita el de los viajes que ya no cuentan (anulados, sin
+  factura o con el anticipo por cobrar otra vez). Solo toca registros VIAJE.
+
+- **`marcarAnticiposYaEnCartera()`** · _función_
+  Una sola vez, al crear el cruce: en cada factura, los anticipos pagados de
+  sus viajes que ya estaban escritos a mano en la cartera (registros sin
+  viaje) quedan marcados como ya incluidos, para no restarlos dos veces.
 
 - **`seguimiento`** · _módulo_
   Lectura y escritura del seguimiento de papeles y de la cartera.

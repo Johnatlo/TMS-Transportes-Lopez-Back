@@ -16,8 +16,10 @@ import {
   alertaPapeles,
   alertasDe,
   diasEntre,
+  repartirAnticipoCartera,
   resumirAnticiposEmpresa,
   resumirPorCliente,
+  viajesCubiertos,
 } from "./seguimiento";
 
 const HOY = "2026-10-10";
@@ -471,5 +473,34 @@ describe("alertas: facturar y anticipos (24/11/2026)", () => {
     const zorro = alertas.find((a) => a.titulo.startsWith("ECOAMBIENTAL"))!;
     expect(zorro.nivel).toBe("urgente");
     expect(zorro.titulo).toMatch(/se abona a la bomba/);
+  });
+});
+
+describe("anticipos de la empresa cruzados con la cartera", () => {
+  test("lo escrito a mano en la cartera cubre los anticipos de los viajes que caben (con margen de redondeo)", () => {
+    const viajes = [
+      { id: 1, valor: 2_200_000 },
+      { id: 2, valor: 2_200_000 },
+    ];
+    expect(viajesCubiertos(4_400_001, viajes)).toEqual([1, 2]);
+    expect(viajesCubiertos(4_399_995, viajes)).toEqual([1, 2]);
+    expect(viajesCubiertos(2_200_000, viajes)).toEqual([1]);
+    expect(viajesCubiertos(1_000_000, viajes)).toEqual([]);
+  });
+
+  test("un anticipo de la cartera paga los anticipos por cobrar que caben completos; lo demas es abono", () => {
+    const porCobrar = [
+      { id: 1, valor: 2_200_000 },
+      { id: 2, valor: 2_200_000 },
+    ];
+    expect(repartirAnticipoCartera(4_400_000, porCobrar, [])).toEqual({ pagados: [1, 2], registrar: null, sobrante: 0 });
+    expect(repartirAnticipoCartera(3_000_000, porCobrar, [])).toEqual({ pagados: [1], registrar: null, sobrante: 800_000 });
+    expect(repartirAnticipoCartera(1_000_000, porCobrar, [])).toEqual({ pagados: [], registrar: null, sobrante: 1_000_000 });
+  });
+
+  test("si sobra y a un solo viaje le falta escribir el anticipo, el sobrante es el suyo", () => {
+    expect(repartirAnticipoCartera(2_200_000, [], [7])).toEqual({ pagados: [], registrar: { id: 7, valor: 2_200_000 }, sobrante: 0 });
+    // Con dos viajes sin escribir no se adivina a cual va: queda como abono.
+    expect(repartirAnticipoCartera(2_200_000, [], [7, 8])).toEqual({ pagados: [], registrar: null, sobrante: 2_200_000 });
   });
 });

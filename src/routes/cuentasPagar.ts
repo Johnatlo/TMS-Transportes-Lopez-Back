@@ -84,6 +84,18 @@ cuentasPagarRouter.post("/pagos", async (req, res) => {
   });
 });
 
+/** PUT /api/cuentas-pagar/pagos/:id: corrige un pago ({ fecha, forma, referencia?, nota?, aplicaciones }); empresa y proveedor no cambian. */
+cuentasPagarRouter.put("/pagos/:id", async (req, res) => {
+  await responder(res, async () => {
+    const id = Number(req.params.id);
+    const [p] = await cuentasPagar.pagos({ id });
+    if (!p) throw new ErrorCuadro("Ese pago no existe.");
+    exigirEmpresa(req, p.empresa);
+    await cuentasPagar.actualizarPago(id, req.body ?? {});
+    return (await cuentasPagar.pagos({ id }))[0];
+  });
+});
+
 /** DELETE /api/cuentas-pagar/pagos/:id: anula un pago (sus facturas vuelven a quedar con saldo). */
 cuentasPagarRouter.delete("/pagos/:id", async (req, res) => {
   await responder(res, async () => {
