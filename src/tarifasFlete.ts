@@ -129,8 +129,7 @@ const ABREVIATURAS: Array<[RegExp, string]> = [
 const NO_CUENTAN = new Set(["C", "Y", "CLI", "ADIC", "MULA", "VOLVO", "URBANO", "TON", "CLIENTES", "RECONOCIDO", "CARTULINA"]);
 
 /** La tarifa es para varios clientes o ciudades adicionales (no se sabe solo con el viaje). */
-export const esDeVarios = (t: Pick<TarifaMatriz, "nombre" | "tipo">) =>
-  t.tipo === "POR" || t.tipo === "POR3" || /ADIC|CLIENTES|-\s*34\s*TON/i.test(t.nombre);
+export const esDeVarios = (t: Pick<TarifaMatriz, "nombre" | "tipo">) => t.tipo === "POR" || t.tipo === "POR3" || /ADIC|CLIENTES|-\s*34\s*TON/i.test(t.nombre);
 
 /**
  * Puntaje de una tarifa para un viaje (mas alto = mejor): cada palabra de su
@@ -194,9 +193,20 @@ function tarifasDelCliente(empresa: string, tarifas: TarifaMatriz[]): Array<{ t:
  * LA SABANA): sus viajes son urbanos aunque no tengan la tarifa asignada.
  */
 export function clienteSoloUrbano(empresa: string, tarifas: TarifaMatriz[]): boolean {
+  // De memoria por matriz y cliente: el Cuadro lo pregunta por cada viaje y
+  // comparar con todas las tarifas costaba mas de un segundo por carga.
+  let porCliente = soloUrbanoVisto.get(tarifas);
+  if (!porCliente) soloUrbanoVisto.set(tarifas, (porCliente = new Map()));
+  const visto = porCliente.get(empresa);
+  if (visto !== undefined) return visto;
   const delCliente = tarifasDelCliente(empresa, tarifas);
-  return delCliente.length > 0 && delCliente.every((x) => x.t.urbano);
+  const r = delCliente.length > 0 && delCliente.every((x) => x.t.urbano);
+  porCliente.set(empresa, r);
+  return r;
 }
+
+/** Respuestas de clienteSoloUrbano por matriz (al recargar la matriz es otra lista y se olvidan). */
+const soloUrbanoVisto = new WeakMap<TarifaMatriz[], Map<string, boolean>>();
 
 /** Cuantas tarifas posibles se muestran como mucho. */
 const MAX_POSIBLES = 8;
@@ -223,8 +233,7 @@ export function deducirTarifa(v: ViajeParaTarifa, tarifas: TarifaMatriz[]): Dedu
   const deVarios = delDestino.length ? delDestino : todasDeVarios;
   // La tarifa nombra el origen pero no el destino (LAMINADOS B/VENTURA a Medellin): no se sabe si aplica.
   const soloOrigen = nombraOrigenSinDestino(mejor.t, v);
-  const exacta =
-    !cerca.length && !todasDeVarios.length && !soloOrigen && mejor.t.valor !== null && !esDeVarios(mejor.t) ? mejor.t : null;
+  const exacta = !cerca.length && !todasDeVarios.length && !soloOrigen && mejor.t.valor !== null && !esDeVarios(mejor.t) ? mejor.t : null;
   const vistos = new Set<number>();
   const posibles: TarifaPosible[] = [];
   for (const x of [mejor, ...cerca, ...deVarios]) {
@@ -284,7 +293,7 @@ export async function deducirConMatriz(v: ViajeParaTarifa): Promise<Deduccion> {
 export async function cargarTarifas(): Promise<TarifaMatriz[]> {
   if (matriz) return matriz;
   const [rows] = await pool.query<RowDataPacket[]>(
-    "SELECT id, nombre, razonSocial, valor, tipo, pesoMinimoKg, pesoFijoKg, urbano FROM tarifas_flete WHERE retirada = 0 ORDER BY nombre, id"
+    "SELECT id, nombre, razonSocial, valor, tipo, pesoMinimoKg, pesoFijoKg, urbano FROM tarifas_flete WHERE retirada = 0 ORDER BY nombre, id",
   );
   const num = (x: unknown) => (x === null || x === undefined ? null : Number(x));
   matriz = rows.map((r) => ({

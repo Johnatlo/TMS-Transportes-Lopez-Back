@@ -579,53 +579,71 @@ export async function resumenInicio(rol: Rol, pedidas: ParteResumen[]): Promise<
   const hoy = hoyColombia();
   const partes = new Set(pedidas.filter((p) => partesDelRol(rol).includes(p)));
   const r: ResumenInicio = { hoy };
-  const filas = partes.has("sofi") || partes.has("cifras") ? await cuadro.listar() : [];
+  // Las partes van en paralelo (antes una tras otra: el Inicio esperaba la suma).
+  const filasCuadro = partes.has("sofi") || partes.has("cifras") ? cuadro.listar() : Promise.resolve([] as FilaCuadro[]);
+  const tareas: Array<Promise<void>> = [];
 
-  if (partes.has("sofi")) {
-    const [alertas, empresa, incidencias, vigilar] = await Promise.all([
-      revisarVencimientos(),
-      documentosEmpresa.listar(),
-      leerIncidencias(filas, hoy),
-      vigilados(),
-    ]);
-    r.sofi = [
-      prioridadDocumentos(alertasVigiladas([...alertas.vencidos, ...alertas.porVencer], vigilar), empresa, hoy),
-      prioridadPapeles(filas, hoy),
-      prioridadFacturacion(filas, hoy),
-      prioridadIncidencias(incidencias),
-    ];
-  }
-  if (partes.has("cifras")) {
-    const ve = await filtroCuentas(rol);
-    r.cifras = cifrasDelMes(filas, hoy, (placa) => ve(placa));
-  }
-  if (partes.has("cobros")) {
-    const cartera = await seguimiento.cartera();
-    r.cobros = diasDeCobro(cartera.facturas, hoy);
-  }
-  if (partes.has("rentabilidad") || partes.has("reparto")) {
-    const vista: VistaUtilidades = {
-      reparto: puede(rol, "REPARTO"),
-      terceros: veRentabilidadTerceros(rol),
-      empresa: veRentabilidadEmpresa(rol),
-      vehiculos: rol === "MYC" ? await vehiculosDeMyc() : null,
-    };
-    const filasRent = await rentabilidad.listar();
-    const mes = hoy.slice(0, 7);
-    if (partes.has("rentabilidad")) r.rentabilidad = resumirRentabilidad(await utilidades.mes(mes, vista, undefined, filasRent), vista.empresa);
-    if (partes.has("reparto")) {
-      const u = await utilidades.mes(mesAnterior(mes), vista, undefined, filasRent);
-      r.reparto = {
-        mes: u.mes,
-        aprobado: !!u.aprobado,
-        cerrado: u.cerrado,
-        pendientes: u.pendientes,
-        socios: u.socios
-          .map((s) => ({ nombre: s.nombre, repartido: Math.round(s.repartido), neto: Math.round(s.neto) }))
-          .filter((s) => s.repartido || s.neto)
-          .sort((a, b) => b.neto - a.neto),
-      };
-    }
-  }
+  if (partes.has("sofi"))
+    tareas.push(
+      (async () => {
+        const filas = await filasCuadro;
+        const [alertas, empresa, incidencias, vigilar] = await Promise.all([
+          revisarVencimientos(),
+          documentosEmpresa.listar(),
+          leerIncidencias(filas, hoy),
+          vigilados(),
+        ]);
+        r.sofi = [
+          prioridadDocumentos(alertasVigiladas([...alertas.vencidos, ...alertas.porVencer], vigilar), empresa, hoy),
+          prioridadPapeles(filas, hoy),
+          prioridadFacturacion(filas, hoy),
+          prioridadIncidencias(incidencias),
+        ];
+      })(),
+    );
+  if (partes.has("cifras"))
+    tareas.push(
+      (async () => {
+        const [filas, ve] = await Promise.all([filasCuadro, filtroCuentas(rol)]);
+        r.cifras = cifrasDelMes(filas, hoy, (placa) => ve(placa));
+      })(),
+    );
+  if (partes.has("cobros"))
+    tareas.push(
+      (async () => {
+        const cartera = await seguimiento.cartera();
+        r.cobros = diasDeCobro(cartera.facturas, hoy);
+      })(),
+    );
+  if (partes.has("rentabilidad") || partes.has("reparto"))
+    tareas.push(
+      (async () => {
+        const [vehiculos, filasRent] = await Promise.all([rol === "MYC" ? vehiculosDeMyc() : Promise.resolve(null), rentabilidad.listar()]);
+        const vista: VistaUtilidades = {
+          reparto: puede(rol, "REPARTO"),
+          terceros: veRentabilidadTerceros(rol),
+          empresa: veRentabilidadEmpresa(rol),
+          vehiculos,
+        };
+        const mes = hoy.slice(0, 7);
+        const [actual, anterior] = await Promise.all([
+          partes.has("rentabilidad") ? utilidades.mes(mes, vista, undefined, filasRent) : null,
+          partes.has("reparto") ? utilidades.mes(mesAnterior(mes), vista, undefined, filasRent) : null,
+        ]);
+        if (actual) r.rentabilidad = resumirRentabilidad(actual, vista.empresa);
+        if (anterior)
+          r.reparto = {
+            mes: anterior.mes,
+            aprobado: !!anterior.aprobado,
+            cerrado: anterior.cerrado,
+            pendientes: anterior.pendientes,
+            socios: anterior.socios
+              .map((s) => ({ nombre: s.nombre, repartido: Math.round(s.repartido), neto: Math.round(s.neto) }))
+              .filter((s) => s.repartido || s.neto)
+              .sort((a, b) => b.neto - a.neto),
+          };
+      })(),
+    );
+  await Promise.all(tareas);
   return r;
 }

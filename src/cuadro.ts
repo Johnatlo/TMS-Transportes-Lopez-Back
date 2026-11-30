@@ -431,10 +431,18 @@ export function estadoDe(f: Omit<FilaCuadro, "estado" | "estadoFactura" | "todoP
  * tercero de ese municipio. El RNDC devuelve los de Antioquia sin el cero
  * inicial (5308000), por eso se comparan a 8 digitos.
  */
-const nombreMunicipio = (codigo: string) => `COALESCE(
-    (SELECT nombre FROM municipios WHERE codigo = ${codigo} LIMIT 1),
-    (SELECT MAX(ciudad) FROM terceros WHERE LPAD(codMunicipioRndc, 8, '0') = ${codigo}),
-    ${codigo})`;
+const nombreMunicipio = (alias: string, codigo: string) => `COALESCE(${alias}m.nombre, ${alias}t.ciudad, ${codigo})`;
+
+/**
+ * Los JOIN de nombreMunicipio (alias + "m" y alias + "t"). La ciudad de los
+ * terceros se agrupa una sola vez por codigo: antes era una subconsulta por
+ * fila que recorria todos los terceros (con el catalogo de municipios vacio,
+ * casi todo el tiempo de cargar el Cuadro, la Rentabilidad y el Inicio).
+ */
+const joinMunicipio = (alias: string, codigo: string) => `
+    LEFT JOIN municipios ${alias}m ON ${alias}m.codigo = ${codigo}
+    LEFT JOIN (SELECT LPAD(codMunicipioRndc, 8, '0') AS codigo, MAX(ciudad) AS ciudad
+                 FROM terceros WHERE codMunicipioRndc IS NOT NULL GROUP BY 1) ${alias}t ON ${alias}t.codigo = ${codigo}`;
 
 /**
  * Origen y destino de la remesa segun el manifiesto: los del TMS salen de la
@@ -445,8 +453,8 @@ const CODIGO_DESTINO = "LPAD(COALESCE(pl.municipioDestino, vj.destinoRndc), 8, '
 
 export const SELECT_CUADRO = `
   SELECT c.*, ${sqlFlota()} AS flota, ve.dueno, ve.configuracion, tf.nombre AS tarifaFlete, tf.urbano AS tarifaUrbana,
-         ${nombreMunicipio(CODIGO_ORIGEN)} AS rutaOrigen,
-         ${nombreMunicipio(CODIGO_DESTINO)} AS rutaDestino,
+         ${nombreMunicipio("mo", CODIGO_ORIGEN)} AS rutaOrigen,
+         ${nombreMunicipio("md", CODIGO_DESTINO)} AS rutaDestino,
          uc.nombre AS revisadoContabilidadPor, ug.nombre AS revisadoGerenciaPor, up.nombre AS papelesRevisadoPor,
          COALESCE(a.total, 0) AS totalAnticipos, COALESCE(a.sinPagar, 0) AS anticiposSinPagar,
          COALESCE(n.cuantas, 0) AS notas,
@@ -458,7 +466,7 @@ export const SELECT_CUADRO = `
     LEFT JOIN tarifas_flete tf ON tf.id = c.tarifaFleteId
     LEFT JOIN viajes vj ON vj.id = c.viajeId
     LEFT JOIN viaje_remesas vrr ON vrr.id = c.viajeRemesaId
-    LEFT JOIN plantillas_viaje pl ON pl.id = vrr.plantillaId
+    LEFT JOIN plantillas_viaje pl ON pl.id = vrr.plantillaId${joinMunicipio("mo", CODIGO_ORIGEN)}${joinMunicipio("md", CODIGO_DESTINO)}
     LEFT JOIN usuarios uc ON uc.id = c.revisadoContabilidadPorId
     LEFT JOIN usuarios ug ON ug.id = c.revisadoGerenciaPorId
     LEFT JOIN usuarios up ON up.id = c.papelesRevisadoPorId

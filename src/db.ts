@@ -1913,6 +1913,16 @@ export async function initSchema(): Promise<void> {
     await pool.query("ALTER TABLE cuadro_viajes ADD UNIQUE KEY uk_reconocido (reconocidoDeViajeId, reconocidoTipo)");
   }
 
+  // Filas del cuadro por viaje: el historial de Viajes busca las remisiones y
+  // los links de cada viaje; sin este indice recorria toda la tabla por viaje.
+  const [indiceViaje] = await pool.query(
+    `SELECT 1 FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cuadro_viajes' AND INDEX_NAME = 'idx_cuadro_viaje'`,
+  );
+  if ((indiceViaje as unknown[]).length === 0) {
+    await pool.query("ALTER TABLE cuadro_viajes ADD INDEX idx_cuadro_viaje (viajeId)");
+  }
+
   // Un numero de manifiesto no se puede repetir: es la ultima barrera contra
   // dos viajes con el mismo consecutivo (el candado de la numeracion es la
   // primera). Si ya hubiera duplicados en la base, no se puede crear el

@@ -555,7 +555,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1213 funciones, componentes, métodos y rutas en 80 archivos._
+_1214 funciones, componentes, métodos y rutas en 80 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -573,7 +573,7 @@ _1213 funciones, componentes, métodos y rutas en 80 archivos._
 - [`src/contexto.ts`](#srccontextots) (1)
 - [`src/contingencia.ts`](#srccontingenciats) (9)
 - [`src/correo.ts`](#srccorreots) (9)
-- [`src/cuadro.ts`](#srccuadrots) (45)
+- [`src/cuadro.ts`](#srccuadrots) (46)
 - [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (2)
 - [`src/db.ts`](#srcdbts) (4)
 - [`src/documentosEmpresa.ts`](#srcdocumentosempresats) (7)
@@ -1939,11 +1939,17 @@ _1213 funciones, componentes, métodos y rutas en 80 archivos._
     "Facturar varios". Con solo uno de los dos, o solo marcado, queda como
     "facturado sin datos".
 
-- **`nombreMunicipio(codigo)`** · _función_
+- **`nombreMunicipio(alias, codigo)`** · _función_
   Nombre de un municipio a partir de su codigo DIVIPOLA (expresion SQL):
   primero el catalogo de municipios; si no se importo, la ciudad de algun
   tercero de ese municipio. El RNDC devuelve los de Antioquia sin el cero
   inicial (5308000), por eso se comparan a 8 digitos.
+
+- **`joinMunicipio(alias, codigo)`** · _función_
+  Los JOIN de nombreMunicipio (alias + "m" y alias + "t"). La ciudad de los
+  terceros se agrupa una sola vez por codigo: antes era una subconsulta por
+  fila que recorria todos los terceros (con el catalogo de municipios vacio,
+  casi todo el tiempo de cargar el Cuadro, la Rentabilidad y el Inicio).
 
 - **`mapear(r)`** · _función_
   Fila de SELECT_CUADRO -> FilaCuadro.
