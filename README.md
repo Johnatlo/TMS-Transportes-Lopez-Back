@@ -557,7 +557,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1283 funciones, componentes, métodos y rutas en 84 archivos._
+_1300 funciones, componentes, métodos y rutas en 84 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -584,7 +584,7 @@ _1283 funciones, componentes, métodos y rutas en 84 archivos._
 - [`src/facturacion.ts`](#srcfacturacionts) (13)
 - [`src/fechas.ts`](#srcfechasts) (1)
 - [`src/flota.ts`](#srcflotats) (1)
-- [`src/gastos.ts`](#srcgastosts) (40)
+- [`src/gastos.ts`](#srcgastosts) (50)
 - [`src/importaciones.ts`](#srcimportacionests) (14)
 - [`src/index.ts`](#srcindexts) (1)
 - [`src/inicioResumen.ts`](#srcinicioresuments) (20)
@@ -594,7 +594,7 @@ _1283 funciones, componentes, métodos y rutas en 84 archivos._
 - [`src/nominaVehiculos.ts`](#srcnominavehiculosts) (4)
 - [`src/perfilVehiculos.ts`](#srcperfilvehiculosts) (3)
 - [`src/preoperacional.ts`](#srcpreoperacionalts) (13)
-- [`src/prorrateo.ts`](#srcprorrateots) (12)
+- [`src/prorrateo.ts`](#srcprorrateots) (13)
 - [`src/proteccion.ts`](#srcproteccionts) (2)
 - [`src/proteccionMeses.ts`](#srcproteccionmesests) (3)
 - [`src/reglasGastos.ts`](#srcreglasgastosts) (6)
@@ -622,7 +622,7 @@ _1283 funciones, componentes, métodos y rutas en 84 archivos._
 - [`src/routes/cuadro.ts`](#srcroutescuadrots) (54)
 - [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (16)
 - [`src/routes/despacho.ts`](#srcroutesdespachots) (50)
-- [`src/routes/gastos.ts`](#srcroutesgastosts) (28)
+- [`src/routes/gastos.ts`](#srcroutesgastosts) (34)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
@@ -2551,6 +2551,10 @@ _1283 funciones, componentes, métodos y rutas en 84 archivos._
 - **`enTransaccion(fn)`** · _función_
   Ejecuta en una transaccion.
 
+- **`valorGastoCuota(credito, cuota, valor)`** · _función_
+  Lo que va al gasto de una cuota (centavos): lo pagado (o solo el interes:
+  lo pagado menos el capital de la tabla) mas su 4 x 1000.
+
 - **`destinosDe(v)`** · _función_
   Destinos guardados (JSON) a la lista.
 
@@ -2636,6 +2640,11 @@ _1283 funciones, componentes, métodos y rutas en 84 archivos._
     ya pagadas solo se cambian el nombre, la entidad, la nota, el reparto y
     que se prorratea (la tabla no se rehace).
 
+  - **`gastos.pagarHastaHoy(creditoId, usuarioId)`** · _método_
+    Registra el pago de las cuotas sin pagar con fecha hasta hoy, cada una en
+    su fecha y por el valor de la tabla (las de antes del inicio de los gastos
+    solo quedan pagadas). Devuelve cuantas registro.
+
   - **`gastos.borrarCredito(id)`** · _método_
     Borra un credito sin cuotas pagadas.
 
@@ -2647,6 +2656,41 @@ _1283 funciones, componentes, métodos y rutas en 84 archivos._
 
   - **`gastos.quitarPagoCuota(creditoId, numero)`** · _método_
     Quita el pago de una cuota y borra su gasto (si el mes esta abierto).
+
+  - **`gastos.descontar(creditoId, d, usuarioId)`** · _método_
+    Saca un vehiculo o socio del reparto de cuotas ya pagadas ({ numeros,
+    tipo, destinoId, deudorTipo?, deudorId?, nota? }): su parte la cubren los
+    demas carros de la cuota (se rehace el reparto de su gasto, en meses
+    abiertos) y queda como deuda con la empresa, del mismo vehiculo o socio o
+    de quien se diga (el socio dueno del carro). Las cuotas de antes del
+    inicio de los gastos no tienen gasto: solo queda la deuda.
+
+  - **`gastos.quitarDescuento(id)`** · _método_
+    Quita un descuento: el vehiculo o socio vuelve a pagar su parte de la cuota y baja su deuda.
+
+  - **`gastos.deudas()`** · _método_
+    Deudas con la empresa por vehiculo o socio: las cuotas que no pago, los abonos y el saldo.
+
+  - **`gastos.abonarDeuda(d, usuarioId)`** · _método_
+    Registra un abono a la deuda de un vehiculo o socio ({ deudorTipo,
+    deudorId, empresa, fecha, monto, nota? }): entra como ingreso de la
+    empresa en el libro, en la fecha del abono.
+
+  - **`gastos.quitarAbono(id)`** · _método_
+    Quita un abono y su ingreso del libro (si el mes esta abierto).
+
+- **`exigirDeudor(tipo, id)`** · _función_
+  El vehiculo (de la flota propia) o el socio existe.
+
+- **`nombresDeudores()`** · _función_
+  Placa (con su dueno) de cada vehiculo y nombre de cada socio, por "TIPO|id".
+
+- **`rehacerCuota(con, credito, q, sacar)`** · _función_
+  Rehace el reparto de una cuota pagada sacando a esos vehiculos o socios:
+  parte del reparto con que se pago (destinosOriginales; la primera vez, el
+  del gasto o el del credito) y su parte la cubren los demas carros. Sin nadie
+  que sacar vuelve al reparto original. Devuelve lo que le tocaba a cada uno
+  de los que se sacan (centavos, por "TIPO|id").
 
 ### `src/importaciones.ts`
 
@@ -3275,6 +3319,13 @@ _1283 funciones, componentes, métodos y rutas en 84 archivos._
 
 - **`gmfDe(centavos, porMil)`** · _función_
   El 4 x 1000 (o lo que se ponga por mil) de un pago, en centavos redondeados al peso.
+
+- **`sacarDestinos(total, destinos, sacar)`** · _función_
+  Saca vehiculos o socios del reparto de una cuota (no la pagaron): su parte
+  la cubren los demas carros de la cuota, en proporcion a lo que ya ponian
+  (si no queda ningun carro, los socios que queden). Devuelve el reparto nuevo,
+  en valores fijos por destino (la empresa conserva su parte), y lo que le
+  tocaba a cada uno de los que se sacan (centavos), que queda como su deuda.
 
 ### `src/proteccion.ts`
 
@@ -6044,6 +6095,26 @@ _1283 funciones, componentes, métodos y rutas en 84 archivos._
 
 - **`DELETE /creditos/:id/cuotas/:numero/pago`** · _ruta HTTP_
   DELETE /api/gastos/creditos/:id/cuotas/:numero/pago: quita el pago de la cuota y borra su gasto.
+
+- **`POST /creditos/:id/pagar-hasta-hoy`** · _ruta HTTP_
+  POST /api/gastos/creditos/:id/pagar-hasta-hoy: registra el pago de las cuotas sin pagar hasta hoy, cada una en su fecha.
+
+- **`GET /deudas`** · _ruta HTTP_
+  GET /api/gastos/deudas: lo que cada vehiculo o socio le debe a la empresa por cuotas que no pago (Descontar).
+
+- **`POST /creditos/:id/descontar`** · _ruta HTTP_
+  POST /api/gastos/creditos/:id/descontar: saca un vehiculo o socio de cuotas
+  pagadas (los demas carros cubren su parte) y le deja la deuda ({ numeros,
+  tipo, destinoId, deudorTipo?, deudorId?, nota? }).
+
+- **`DELETE /descuentos/:id`** · _ruta HTTP_
+  DELETE /api/gastos/descuentos/:id: quita un descuento (vuelve a pagar su parte de la cuota).
+
+- **`POST /deudas/abonos`** · _ruta HTTP_
+  POST /api/gastos/deudas/abonos: abono a la deuda de un vehiculo o socio; entra como ingreso de la empresa ({ deudorTipo, deudorId, empresa, fecha, monto, nota? }).
+
+- **`DELETE /deudas/abonos/:id`** · _ruta HTTP_
+  DELETE /api/gastos/deudas/abonos/:id: quita un abono y su ingreso del libro.
 
 ### `src/routes/inicio.ts`
 
