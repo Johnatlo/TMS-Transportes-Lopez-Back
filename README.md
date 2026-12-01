@@ -557,7 +557,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1300 funciones, componentes, métodos y rutas en 84 archivos._
+_1302 funciones, componentes, métodos y rutas en 84 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -576,7 +576,7 @@ _1300 funciones, componentes, métodos y rutas en 84 archivos._
 - [`src/contingencia.ts`](#srccontingenciats) (9)
 - [`src/correo.ts`](#srccorreots) (9)
 - [`src/cuadro.ts`](#srccuadrots) (46)
-- [`src/cuentasPagar.ts`](#srccuentaspagarts) (24)
+- [`src/cuentasPagar.ts`](#srccuentaspagarts) (25)
 - [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (2)
 - [`src/db.ts`](#srcdbts) (4)
 - [`src/documentosEmpresa.ts`](#srcdocumentosempresats) (7)
@@ -620,7 +620,7 @@ _1300 funciones, componentes, métodos y rutas en 84 archivos._
 - [`src/routes/conductores.ts`](#srcroutesconductorests) (24)
 - [`src/routes/control.ts`](#srcroutescontrolts) (5)
 - [`src/routes/cuadro.ts`](#srcroutescuadrots) (54)
-- [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (16)
+- [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (17)
 - [`src/routes/despacho.ts`](#srcroutesdespachots) (50)
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (34)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
@@ -2237,6 +2237,11 @@ _1300 funciones, componentes, métodos y rutas en 84 archivos._
 
   - **`cuentasPagar.anularFactura(id)`** · _método_
     Anula una factura sin pagos y su gasto (queda en el libro como anulado).
+
+  - **`cuentasPagar.eliminarFactura(id)`** · _método_
+    Elimina una factura del todo (no queda como anulada): borra su gasto del
+    libro (su mes debe estar abierto) y sus pagos. Un pago que tambien abona
+    a otras facturas no se borra: hay que anularlo o corregirlo primero.
 
   - **`cuentasPagar.registrarPago(d, usuarioId)`** · _método_
     Registra un pago a un proveedor. Con aplicaciones ({ facturaId, valor }),
@@ -5644,6 +5649,9 @@ _1300 funciones, componentes, métodos y rutas en 84 archivos._
 
 - **`DELETE /facturas/:id`** · _ruta HTTP_
   DELETE /api/cuentas-pagar/facturas/:id: anula una factura sin pagos y su gasto.
+
+- **`DELETE /facturas/:id/eliminar`** · _ruta HTTP_
+  DELETE /api/cuentas-pagar/facturas/:id/eliminar: elimina la factura del todo, con su gasto y sus pagos (mes abierto).
 
 - **`GET /pagos`** · _ruta HTTP_
   GET /api/cuentas-pagar/pagos: pagos a proveedores con las facturas que abonaron.

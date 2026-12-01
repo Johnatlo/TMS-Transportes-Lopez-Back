@@ -70,6 +70,16 @@ cuentasPagarRouter.delete("/facturas/:id", async (req, res) => {
   });
 });
 
+/** DELETE /api/cuentas-pagar/facturas/:id/eliminar: elimina la factura del todo, con su gasto y sus pagos (mes abierto). */
+cuentasPagarRouter.delete("/facturas/:id/eliminar", async (req, res) => {
+  await responder(res, async () => {
+    const id = Number(req.params.id);
+    await exigirFactura(req, id);
+    await cuentasPagar.eliminarFactura(id);
+    return { ok: true };
+  });
+});
+
 /** GET /api/cuentas-pagar/pagos: pagos a proveedores con las facturas que abonaron. */
 cuentasPagarRouter.get("/pagos", async (_req, res) => {
   res.json(await cuentasPagar.pagos());

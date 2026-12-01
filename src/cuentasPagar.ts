@@ -81,6 +81,8 @@ export interface FacturaProveedor {
   gastoId: number | null;
   soporteUrl: string | null;
   anulada: boolean;
+  /** De contado (se pago al registrarla) o a credito. */
+  contado: boolean;
   creadoPor: string | null;
   creadoEn: string;
   pagos: Array<{ pagoId: number; fecha: string; forma: FormaPago; referencia: string | null; valor: number }>;
@@ -343,7 +345,7 @@ export const cuentasPagar = {
     const [filas] = await pool.query<RowDataPacket[]>(
       `SELECT f.*, pr.nombre AS proveedor, pr.nit, c.nombre AS concepto, u.nombre AS creadoPor, ${SQL_PAGADO} AS pagado,
               g.categoria AS gCategoria, g.destinos AS gDestinos, g.forma AS gForma, g.causaDesde AS gCausaDesde, g.causaCuotas AS gCuotas,
-              g.periodicidad AS gPeriodicidad
+              g.periodicidad AS gPeriodicidad, g.tipoFactura AS gTipoFactura
          FROM facturas_proveedor f
          LEFT JOIN gastos g ON g.id = f.gastoId
          JOIN proveedores pr ON pr.id = f.proveedorId
@@ -395,6 +397,7 @@ export const cuentasPagar = {
         gastoId: f.gastoId ?? null,
         soporteUrl: f.soporteUrl ?? null,
         anulada: !!f.anulada,
+        contado: f.gTipoFactura === "DEBITO",
         creadoPor: f.creadoPor ?? null,
         creadoEn: f.creadoEn instanceof Date ? f.creadoEn.toISOString() : String(f.creadoEn),
         pagos: pagos
@@ -586,6 +589,30 @@ export const cuentasPagar = {
     if (actual.pagos.length) throw new ErrorCuadro("La factura tiene pagos: anulalos primero (en Pagos).");
     if (actual.gastoId) await gastos.anular(actual.gastoId, { desdeOrigen: true });
     await pool.query("UPDATE facturas_proveedor SET anulada = 1 WHERE id = ?", [id]);
+  },
+
+  /**
+   * Elimina una factura del todo (no queda como anulada): borra su gasto del
+   * libro (su mes debe estar abierto) y sus pagos. Un pago que tambien abona
+   * a otras facturas no se borra: hay que anularlo o corregirlo primero.
+   */
+  async eliminarFactura(id: number): Promise<void> {
+    const [actual] = await this.facturas({ id });
+    if (!actual) throw new ErrorCuadro("Esa factura no existe.");
+    const [aplicadas] = await pool.query<RowDataPacket[]>(
+      `SELECT pf.pagoId, p.anulado, (SELECT COUNT(*) FROM pagos_proveedor_facturas o WHERE o.pagoId = pf.pagoId AND o.facturaId <> ?) AS otras
+         FROM pagos_proveedor_facturas pf JOIN pagos_proveedor p ON p.id = pf.pagoId WHERE pf.facturaId = ?`,
+      [id, id],
+    );
+    if (aplicadas.some((a) => !a.anulado && Number(a.otras) > 0))
+      throw new ErrorCuadro("Un pago de esta factura tambien abona a otras facturas: anulalo o corrigelo primero (en Pagos).");
+    if (actual.gastoId) await gastos.borrarGastoDeOrigen(actual.gastoId);
+    await enTransaccion(async (con) => {
+      const soloSuyos = aplicadas.filter((a) => Number(a.otras) === 0).map((a) => a.pagoId);
+      await con.query("DELETE FROM pagos_proveedor_facturas WHERE facturaId = ?", [id]);
+      if (soloSuyos.length) await con.query("DELETE FROM pagos_proveedor WHERE id IN (?)", [soloSuyos]);
+      await con.query("DELETE FROM facturas_proveedor WHERE id = ?", [id]);
+    });
   },
 
   /**
