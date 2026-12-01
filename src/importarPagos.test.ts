@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 // El modulo importa la conexion a MySQL; estas pruebas no tocan la base.
 vi.mock("./db", () => ({ pool: {} }));
 
-import { clavePago, numeroManifiesto, proponerPagos } from "./importarPagos";
+import { clavePago, manifiestoCuadro, numeroManifiesto, proponerPagos } from "./importarPagos";
 import type { PagoImportado } from "./importarPagos";
 import type { FilaCuadro } from "./cuadro";
 
@@ -52,6 +52,15 @@ const viaje = (c: Partial<FilaCuadro>): FilaCuadro =>
 describe("carga del Excel de pagos", () => {
   test("el numero de manifiesto se compara sin ceros ni sufijos", () => {
     expect([numeroManifiesto("00005171  00005171A 00005171B"), numeroManifiesto(4987), numeroManifiesto(null)]).toEqual([5171, 4987, null]);
+  });
+
+  test("varios manifiestos en una celda se guardan compactos (caben en la columna)", () => {
+    expect([
+      manifiestoCuadro("00005425/00005425A/00005425B/00005425C/00005425D/00005425E"),
+      manifiestoCuadro("00005171  00005171A 00005171B"),
+      manifiestoCuadro("5375"),
+      manifiestoCuadro("00005682A"),
+    ]).toEqual(["00005425/A/B/C/D/E", "00005171/A/B", "00005375", "00005682A"]);
   });
 
   test("un viaje que ya esta: solo se llena lo vacio; lo distinto queda como diferencia", () => {

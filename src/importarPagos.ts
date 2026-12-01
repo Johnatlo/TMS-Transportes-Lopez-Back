@@ -227,9 +227,19 @@ const fecha = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? "")) ? Str
 /** Numero (>= 0) o null. */
 const numero = (v: unknown) => (vacio(v) || !Number.isFinite(Number(v)) || Number(v) < 0 ? null : Number(v));
 /** Manifiesto como lo guarda el cuadro (8 digitos) si es un solo numero; si no, como viene. */
-const manifiestoCuadro = (m: unknown) => {
-  const t = texto(m, 30);
-  return t && /^\d{1,8}$/.test(t) ? t.padStart(8, "0") : t;
+export const manifiestoCuadro = (m: unknown) => {
+  const t = texto(m, 200);
+  if (!t) return null;
+  if (/^\d{1,8}$/.test(t)) return t.padStart(8, "0");
+  // Varias versiones en la celda ("00005425/00005425A/00005425B"): el numero y sus letras
+  // ("00005425/A/B"), para que quepan en la columna (20 caracteres).
+  const partes = t.split(/[\s/,;-]+/).filter(Boolean);
+  const base = partes[0].match(/^(\d{1,8})([A-Z]?)$/i);
+  if (partes.length > 1 && base && partes.every((p) => p.replace(/[A-Z]$/i, "").padStart(8, "0") === base[1].padStart(8, "0"))) {
+    const letras = partes.map((p) => p.match(/[A-Z]$/i)?.[0].toUpperCase()).filter(Boolean);
+    return [base[1].padStart(8, "0"), ...letras].join("/").slice(0, 20);
+  }
+  return t.slice(0, 20);
 };
 
 /**
@@ -297,24 +307,27 @@ export async function importarPagos(filas: unknown, usuarioId: number | null): P
       // Solo lo vacio (se vuelve a mirar al escribir: pudo cambiar mientras se revisaba).
       const sets: string[] = [];
       const valores: unknown[] = [];
-      const llenar = (columna: string, valor: unknown) => {
+      // "Vacio" segun el tipo de la columna: con MySQL en modo estricto (produccion),
+      // comparar una fecha con '' o un texto con 0 da error.
+      const llenar = (columna: string, valor: unknown, tipo: "texto" | "numero" | "fecha") => {
         if (valor === null || valor === undefined) return;
-        sets.push(`${columna} = IF(${columna} IS NULL OR ${columna} = '' OR ${columna} = 0, ?, ${columna})`);
+        const vacio = { texto: ` OR ${columna} = ''`, numero: ` OR ${columna} = 0`, fecha: "" }[tipo];
+        sets.push(`${columna} = IF(${columna} IS NULL${vacio}, ?, ${columna})`);
         valores.push(valor);
       };
       const campos = new Set(p.cambios.map((c) => c.campo));
-      if (campos.has("remision")) llenar("remision", texto(p.remision, 60));
-      if (campos.has("manifiesto")) llenar("manifiesto", manifiestoCuadro(p.manifiesto));
-      if (campos.has("pesoKg")) llenar("pesoKg", numero(p.pesoKg));
-      if (campos.has("anticipoEmpresa")) llenar("anticipoEmpresa", numero(p.anticipoEmpresa));
-      if (campos.has("anticipoEmpresaFechaPago")) llenar("anticipoEmpresaFechaPago", fecha(p.fechaPagoAnticipo));
+      if (campos.has("remision")) llenar("remision", texto(p.remision, 60), "texto");
+      if (campos.has("manifiesto")) llenar("manifiesto", manifiestoCuadro(p.manifiesto), "texto");
+      if (campos.has("pesoKg")) llenar("pesoKg", numero(p.pesoKg), "numero");
+      if (campos.has("anticipoEmpresa")) llenar("anticipoEmpresa", numero(p.anticipoEmpresa), "numero");
+      if (campos.has("anticipoEmpresaFechaPago")) llenar("anticipoEmpresaFechaPago", fecha(p.fechaPagoAnticipo), "fecha");
       if (campos.has("facturaNumero")) {
-        llenar("facturaNumero", texto(p.facturaNumero, 30));
+        llenar("facturaNumero", texto(p.facturaNumero, 30), "texto");
         sets.push("facturado = 1");
       }
-      if (campos.has("facturaFecha")) llenar("facturaFecha", fecha(p.facturaFecha));
-      if (campos.has("facturaFechaPago")) llenar("facturaFechaPago", fecha(p.facturaFechaPago));
-      if (campos.has("fechaPagoSaldo")) llenar("fechaPagoSaldo", fecha(p.fechaPagoSaldo));
+      if (campos.has("facturaFecha")) llenar("facturaFecha", fecha(p.facturaFecha), "fecha");
+      if (campos.has("facturaFechaPago")) llenar("facturaFechaPago", fecha(p.facturaFechaPago), "fecha");
+      if (campos.has("fechaPagoSaldo")) llenar("fechaPagoSaldo", fecha(p.fechaPagoSaldo), "fecha");
       // El flete solo si el viaje no tiene ninguno (ni por tonelada, ni fijo, ni de la matriz).
       const flete = campos.has("flete") ? numero(p.flete) : null;
       if (flete !== null) {
