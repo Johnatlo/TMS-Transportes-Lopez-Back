@@ -247,3 +247,63 @@ gastosRouter.delete("/creditos/:id/cuotas/:numero/pago", async (req, res) => {
     return (await gastos.creditos({ id }))[0];
   });
 });
+
+/** POST /api/gastos/creditos/:id/pagar-hasta-hoy: registra el pago de las cuotas sin pagar hasta hoy, cada una en su fecha. */
+gastosRouter.post("/creditos/:id/pagar-hasta-hoy", async (req, res) => {
+  await responder(res, async () => {
+    const id = Number(req.params.id);
+    await exigirCredito(req, id);
+    const registradas = await gastos.pagarHastaHoy(id, req.usuario?.id ?? null);
+    return { registradas, credito: (await gastos.creditos({ id }))[0] };
+  });
+});
+
+/** GET /api/gastos/deudas: lo que cada vehiculo o socio le debe a la empresa por cuotas que no pago (Descontar). */
+gastosRouter.get("/deudas", async (_req, res) => {
+  await responder(res, () => gastos.deudas());
+});
+
+/**
+ * POST /api/gastos/creditos/:id/descontar: saca un vehiculo o socio de cuotas
+ * pagadas (los demas carros cubren su parte) y le deja la deuda ({ numeros,
+ * tipo, destinoId, deudorTipo?, deudorId?, nota? }).
+ */
+gastosRouter.post("/creditos/:id/descontar", async (req, res) => {
+  await responder(res, async () => {
+    const id = Number(req.params.id);
+    await exigirCredito(req, id);
+    await gastos.descontar(id, req.body ?? {}, req.usuario?.id ?? null);
+    return gastos.deudas();
+  });
+});
+
+/** DELETE /api/gastos/descuentos/:id: quita un descuento (vuelve a pagar su parte de la cuota). */
+gastosRouter.delete("/descuentos/:id", async (req, res) => {
+  await responder(res, async () => {
+    const id = Number(req.params.id);
+    const [[x]] = await pool.query<RowDataPacket[]>("SELECT creditoId FROM creditos_descuentos WHERE id = ?", [id]);
+    if (x) await exigirCredito(req, x.creditoId);
+    await gastos.quitarDescuento(id);
+    return gastos.deudas();
+  });
+});
+
+/** POST /api/gastos/deudas/abonos: abono a la deuda de un vehiculo o socio; entra como ingreso de la empresa ({ deudorTipo, deudorId, empresa, fecha, monto, nota? }). */
+gastosRouter.post("/deudas/abonos", async (req, res) => {
+  await responder(res, async () => {
+    exigirEmpresa(req, req.body?.empresa);
+    await gastos.abonarDeuda(req.body ?? {}, req.usuario?.id ?? null);
+    return gastos.deudas();
+  });
+});
+
+/** DELETE /api/gastos/deudas/abonos/:id: quita un abono y su ingreso del libro. */
+gastosRouter.delete("/deudas/abonos/:id", async (req, res) => {
+  await responder(res, async () => {
+    const id = Number(req.params.id);
+    const [[a]] = await pool.query<RowDataPacket[]>("SELECT empresa FROM deudas_abonos WHERE id = ?", [id]);
+    if (a) exigirEmpresa(req, a.empresa);
+    await gastos.quitarAbono(id);
+    return gastos.deudas();
+  });
+});

@@ -1257,6 +1257,8 @@ export async function initSchema(): Promise<void> {
     // Creditos: 4 x 1000 de cada cuota y lo que de verdad se pago (la tasa cambia mes a mes).
     ["creditos", "gmfPorMil", "DECIMAL(7,3) NOT NULL DEFAULT 4"],
     ["creditos_cuotas", "valorPagado", "DECIMAL(15,2)"],
+    // Reparto con que se pago la cuota, antes de sacarle vehiculos o socios que no pagaron (Descontar).
+    ["creditos_cuotas", "destinosOriginales", "TEXT"],
     // Tiempos pactados de cada remesa si se cambian al despachar (vacios = los de la plantilla).
     ["viaje_remesas", "horasPactoCargue", "INT"],
     // Links (Drive) de la remision escaneada y de la factura de cada viaje del Cuadro pagos.
@@ -1438,6 +1440,42 @@ export async function initSchema(): Promise<void> {
       gastoId INT,
       UNIQUE KEY uq_credito_cuota (creditoId, numero),
       CONSTRAINT fk_cuota_credito FOREIGN KEY (creditoId) REFERENCES creditos(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  // Descontar (ver gastos.ts): la parte de un vehiculo o socio que no pago una cuota la cubren los
+  // demas carros, y queda como deuda con la empresa (de ese vehiculo o de un socio).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS creditos_descuentos (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      creditoId INT NOT NULL,
+      numero INT NOT NULL,
+      tipo VARCHAR(10) NOT NULL,
+      destinoId INT NOT NULL,
+      deudorTipo VARCHAR(10) NOT NULL,
+      deudorId INT NOT NULL,
+      monto DECIMAL(15,2) NOT NULL,
+      nota VARCHAR(300),
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_descuento (creditoId, numero, tipo, destinoId),
+      INDEX idx_descuento_deudor (deudorTipo, deudorId),
+      CONSTRAINT fk_descuento_credito FOREIGN KEY (creditoId) REFERENCES creditos(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  // Abonos a esas deudas: cada uno es un ingreso de la empresa en el libro.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS deudas_abonos (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      deudorTipo VARCHAR(10) NOT NULL,
+      deudorId INT NOT NULL,
+      empresa VARCHAR(10) NOT NULL,
+      fecha DATE NOT NULL,
+      monto DECIMAL(15,2) NOT NULL,
+      gastoId INT,
+      nota VARCHAR(300),
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_abono_deudor (deudorTipo, deudorId)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
 

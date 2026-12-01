@@ -10,6 +10,7 @@ import {
   ErrorReparto,
   repartir,
   repartirGasto,
+  sacarDestinos,
   sumarMeses,
 } from "./prorrateo";
 import type { Destino } from "./prorrateo";
@@ -177,5 +178,31 @@ describe("tasa que da la cuota del banco y 4 x 1000 de la cuota", () => {
   });
   test("4 x 1000 de la cuota de 2.122.647: 8.491", () => {
     expect(aPesos(gmfDe(aCentavos(2_122_647), 4))).toBe(8_491);
+  });
+});
+
+describe("sacarDestinos (Descontar)", () => {
+  const carros: Destino[] = [
+    { tipo: "VEHICULO", id: 1, modo: "PARTE", valor: 1 },
+    { tipo: "VEHICULO", id: 2, modo: "PARTE", valor: 1 },
+    { tipo: "VEHICULO", id: 3, modo: "PARTE", valor: 1 },
+    { tipo: "SOCIO", id: 9, modo: "FIJO", valor: 100 },
+  ];
+
+  test("la parte del que no pago la cubren los demas carros y queda como su deuda", () => {
+    const r = sacarDestinos(30_010_000, carros, [{ tipo: "VEHICULO", id: 2 }]);
+    expect(r.sacado).toEqual([{ tipo: "VEHICULO", id: 2, monto: 10_000_000 }]);
+    const nuevo = repartirGasto(30_010_000, r.destinos);
+    expect(nuevo.find((p) => p.id === 1)?.monto).toBe(15_000_000);
+    expect(nuevo.find((p) => p.id === 3)?.monto).toBe(15_000_000);
+    expect(nuevo.find((p) => p.tipo === "SOCIO")?.monto).toBe(10_000);
+    expect(nuevo.reduce((s, p) => s + p.monto, 0)).toBe(30_010_000);
+  });
+
+  test("tambien saca a un socio; sin carros que cubran es un error", () => {
+    const r = sacarDestinos(30_010_000, carros, [{ tipo: "SOCIO", id: 9 }]);
+    expect(r.sacado[0].monto).toBe(10_000);
+    expect(() => sacarDestinos(1000, [{ tipo: "VEHICULO", id: 1, modo: "PARTE", valor: 1 }], [{ tipo: "VEHICULO", id: 1 }])).toThrow(ErrorReparto);
+    expect(() => sacarDestinos(1000, carros, [{ tipo: "VEHICULO", id: 7 }])).toThrow(ErrorReparto);
   });
 });

@@ -37,7 +37,7 @@
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { pool } from "./db";
 import { dia, ErrorCuadro, hoyColombia } from "./cuadro";
-import { aCentavos, amortizar, aPesos, causaciones, causacionesPorDias, ErrorReparto, gmfDe, repartirGasto, tasaImplicita } from "./prorrateo";
+import { aCentavos, amortizar, aPesos, causaciones, causacionesPorDias, ErrorReparto, gmfDe, repartirGasto, sacarDestinos, tasaImplicita } from "./prorrateo";
 import type { Destino, Periodicidad } from "./prorrateo";
 import { periodosRecurrente, posiblesDuplicados, valorEn } from "./reglasGastos";
 import type { GastoComparable } from "./reglasGastos";
@@ -156,6 +156,57 @@ export interface Credito {
   /** Capital que falta por pagar (saldo despues de la ultima cuota pagada). */
   saldoPendiente: number;
   cuotasPagadas: number;
+}
+
+/** Quien debe: un vehiculo o un socio. */
+export type TipoDeudor = "VEHICULO" | "SOCIO";
+
+/** La parte de un vehiculo o socio en una cuota pagada que cubrieron los demas carros (Descontar). */
+export interface DescuentoCuota {
+  id: number;
+  creditoId: number;
+  credito: string;
+  empresa: EmpresaVehiculo;
+  numero: number;
+  /** Fecha de la cuota. */
+  fecha: string;
+  /** A quien se saco del reparto de la cuota. */
+  tipo: TipoDeudor;
+  destinoId: number;
+  destino: string;
+  /** A quien queda la deuda (el mismo, o un socio). */
+  deudorTipo: TipoDeudor;
+  deudorId: number;
+  monto: number;
+  /** Si la cuota tiene gasto en el libro (las de antes del inicio no: solo queda la deuda). */
+  conGasto: boolean;
+  nota: string | null;
+  creadoEn: string;
+}
+
+/** Un abono a la deuda (es un ingreso de la empresa en el libro). */
+export interface AbonoDeuda {
+  id: number;
+  deudorTipo: TipoDeudor;
+  deudorId: number;
+  empresa: EmpresaVehiculo;
+  fecha: string;
+  monto: number;
+  gastoId: number | null;
+  nota: string | null;
+}
+
+/** Lo que un vehiculo o socio le debe a la empresa por cuotas que no pago. */
+export interface Deuda {
+  deudorTipo: TipoDeudor;
+  deudorId: number;
+  /** Placa (y dueno) del vehiculo o nombre del socio. */
+  deudor: string;
+  deuda: number;
+  abonado: number;
+  saldo: number;
+  descuentos: DescuentoCuota[];
+  abonos: AbonoDeuda[];
 }
 
 /** Mes de una fecha ("AAAA-MM"). */
@@ -327,6 +378,7 @@ function exigirManual(g: Gasto, accion: "cambiar" | "anular" = "cambiar"): void 
   if (g.origen === "NOMINA") throw new ErrorCuadro("Este gasto sale de la nomina: reabre la nomina para cambiarlo.");
   if (g.origen === "CUENTA_VIAJE") throw new ErrorCuadro("Este gasto sale de una cuenta de viaje: se cambia en Cuentas vehiculos > Cuentas de viaje.");
   if (g.origen === "PROVEEDOR") throw new ErrorCuadro("Este gasto sale de una factura de proveedor: se cambia en Cuentas por pagar.");
+  if (g.origen === "DEUDA") throw new ErrorCuadro("Este ingreso es un abono a una deuda: se cambia en Gastos > Descontar.");
   if (g.origen === "LIQUIDACION")
     throw new ErrorCuadro("Este gasto sale de la liquidacion de un conductor: quita la liquidacion en Cuentas conductores > Liquidacion para cambiarlo.");
   // Un periodo de un recurrente se puede anular (ese mes no se pago), pero su valor se cambia en el recurrente.
@@ -348,6 +400,15 @@ async function enTransaccion<T>(fn: (con: PoolConnection) => Promise<T>): Promis
   } finally {
     con.release();
   }
+}
+
+/**
+ * Lo que va al gasto de una cuota (centavos): lo pagado (o solo el interes:
+ * lo pagado menos el capital de la tabla) mas su 4 x 1000.
+ */
+function valorGastoCuota(credito: Pick<Credito, "prorratea" | "gmfPorMil">, cuota: { capital: number }, valor: number): { base: number; gmf: number } {
+  const base = credito.prorratea === "INTERES" ? Math.max(0, aCentavos(valor) - aCentavos(cuota.capital)) : aCentavos(valor);
+  return { base, gmf: gmfDe(aCentavos(valor), credito.gmfPorMil) };
 }
 
 /** Destinos guardados (JSON) a la lista. */
@@ -957,8 +1018,19 @@ export const gastos = {
     const destinos = await leerDestinos(d.destinos);
     const tabla = conErrores(() => amortizar(aCentavos(monto), tasa / 100, plazo, primeraCuota, aCentavos(cuotaFija)));
     const comunes = [empresa, nombre, texto(d.entidad, 100), texto(d.obligacion, 60), prorratea, JSON.stringify(destinos), texto(d.nota, 300), gmfPorMil];
+    // Si la tabla se arma de nuevo, las cuotas hasta hoy se registran pagadas: sus meses deben estar abiertos.
+    let pagadasAntes = 0;
+    if (id) {
+      const [[p]] = await pool.query<RowDataPacket[]>("SELECT COUNT(*) AS n FROM creditos_cuotas WHERE creditoId = ? AND fechaPago IS NOT NULL", [id]);
+      pagadasAntes = Number(p.n);
+    }
+    if (pagadasAntes === 0) {
+      const { corte } = await limites();
+      const hoy = hoyColombia();
+      await exigirAbierto(tabla.filter((c) => c.fecha >= corte && c.fecha <= hoy).map((c) => c.fecha));
+    }
 
-    return enTransaccion(async (con) => {
+    const r = await enTransaccion(async (con) => {
       let creditoId = id;
       let rehacer = true;
       if (id) {
@@ -992,8 +1064,27 @@ export const gastos = {
           tabla.map((c) => [creditoId, c.numero, c.fecha, decimal(c.cuota), decimal(c.capital), decimal(c.interes), decimal(c.saldo)]),
         ]);
       }
-      return creditoId!;
+      return { creditoId: creditoId!, rehacer };
     });
+    // Primera cuota en el pasado: se registra el pago de cada cuota hasta hoy, en su fecha.
+    if (r.rehacer) await this.pagarHastaHoy(r.creditoId, usuarioId);
+    return r.creditoId;
+  },
+
+  /**
+   * Registra el pago de las cuotas sin pagar con fecha hasta hoy, cada una en
+   * su fecha y por el valor de la tabla (las de antes del inicio de los gastos
+   * solo quedan pagadas). Devuelve cuantas registro.
+   */
+  async pagarHastaHoy(creditoId: number, usuarioId: number | null): Promise<number> {
+    const [credito] = await this.creditos({ id: creditoId });
+    if (!credito) throw new ErrorCuadro("Ese credito no existe.");
+    const hoy = hoyColombia();
+    const pendientes = credito.cuotas.filter((q) => !q.fechaPago && q.fecha <= hoy);
+    const { corte } = await limites();
+    await exigirAbierto(pendientes.filter((q) => q.fecha >= corte).map((q) => q.fecha));
+    for (const q of pendientes) await this.pagarCuota(creditoId, q.numero, { fechaPago: q.fecha }, usuarioId);
+    return pendientes.length;
   },
 
   /** Borra un credito sin cuotas pagadas. */
@@ -1019,8 +1110,7 @@ export const gastos = {
     const valor = d.valor === null || d.valor === undefined || d.valor === "" ? cuota.cuota : Number(d.valor);
     if (!Number.isFinite(valor) || valor <= 0) throw new ErrorCuadro("Escribe el valor que se pago.");
     // Al gasto va la cuota (o solo el interes: lo pagado menos el capital de la tabla) mas su 4 x 1000.
-    const base = credito.prorratea === "INTERES" ? Math.max(0, aCentavos(valor) - aCentavos(cuota.capital)) : aCentavos(valor);
-    const gmf = gmfDe(aCentavos(valor), credito.gmfPorMil);
+    const { base, gmf } = valorGastoCuota(credito, cuota, valor);
     const { corte } = await limites();
     let gastoId: number | null = null;
     if (cuota.fecha >= corte) {
@@ -1054,6 +1144,11 @@ export const gastos = {
   async quitarPagoCuota(creditoId: number, numero: number): Promise<void> {
     const [[cuota]] = await pool.query<RowDataPacket[]>("SELECT fecha, gastoId FROM creditos_cuotas WHERE creditoId = ? AND numero = ?", [creditoId, numero]);
     if (!cuota) throw new ErrorCuadro("Esa cuota no existe.");
+    const [[descontada]] = await pool.query<RowDataPacket[]>("SELECT COUNT(*) AS n FROM creditos_descuentos WHERE creditoId = ? AND numero = ?", [
+      creditoId,
+      numero,
+    ]);
+    if (Number(descontada.n) > 0) throw new ErrorCuadro("Esta cuota tiene descuentos (deudas) en Descontar: quitalos primero.");
     if (cuota.gastoId) await exigirAbierto([dia(cuota.fecha)!]);
     await enTransaccion(async (con) => {
       await con.query("UPDATE creditos_cuotas SET fechaPago = NULL, valorPagado = NULL, gastoId = NULL WHERE creditoId = ? AND numero = ?", [
@@ -1063,4 +1158,273 @@ export const gastos = {
       if (cuota.gastoId) await con.query("DELETE FROM gastos WHERE id = ?", [cuota.gastoId]);
     });
   },
+
+  // ---------- Descontar: cuotas que un vehiculo o socio no pago (deudas con la empresa) ----------
+
+  /**
+   * Saca un vehiculo o socio del reparto de cuotas ya pagadas ({ numeros,
+   * tipo, destinoId, deudorTipo?, deudorId?, nota? }): su parte la cubren los
+   * demas carros de la cuota (se rehace el reparto de su gasto, en meses
+   * abiertos) y queda como deuda con la empresa, del mismo vehiculo o socio o
+   * de quien se diga (el socio dueno del carro). Las cuotas de antes del
+   * inicio de los gastos no tienen gasto: solo queda la deuda.
+   */
+  async descontar(creditoId: number, d: Record<string, unknown>, usuarioId: number | null): Promise<void> {
+    const [credito] = await this.creditos({ id: creditoId });
+    if (!credito) throw new ErrorCuadro("Ese credito no existe.");
+    const tipo: TipoDeudor = d.tipo === "SOCIO" ? "SOCIO" : "VEHICULO";
+    const destinoId = Number(d.destinoId);
+    const deudorTipo: TipoDeudor = d.deudorTipo === "SOCIO" ? "SOCIO" : d.deudorTipo === "VEHICULO" ? "VEHICULO" : tipo;
+    const deudorId = d.deudorId === undefined || d.deudorId === null || d.deudorId === "" ? destinoId : Number(d.deudorId);
+    await exigirDeudor(deudorTipo, deudorId);
+    const numeros = [...new Set((Array.isArray(d.numeros) ? d.numeros : []).map(Number))].filter((n) => Number.isInteger(n));
+    if (!numeros.length) throw new ErrorCuadro("Elige las cuotas que no pago.");
+    const cuotas = numeros.map((n) => {
+      const q = credito.cuotas.find((c) => c.numero === n);
+      if (!q) throw new ErrorCuadro(`La cuota ${n} no existe.`);
+      if (!q.fechaPago) throw new ErrorCuadro(`La cuota ${n} no esta pagada: solo se descuentan cuotas pagadas.`);
+      return q;
+    });
+    const [previos] = await pool.query<RowDataPacket[]>("SELECT numero, tipo, destinoId FROM creditos_descuentos WHERE creditoId = ? AND numero IN (?)", [
+      creditoId,
+      numeros,
+    ]);
+    const repetida = cuotas.find((q) => previos.some((p) => p.numero === q.numero && p.tipo === tipo && p.destinoId === destinoId));
+    if (repetida) throw new ErrorCuadro(`La cuota ${repetida.numero} ya esta descontada a ese ${tipo === "SOCIO" ? "socio" : "vehiculo"}.`);
+    await exigirAbierto(cuotas.filter((q) => q.gastoId).map((q) => q.fecha));
+    const nota = texto(d.nota, 300);
+    await enTransaccion(async (con) => {
+      for (const q of cuotas) {
+        const sacar = [
+          ...previos.filter((p) => p.numero === q.numero).map((p) => ({ tipo: p.tipo as TipoDeudor, id: p.destinoId as number })),
+          { tipo, id: destinoId },
+        ];
+        const { monto } = await rehacerCuota(con, credito, q, sacar);
+        const parte = monto.get(`${tipo}|${destinoId}`);
+        if (!parte) throw new ErrorCuadro(`En la cuota ${q.numero} ese ${tipo === "SOCIO" ? "socio" : "vehiculo"} no tiene parte.`);
+        await con.query(
+          `INSERT INTO creditos_descuentos (creditoId, numero, tipo, destinoId, deudorTipo, deudorId, monto, nota, creadoPorId)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [creditoId, q.numero, tipo, destinoId, deudorTipo, deudorId, decimal(parte), nota, usuarioId],
+        );
+      }
+    });
+  },
+
+  /** Quita un descuento: el vehiculo o socio vuelve a pagar su parte de la cuota y baja su deuda. */
+  async quitarDescuento(id: number): Promise<void> {
+    const [[x]] = await pool.query<RowDataPacket[]>("SELECT * FROM creditos_descuentos WHERE id = ?", [id]);
+    if (!x) throw new ErrorCuadro("Ese descuento no existe.");
+    const [credito] = await this.creditos({ id: x.creditoId });
+    const q = credito?.cuotas.find((c) => c.numero === x.numero);
+    if (!credito || !q) throw new ErrorCuadro("La cuota de ese descuento no existe.");
+    const [deuda] = (await this.deudas()).filter((dd) => dd.deudorTipo === x.deudorTipo && dd.deudorId === x.deudorId);
+    if (deuda && deuda.saldo - Number(x.monto) < -0.005)
+      throw new ErrorCuadro("Ya abono mas de lo que quedaria debiendo: quita primero un abono para quitar este descuento.");
+    if (q.gastoId) await exigirAbierto([q.fecha]);
+    await enTransaccion(async (con) => {
+      await con.query("DELETE FROM creditos_descuentos WHERE id = ?", [id]);
+      const [quedan] = await con.query<RowDataPacket[]>("SELECT tipo, destinoId FROM creditos_descuentos WHERE creditoId = ? AND numero = ?", [
+        x.creditoId,
+        x.numero,
+      ]);
+      await rehacerCuota(
+        con,
+        credito,
+        q,
+        quedan.map((p) => ({ tipo: p.tipo as TipoDeudor, id: p.destinoId as number })),
+      );
+    });
+  },
+
+  /** Deudas con la empresa por vehiculo o socio: las cuotas que no pago, los abonos y el saldo. */
+  async deudas(): Promise<Deuda[]> {
+    const [desc] = await pool.query<RowDataPacket[]>(
+      `SELECT d.*, c.nombre AS credito, c.empresa, q.fecha, q.gastoId
+         FROM creditos_descuentos d JOIN creditos c ON c.id = d.creditoId
+         JOIN creditos_cuotas q ON q.creditoId = d.creditoId AND q.numero = d.numero
+        ORDER BY q.fecha, c.nombre, d.numero`,
+    );
+    const [abonos] = await pool.query<RowDataPacket[]>("SELECT * FROM deudas_abonos ORDER BY fecha, id");
+    const nombres = await nombresDeudores();
+    const nombre = (t: string, i: number) => nombres.get(`${t}|${i}`) ?? (t === "SOCIO" ? `Socio ${i}` : `Vehiculo ${i}`);
+    const porDeudor = new Map<string, Deuda>();
+    const deudaDe = (t: TipoDeudor, i: number) => {
+      const k = `${t}|${i}`;
+      let dd = porDeudor.get(k);
+      if (!dd) {
+        dd = { deudorTipo: t, deudorId: i, deudor: nombre(t, i), deuda: 0, abonado: 0, saldo: 0, descuentos: [], abonos: [] };
+        porDeudor.set(k, dd);
+      }
+      return dd;
+    };
+    for (const x of desc) {
+      const dd = deudaDe(x.deudorTipo, x.deudorId);
+      dd.descuentos.push({
+        id: x.id,
+        creditoId: x.creditoId,
+        credito: x.credito,
+        empresa: x.empresa,
+        numero: x.numero,
+        fecha: dia(x.fecha)!,
+        tipo: x.tipo,
+        destinoId: x.destinoId,
+        destino: nombre(x.tipo, x.destinoId),
+        deudorTipo: x.deudorTipo,
+        deudorId: x.deudorId,
+        monto: Number(x.monto),
+        conGasto: !!x.gastoId,
+        nota: x.nota ?? null,
+        creadoEn: x.creadoEn instanceof Date ? x.creadoEn.toISOString() : String(x.creadoEn),
+      });
+    }
+    for (const a of abonos) {
+      deudaDe(a.deudorTipo, a.deudorId).abonos.push({
+        id: a.id,
+        deudorTipo: a.deudorTipo,
+        deudorId: a.deudorId,
+        empresa: a.empresa,
+        fecha: dia(a.fecha)!,
+        monto: Number(a.monto),
+        gastoId: a.gastoId ?? null,
+        nota: a.nota ?? null,
+      });
+    }
+    return [...porDeudor.values()]
+      .map((dd) => {
+        const deuda = dd.descuentos.reduce((s, x) => s + aCentavos(x.monto), 0);
+        const abonado = dd.abonos.reduce((s, x) => s + aCentavos(x.monto), 0);
+        return { ...dd, deuda: aPesos(deuda), abonado: aPesos(abonado), saldo: aPesos(deuda - abonado) };
+      })
+      .sort((a, b) => b.saldo - a.saldo || a.deudor.localeCompare(b.deudor));
+  },
+
+  /**
+   * Registra un abono a la deuda de un vehiculo o socio ({ deudorTipo,
+   * deudorId, empresa, fecha, monto, nota? }): entra como ingreso de la
+   * empresa en el libro, en la fecha del abono.
+   */
+  async abonarDeuda(d: Record<string, unknown>, usuarioId: number | null): Promise<void> {
+    const deudorTipo: TipoDeudor = d.deudorTipo === "SOCIO" ? "SOCIO" : "VEHICULO";
+    const deudorId = Number(d.deudorId);
+    const [deuda] = (await this.deudas()).filter((dd) => dd.deudorTipo === deudorTipo && dd.deudorId === deudorId);
+    if (!deuda || deuda.saldo <= 0) throw new ErrorCuadro("Ese vehiculo o socio no tiene deuda pendiente.");
+    const empresa = String(d.empresa ?? "") as EmpresaVehiculo;
+    if (!EMPRESAS.includes(empresa)) throw new ErrorCuadro("Elige la empresa que recibe el abono.");
+    const fecha = fechaDe(d.fecha, "la fecha del abono");
+    const monto = Number(d.monto);
+    if (!Number.isFinite(monto) || monto <= 0) throw new ErrorCuadro("Escribe el valor del abono.");
+    if (aCentavos(monto) > aCentavos(deuda.saldo)) throw new ErrorCuadro(`El abono pasa de lo que debe (${deuda.saldo.toLocaleString("es-CO")}).`);
+    const nota = texto(d.nota, 300);
+    const gastoId = await this.crear(
+      {
+        empresa,
+        tipo: "INGRESO",
+        categoria: "CREDITO",
+        descripcion: `Abono a la deuda de creditos de ${deuda.deudor}${nota ? `: ${nota}` : ""}`.slice(0, 300),
+        monto,
+        fechaPago: fecha,
+        destinos: [{ tipo: "EMPRESA", id: 0, modo: "PARTE", valor: 1 }],
+      },
+      usuarioId,
+      { origen: "DEUDA", creditoId: null },
+    );
+    try {
+      await pool.query("INSERT INTO deudas_abonos (deudorTipo, deudorId, empresa, fecha, monto, gastoId, nota, creadoPorId) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
+        deudorTipo,
+        deudorId,
+        empresa,
+        fecha,
+        decimal(aCentavos(monto)),
+        gastoId,
+        nota,
+        usuarioId,
+      ]);
+    } catch (exc) {
+      await pool.query("DELETE FROM gastos WHERE id = ?", [gastoId]);
+      throw exc;
+    }
+  },
+
+  /** Quita un abono y su ingreso del libro (si el mes esta abierto). */
+  async quitarAbono(id: number): Promise<void> {
+    const [[a]] = await pool.query<RowDataPacket[]>("SELECT fecha, gastoId FROM deudas_abonos WHERE id = ?", [id]);
+    if (!a) throw new ErrorCuadro("Ese abono no existe.");
+    if (a.gastoId) await exigirAbierto([dia(a.fecha)!]);
+    await enTransaccion(async (con) => {
+      await con.query("DELETE FROM deudas_abonos WHERE id = ?", [id]);
+      if (a.gastoId) await con.query("DELETE FROM gastos WHERE id = ?", [a.gastoId]);
+    });
+  },
 };
+
+/** El vehiculo (de la flota propia) o el socio existe. */
+async function exigirDeudor(tipo: TipoDeudor, id: number): Promise<void> {
+  const [filas] = await pool.query<RowDataPacket[]>(
+    tipo === "SOCIO" ? "SELECT id FROM socios WHERE id = ?" : "SELECT id FROM vehiculos WHERE id = ? AND eliminado = 0 AND empresa IS NOT NULL",
+    [id],
+  );
+  if (!filas.length) throw new ErrorCuadro(tipo === "SOCIO" ? "Elige el socio que queda debiendo." : "Elige el vehiculo que queda debiendo.");
+}
+
+/** Placa (con su dueno) de cada vehiculo y nombre de cada socio, por "TIPO|id". */
+async function nombresDeudores(): Promise<Map<string, string>> {
+  const [vehiculos] = await pool.query<RowDataPacket[]>("SELECT id, placa, dueno FROM vehiculos");
+  const [socios] = await pool.query<RowDataPacket[]>("SELECT id, nombre FROM socios");
+  return new Map([
+    ...vehiculos.map((v) => [`VEHICULO|${v.id}`, v.dueno ? `${v.placa} (${v.dueno})` : String(v.placa)] as [string, string]),
+    ...socios.map((s) => [`SOCIO|${s.id}`, String(s.nombre)] as [string, string]),
+  ]);
+}
+
+/**
+ * Rehace el reparto de una cuota pagada sacando a esos vehiculos o socios:
+ * parte del reparto con que se pago (destinosOriginales; la primera vez, el
+ * del gasto o el del credito) y su parte la cubren los demas carros. Sin nadie
+ * que sacar vuelve al reparto original. Devuelve lo que le tocaba a cada uno
+ * de los que se sacan (centavos, por "TIPO|id").
+ */
+async function rehacerCuota(
+  con: PoolConnection,
+  credito: Credito,
+  q: Credito["cuotas"][number],
+  sacar: Array<{ tipo: TipoDeudor; id: number }>,
+): Promise<{ monto: Map<string, number> }> {
+  const [[fila]] = await con.query<RowDataPacket[]>("SELECT destinosOriginales FROM creditos_cuotas WHERE creditoId = ? AND numero = ?", [
+    credito.id,
+    q.numero,
+  ]);
+  const [[g]] = q.gastoId
+    ? await con.query<RowDataPacket[]>("SELECT monto, destinos, causaDesde, causaCuotas, causaHasta, periodicidad, anulado FROM gastos WHERE id = ?", [
+        q.gastoId,
+      ])
+    : [[undefined]];
+  const conGasto = g && !g.anulado;
+  const originales: Destino[] = fila?.destinosOriginales ? destinosDe(fila.destinosOriginales) : conGasto ? destinosDe(g.destinos) : credito.destinos;
+  const { base, gmf } = valorGastoCuota(credito, q, q.valorPagado ?? q.cuota);
+  const total = conGasto ? aCentavos(Number(g.monto)) : base + gmf;
+  const monto = new Map<string, number>();
+  let destinos = originales;
+  if (sacar.length) {
+    const r = conErrores(() => sacarDestinos(total, originales, sacar));
+    destinos = r.destinos;
+    for (const p of r.sacado) monto.set(`${p.tipo}|${p.id}`, p.monto);
+  }
+  await con.query("UPDATE creditos_cuotas SET destinosOriginales = ? WHERE creditoId = ? AND numero = ?", [
+    sacar.length ? JSON.stringify(originales) : null,
+    credito.id,
+    q.numero,
+  ]);
+  if (conGasto) {
+    await con.query("UPDATE gastos SET destinos = ? WHERE id = ?", [JSON.stringify(destinos), q.gastoId]);
+    await escribirReparto(con, q.gastoId!, {
+      monto: total,
+      causaDesde: dia(g.causaDesde)!,
+      causaCuotas: g.causaCuotas,
+      causaHasta: dia(g.causaHasta),
+      periodicidad: (g.periodicidad ?? "MENSUAL") as Periodicidad,
+      destinos,
+    });
+  }
+  return { monto };
+}

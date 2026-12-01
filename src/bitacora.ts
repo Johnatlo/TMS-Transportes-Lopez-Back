@@ -60,6 +60,8 @@ export const TABLAS_BITACORA: Record<string, { nombre: string; restaurable?: boo
   pagos_proveedor_facturas: { nombre: "Abono de un pago a una factura", describe: ["valor"] },
   creditos: { nombre: "Credito", describe: ["nombre", "entidad"] },
   creditos_cuotas: { nombre: "Cuota de credito", describe: ["numero", "fechaPago"] },
+  creditos_descuentos: { nombre: "Descuento de una cuota (deuda)", describe: ["numero", "monto"] },
+  deudas_abonos: { nombre: "Abono a una deuda", describe: ["fecha", "monto"] },
   periodos_cierre: { nombre: "Cierre de mes (gastos)", describe: ["mes"] },
   parametros_empresa: { nombre: "Parametros de la empresa" },
   empleados: { nombre: "Empleado", describe: ["nombre", "cedula"] },

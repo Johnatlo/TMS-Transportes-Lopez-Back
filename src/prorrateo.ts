@@ -151,7 +151,10 @@ export function causacionesPorDias(total: number, desde: string, hasta: string):
     inicio = new Date(ms(fin) + 86_400_000).toISOString().slice(0, 10);
   }
   if (tramos.length > 120) throw new ErrorReparto("El periodo es demasiado largo.");
-  return repartir(total, tramos.map((t) => t.dias)).map((monto, i) => ({ fecha: tramos[i].fecha, monto }));
+  return repartir(
+    total,
+    tramos.map((t) => t.dias),
+  ).map((monto, i) => ({ fecha: tramos[i].fecha, monto }));
 }
 
 /** Una cuota de la tabla de amortizacion (centavos). */
@@ -214,3 +217,31 @@ export function tasaImplicita(monto: number, plazo: number, cuota: number): numb
 
 /** El 4 x 1000 (o lo que se ponga por mil) de un pago, en centavos redondeados al peso. */
 export const gmfDe = (centavos: number, porMil: number): number => Math.round((centavos * porMil) / 1000 / 100) * 100;
+
+/**
+ * Saca vehiculos o socios del reparto de una cuota (no la pagaron): su parte
+ * la cubren los demas carros de la cuota, en proporcion a lo que ya ponian
+ * (si no queda ningun carro, los socios que queden). Devuelve el reparto nuevo,
+ * en valores fijos por destino (la empresa conserva su parte), y lo que le
+ * tocaba a cada uno de los que se sacan (centavos), que queda como su deuda.
+ */
+export function sacarDestinos(
+  total: number,
+  destinos: Destino[],
+  sacar: Array<Pick<Destino, "tipo" | "id">>,
+): { destinos: Destino[]; sacado: ParteRepartida[] } {
+  const partes = repartirGasto(total, destinos);
+  const fuera = (p: ParteRepartida) => sacar.some((s) => s.tipo === p.tipo && s.id === p.id);
+  const sacado = partes.filter(fuera);
+  const quedan = partes.filter((p) => !fuera(p));
+  if (sacado.length < sacar.length) throw new ErrorReparto("Ese vehiculo o socio no tiene parte en esta cuota.");
+  const carros = quedan.filter((p) => p.tipo === "VEHICULO" && p.monto > 0);
+  const cubren = carros.length ? carros : quedan.filter((p) => p.tipo === "SOCIO" && p.monto > 0);
+  if (!cubren.length) throw new ErrorReparto("No quedan carros que cubran la cuota.");
+  const extra = repartir(
+    sacado.reduce((s, p) => s + p.monto, 0),
+    cubren.map((p) => p.monto),
+  );
+  const nuevas = quedan.map((p) => ({ ...p, monto: p.monto + (cubren.includes(p) ? extra[cubren.indexOf(p)] : 0) }));
+  return { destinos: nuevas.map((p) => ({ tipo: p.tipo, id: p.id, modo: "FIJO", valor: aPesos(p.monto) })), sacado };
+}
