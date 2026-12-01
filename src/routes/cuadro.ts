@@ -6,6 +6,8 @@ import { relacionesBomba } from "../relacionesBomba";
 import { reportes } from "../reportes";
 import { fechaVigencia } from "../vigencias";
 import { importarAnticipos, propuestaAnticipos } from "../importaciones";
+import { importarPagos, propuestaPagos } from "../importarPagos";
+import { rolDePeticion } from "../accesos";
 
 /**
  * Cuadro pagos de viajes (ver src/cuadro.ts). Montado en /api/cuadro con
@@ -62,6 +64,23 @@ cuadroRouter.post("/anticipos/importar/previa", async (req, res) => {
 /** POST /api/cuadro/anticipos/importar: carga las filas confirmadas ({ filas: [{ ...fila, viajeId }] }). */
 cuadroRouter.post("/anticipos/importar", async (req, res) => {
   await responder(res, () => importarAnticipos(req.body?.filas, req.usuario?.id ?? null));
+});
+/**
+ * POST /api/cuadro/pagos/importar/previa: propone que hacer con cada fila del
+ * Excel de pagos de meses anteriores ({ filas }). No guarda nada. Solo el rol total.
+ */
+cuadroRouter.post("/pagos/importar/previa", async (req, res) => {
+  await responder(res, () => {
+    if (rolDePeticion(req) !== "TOTAL") throw new ErrorCuadro("Solo el rol de acceso total carga el Excel de pagos.");
+    return propuestaPagos(req.body?.filas);
+  });
+});
+/** POST /api/cuadro/pagos/importar: crea y completa los viajes confirmados ({ filas: [{ ...propuesta, accion }] }). Solo el rol total. */
+cuadroRouter.post("/pagos/importar", async (req, res) => {
+  await responder(res, () => {
+    if (rolDePeticion(req) !== "TOTAL") throw new ErrorCuadro("Solo el rol de acceso total carga el Excel de pagos.");
+    return importarPagos(req.body?.filas, req.usuario?.id ?? null);
+  });
 });
 /** GET /api/cuadro/anticipos/resumen: deuda, pagado, abonado por el socio, pendiente y cupo con la bomba. */
 cuadroRouter.get("/anticipos/resumen", async (_req, res) => {

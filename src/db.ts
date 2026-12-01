@@ -1133,6 +1133,13 @@ export async function initSchema(): Promise<void> {
     ["cuadro_viajes", "enviadoFacturarEn", "DATETIME"],
     // Quitado del envio a facturacion (no se factura: p. ej. el manifiesto se anulo): cuando, quien y por que.
     ["cuadro_viajes", "sinFacturarEn", "DATETIME"],
+    // Viajes cargados del Excel de pagos de meses anteriores (historial): se ven en el cuadro,
+    // Rentabilidad y Liquidacion de viajes, pero no van a Cartera, alertas, envio a facturacion
+    // ni Cuentas conductores. Su anticipo de la bomba es solo un dato (sin tanqueo).
+    ["cuadro_viajes", "historico", "TINYINT(1) NOT NULL DEFAULT 0"],
+    ["cuadro_viajes", "anticipoBombaHistorico", "DOUBLE"],
+    // Llave de la fila del Excel con que se creo (asi reimportar no duplica).
+    ["cuadro_viajes", "claveImportacion", "VARCHAR(160)"],
     ["cuadro_viajes", "sinFacturarPorId", "INT"],
     ["cuadro_viajes", "sinFacturarMotivo", "VARCHAR(200)"],
     // Flete por tonelada con 2 o 3 clientes (tarifas POR / POR3): se suma al

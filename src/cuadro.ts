@@ -309,6 +309,10 @@ export interface FilaCuadro {
   enviadoFacturarEn: string | null;
   /** Quitado del envio a facturacion (no se factura, p. ej. manifiesto anulado): sin alerta de facturar. */
   sinFacturarEn?: string | null;
+  /** Cargado del Excel de pagos de meses anteriores: no va a Cartera, alertas ni envio a facturacion. */
+  historico?: boolean;
+  /** Anticipo de la bomba de un viaje historico (solo el dato, sin tanqueo). */
+  anticipoBombaHistorico?: number | null;
   fechaDescargue: string | null;
   estadoPapeles: EstadoPapeles;
   flujoCorame: boolean;
@@ -528,6 +532,8 @@ export function mapear(r: RowDataPacket): FilaCuadro {
     notaFactura: r.notaFactura ?? null,
     enviadoFacturarEn: r.enviadoFacturarEn ? new Date(r.enviadoFacturarEn).toISOString() : null,
     sinFacturarEn: r.sinFacturarEn ? new Date(r.sinFacturarEn).toISOString() : null,
+    historico: !!r.historico,
+    anticipoBombaHistorico: r.anticipoBombaHistorico === null || r.anticipoBombaHistorico === undefined ? null : Number(r.anticipoBombaHistorico),
     fechaDescargue: dia(r.fechaDescargue),
     estadoPapeles: r.estadoPapeles as EstadoPapeles,
     flujoCorame: !!r.flujoCorame,

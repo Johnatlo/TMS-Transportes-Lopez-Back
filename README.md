@@ -437,6 +437,8 @@ Todas las rutas, salvo login y recuperación de contraseña, exigen sesión.
 | `GET` | `/api/cuadro/anticipos` | Todos los tramos de anticipo (ida y vuelta), lo mas reciente primero. |
 | `POST` | `/api/cuadro/anticipos/importar/previa` | Propone el viaje de cada fila del Excel de anticipos ({ filas }). No guarda nada. |
 | `POST` | `/api/cuadro/anticipos/importar` | Carga las filas confirmadas ({ filas: [{ ...fila, viajeId }] }). |
+| `POST` | `/api/cuadro/pagos/importar/previa` | Propone que hacer con cada fila del Excel de pagos de meses anteriores ({ filas }). No guarda nada. Solo el rol total. |
+| `POST` | `/api/cuadro/pagos/importar` | Crea y completa los viajes confirmados ({ filas: [{ ...propuesta, accion }] }). Solo el rol total. |
 | `GET` | `/api/cuadro/anticipos/resumen` | Deuda, pagado, abonado por el socio, pendiente y cupo con la bomba. |
 | `PUT` | `/api/cuadro/anticipos/parametros` | Cupo de credito con la bomba y precio por galon sugerido ({ cupoBomba, precioGalonBomba }). Va antes de /anticipos/:anticipoId para que "parametros" no se tome como id. |
 | `GET` | `/api/cuadro/anticipos/descuentos-galon` | Descuento por galon de cada bomba vigente en esa fecha (hoy si no se da). |
@@ -557,7 +559,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1302 funciones, componentes, métodos y rutas en 84 archivos._
+_1318 funciones, componentes, métodos y rutas en 85 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -586,6 +588,7 @@ _1302 funciones, componentes, métodos y rutas en 84 archivos._
 - [`src/flota.ts`](#srcflotats) (1)
 - [`src/gastos.ts`](#srcgastosts) (50)
 - [`src/importaciones.ts`](#srcimportacionests) (14)
+- [`src/importarPagos.ts`](#srcimportarpagosts) (14)
 - [`src/index.ts`](#srcindexts) (1)
 - [`src/inicioResumen.ts`](#srcinicioresuments) (20)
 - [`src/inicioUsuario.ts`](#srciniciousuariots) (6)
@@ -619,7 +622,7 @@ _1302 funciones, componentes, métodos y rutas en 84 archivos._
 - [`src/routes/catalogo.ts`](#srcroutescatalogots) (52)
 - [`src/routes/conductores.ts`](#srcroutesconductorests) (24)
 - [`src/routes/control.ts`](#srcroutescontrolts) (5)
-- [`src/routes/cuadro.ts`](#srcroutescuadrots) (54)
+- [`src/routes/cuadro.ts`](#srcroutescuadrots) (56)
 - [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (17)
 - [`src/routes/despacho.ts`](#srcroutesdespachots) (50)
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (34)
@@ -2784,6 +2787,75 @@ _1302 funciones, componentes, métodos y rutas en 84 archivos._
 
 - **`propuestaAnticipos(filas)`** · _función_
   Propuesta de los anticipos con los viajes actuales del cuadro.
+
+### `src/importarPagos.ts`
+
+> Carga del Excel de pagos de la empresa ("PAGOS LOPEZ 2026": una hoja por
+> mes con fecha, placa, empresa, remision, manifiesto, peso, flete, anticipos,
+> factura y fechas de pago) al cuadro pagos, con revision:
+>
+> - Los viajes que ya estan en el cuadro (por el numero de manifiesto o, si
+>   no tiene, por la placa, la remision y la fecha) solo se completan: se
+>   llena lo que el cuadro tiene vacio y lo distinto se muestra (no se toca).
+> - Los de antes de CORTE_HISTORICO que no estan se crean como historial: se
+>   ven en el cuadro, Rentabilidad y Liquidacion de viajes, pero no van a
+>   Cartera (esa ya se cargo como saldos sin viaje), alertas, envio a
+>   facturacion ni Cuentas conductores. Su anticipo de la bomba queda como
+>   dato del viaje (sin tanqueo: no toca la deuda con la bomba).
+> - Los de CORTE_HISTORICO en adelante que no estan se proponen sin cargar
+>   (OMITIR): pueden estar en el cuadro con otro dato; la persona decide si
+>   los crea como viajes normales.
+>
+> El navegador lee el Excel y manda las filas (ver cargaExcel.ts); primero se
+> pide la propuesta y luego se confirma. Reimportar no duplica: cada viaje
+> creado guarda la llave de su fila (claveImportacion).
+
+- **`limpio(s)`** · _función_
+  Mayusculas, sin tildes ni signos.
+
+- **`numeroManifiesto(m)`** · _función_
+  Numero de manifiesto comparable: el primero que traiga ("00005171  00005171A" -> 5171).
+
+- **`dias(a, b)`** · _función_
+  Dias entre dos fechas "AAAA-MM-DD" (sin signo).
+
+- **`vacio(v)`** · _función_
+  Vacio: null, texto en blanco o cero.
+
+- **`iguales(a, b)`** · _función_
+  Iguales para la comparacion: numeros a 1 peso, textos sin signos ni ceros a la izquierda.
+
+- **`mismoValor(campo, a, b)`** · _función_
+  El mismo valor: el manifiesto por su numero ("00006549A" = "00006549"); lo demas, con iguales.
+
+- **`clavePago(p)`** · _función_
+  Llave de una fila del Excel (asi reimportar no duplica lo que se creo).
+
+- **`proponerPagos(filas, viajes, claves)`** · _función_
+  Propone que hacer con cada fila (sin base de datos: se prueba en
+  importarPagos.test.ts). `claves`: las llaves de los viajes ya creados por
+  una carga anterior.
+
+- **`propuestaPagos(filas)`** · _función_
+  La propuesta con los viajes del cuadro y las llaves de lo ya cargado.
+
+- **`texto(v, max)`** · _función_
+  Texto recortado o null.
+
+- **`fecha(v)`** · _función_
+  Fecha "AAAA-MM-DD" o null.
+
+- **`numero(v)`** · _función_
+  Numero (>= 0) o null.
+
+- **`manifiestoCuadro(m)`** · _función_
+  Manifiesto como lo guarda el cuadro (8 digitos) si es un solo numero; si no, como viene.
+
+- **`importarPagos(filas, usuarioId)`** · _función_
+  Carga las filas confirmadas ({ filas: [{ ...propuesta, accion }] }): crea
+  los viajes (CREAR_HISTORICO / CREAR) y completa lo vacio de los que estan
+  (COMPLETAR: solo los campos vacios, se revisa otra vez al escribir). En una
+  transaccion. Solo el rol total.
 
 ### `src/index.ts`
 
@@ -5464,6 +5536,13 @@ _1302 funciones, componentes, métodos y rutas en 84 archivos._
 
 - **`POST /anticipos/importar`** · _ruta HTTP_
   POST /api/cuadro/anticipos/importar: carga las filas confirmadas ({ filas: [{ ...fila, viajeId }] }).
+
+- **`POST /pagos/importar/previa`** · _ruta HTTP_
+  POST /api/cuadro/pagos/importar/previa: propone que hacer con cada fila del
+  Excel de pagos de meses anteriores ({ filas }). No guarda nada. Solo el rol total.
+
+- **`POST /pagos/importar`** · _ruta HTTP_
+  POST /api/cuadro/pagos/importar: crea y completa los viajes confirmados ({ filas: [{ ...propuesta, accion }] }). Solo el rol total.
 
 - **`GET /anticipos/resumen`** · _ruta HTTP_
   GET /api/cuadro/anticipos/resumen: deuda, pagado, abonado por el socio, pendiente y cupo con la bomba.

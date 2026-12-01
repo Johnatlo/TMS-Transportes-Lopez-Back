@@ -218,6 +218,7 @@ export const facturacion = {
       (f) =>
         !sinFacturar.has(f.id) &&
         !f.anulado &&
+        !f.historico &&
         !f.facturaFecha &&
         !f.facturaFechaPago &&
         (((f.estado === "RADICADO" || f.estado === "RADICADOS") && f.estadoFactura === "SIN_FACTURAR") || !!f.enviadoFacturarEn),

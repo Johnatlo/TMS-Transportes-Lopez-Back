@@ -333,7 +333,8 @@ export function agruparCartera(
   const anticipos = extras.anticipos ?? new Map<string, number>();
   const grupos = new Map<string, FilaCuadro[]>();
   for (const f of filas) {
-    if (f.anulado || f.facturaFechaPago || !f.facturaNumero || !f.facturaFecha) continue;
+    // Los historicos (Excel de pagos de antes de septiembre) no van a la cartera: esa ya se cargo como saldos.
+    if (f.anulado || f.historico || f.facturaFechaPago || !f.facturaNumero || !f.facturaFecha) continue;
     const llave = `${f.facturaNumero}|${f.empresa}`;
     grupos.set(llave, [...(grupos.get(llave) ?? []), f]);
   }
@@ -545,7 +546,7 @@ export const DIAS_ANTICIPO_URGENTE = 15;
 export function alertasAnticiposPorEmpresa(filas: FilaCuadro[], hoy: string, desde = ""): AlertaSeguimiento[] {
   const grupos = new Map<string, FilaCuadro[]>();
   for (const f of filas) {
-    if (!alertaAnticipoEmpresa(f, desde)) continue;
+    if (f.historico || !alertaAnticipoEmpresa(f, desde)) continue;
     const llave = `${f.empresa}|${f.anticipoEmpresaABomba ? "BOMBA" : "NOSOTROS"}`;
     grupos.set(llave, [...(grupos.get(llave) ?? []), f]);
   }
@@ -710,6 +711,7 @@ export function alertasDe(filas: FilaCuadro[], facturas: FacturaCartera[], hoy: 
     `${f.placa} · ${f.empresa}${f.manifiesto ? ` · manifiesto ${f.manifiesto}` : f.remision ? ` · remision ${f.remision}` : ""}`;
   const lista: AlertaSeguimiento[] = [];
   for (const f of filas) {
+    if (f.historico) continue;
     const p = alertaPapeles(f, hoy, desde);
     if (p) lista.push({ tipo: "PAPELES", nivel: p.nivel, titulo: titulo(f), motivos: p.motivos, cuadroId: f.id });
     const fa = alertaFacturacion(f, hoy, desde);
@@ -844,7 +846,7 @@ export const seguimiento = {
     const hoy = hoyColombia();
     const filas = await cuadro.listar();
     return filas
-      .filter((f) => !f.anulado && !f.facturaFechaPago && (!f.facturaNumero || !f.facturaFecha))
+      .filter((f) => !f.anulado && !f.historico && !f.facturaFechaPago && (!f.facturaNumero || !f.facturaFecha))
       .map((f) => ({
         ...f,
         alertaPapeles: alertaPapeles(f, hoy, SEGUIMIENTO_DESDE),

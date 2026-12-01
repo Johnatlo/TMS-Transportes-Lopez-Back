@@ -626,7 +626,8 @@ export const rentabilidad = {
       const transferencia = f.anticipoTransferencia ?? 0;
       return {
         efectivo: b?.efectivo ?? 0,
-        combustible: b?.combustible ?? 0,
+        // Viaje historico (Excel de pagos): el anticipo de la bomba es solo un dato, sin tanqueo.
+        combustible: (b?.combustible ?? 0) + (b ? 0 : (f.anticipoBombaHistorico ?? 0)),
         transferencia,
         fechasEfectivo: b?.fechasEfectivo ?? [],
         fechasCombustible: b?.fechasCombustible ?? [],
