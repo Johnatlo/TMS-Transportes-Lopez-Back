@@ -27,6 +27,9 @@ const entrada = (c: Partial<EntradaRentabilidad>): EntradaRentabilidad => ({
   rentRetenciones: {},
   rentOtrosDescuentos: null,
   rentOtrosConcepto: null,
+  pctEmpresa: 0,
+  pesoKg: null,
+  despachosPorTon: 3000,
   ...c,
 });
 
@@ -216,5 +219,50 @@ describe("reconocidos: son de la empresa", () => {
     expect(c.rentabilidad).toBe(1_000_000 - c.retencion - c.reteIca - c.supertransporte);
     // El anticipo de renta lo asume la empresa (impuesto adelantado): la ganancia es la plata que queda.
     expect(c.ganancia).toBe(c.rentabilidad - c.anticipoRenta);
+  });
+});
+
+describe("% empresa (carros de Transportes Lopez)", () => {
+  test("se descuenta el 5 % del flete del saldo al dueno", () => {
+    const sin = calcular(entrada({}));
+    const con = calcular(entrada({ pctEmpresa: 5 }));
+    expect(con.pctEmpresa).toBe(Math.round(5_694_192 * 0.05));
+    expect(con.saldoBeneficiario).toBe(sin.saldoBeneficiario - con.pctEmpresa);
+    expect(con.retencionesCalculadas.pctEmpresa).toBe(284_710);
+  });
+
+  test("se corrige o se quita en el viaje", () => {
+    expect(calcular(entrada({ pctEmpresa: 5, rentRetenciones: { pctEmpresa: { valor: 100_000, aplica: true } } })).pctEmpresa).toBe(100_000);
+    expect(calcular(entrada({ pctEmpresa: 5, rentRetenciones: { pctEmpresa: { valor: null, aplica: false } } })).pctEmpresa).toBe(0);
+  });
+
+  test("no va en terceros ni en reconocidos", () => {
+    expect(calcular(entrada({ pctEmpresa: 5, grupo: "TERCEROS", valorTercero: 4_000_000 })).pctEmpresa).toBe(0);
+    expect(calcular(entrada({ pctEmpresa: 5, reconocido: true })).pctEmpresa).toBe(0);
+  });
+});
+
+describe("despachos de Cartones America", () => {
+  test("3.000 por tonelada del viaje, descontados del saldo al dueno (el flete sigue a 168.000 la tonelada)", () => {
+    const sin = calcular(entrada({}));
+    const con = calcular(entrada({ pesoKg: 32_000 }));
+    expect(con.despachos).toBe(96_000);
+    expect(con.saldoBeneficiario).toBe(sin.saldoBeneficiario - 96_000);
+  });
+
+  test("con otra tarifa, corregido o quitado en el viaje", () => {
+    expect(calcular(entrada({ pesoKg: 30_000, despachosPorTon: 2_500 })).despachos).toBe(75_000);
+    expect(calcular(entrada({ pesoKg: 30_000, rentRetenciones: { despachos: { valor: 50_000, aplica: true } } })).despachos).toBe(50_000);
+    expect(calcular(entrada({ pesoKg: 30_000, rentRetenciones: { despachos: { valor: null, aplica: false } } })).despachos).toBe(0);
+  });
+
+  test("solo Cartones America y no en reconocidos; en terceros lo asume la empresa", () => {
+    expect(calcular(entrada({ pesoKg: 30_000, empresa: "ECOAMBIENTAL" })).despachos).toBe(0);
+    expect(calcular(entrada({ pesoKg: 30_000, reconocido: true })).despachos).toBe(0);
+    const t = calcular(entrada({ pesoKg: 30_000, grupo: "TERCEROS", valorTercero: 4_000_000 }));
+    const t0 = calcular(entrada({ grupo: "TERCEROS", valorTercero: 4_000_000 }));
+    expect(t.despachos).toBe(90_000);
+    expect(t.saldoEmpresa).toBe(t0.saldoEmpresa - 90_000);
+    expect(t.saldoBeneficiario).toBe(t0.saldoBeneficiario);
   });
 });

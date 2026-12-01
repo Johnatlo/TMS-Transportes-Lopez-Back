@@ -25,6 +25,8 @@ const viaje = (id: number, vehiculoId: number, extra: Partial<ViajeCascada> = {}
   tLopez: 0,
   descargue: 198_000,
   poliza: 3_000,
+  pctEmpresa: 0,
+  despachos: 0,
   otrosDescuentos: 0,
   anticipo: 1_500_000,
   saldoBeneficiario: 2_437_163,

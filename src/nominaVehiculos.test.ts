@@ -5,7 +5,7 @@ vi.mock("./db", () => ({ pool: {} }));
 
 import { calcularLinea } from "./calculoNomina";
 import type { ParametrosNomina } from "./calculoNomina";
-import { desglosarNomina } from "./cuentasVehiculo";
+import { desglosarNomina } from "./nominaVehiculos";
 
 const P2026: ParametrosNomina = {
   anio: 2026,

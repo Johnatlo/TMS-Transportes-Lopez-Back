@@ -107,6 +107,24 @@ seguimientoRouter.put("/rentabilidad/matrices", async (req, res) => {
   await responder(res, () => rentabilidad.guardarMatrices(req.body ?? {}));
 });
 
+/** GET /api/seguimiento/rentabilidad/parametros: el "% empresa" (carros de Transportes Lopez) y los despachos por tonelada (Cartones America). */
+seguimientoRouter.get("/rentabilidad/parametros", async (_req, res) => {
+  res.json(await rentabilidad.parametros());
+});
+
+/**
+ * PUT /api/seguimiento/rentabilidad/parametros: cambia el "% empresa", los
+ * despachos por tonelada y desde que fecha cuenta cada uno ({ pctEmpresa?,
+ * pctEmpresaDesde?, despachosPorTon?, despachosDesde? }). Solo el rol total.
+ */
+seguimientoRouter.put("/rentabilidad/parametros", async (req, res) => {
+  await responder(res, async () => {
+    if (rolDePeticion(req) !== "TOTAL") throw new ErrorCuadro("Solo el rol total cambia estos valores.");
+    await rentabilidad.guardarParametros(req.body ?? {});
+    return rentabilidad.parametros();
+  });
+});
+
 /** GET /api/seguimiento/rentabilidad/liquidaciones: liquidaciones a los duenos ya registradas. */
 seguimientoRouter.get("/rentabilidad/liquidaciones", async (req, res) => {
   // Solo las liquidaciones cuyos viajes son todos de vehiculos que el rol ve.

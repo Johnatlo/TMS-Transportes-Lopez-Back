@@ -1275,7 +1275,18 @@ export async function initSchema(): Promise<void> {
     // (es un adelanto o un reembolso de su sueldo): el viaje carga lo que recibio y la
     // nomina carga el costo + el rojo. Se limpia al quitar la liquidacion.
     ["cuentas_viaje", "rojoLiquidado", "DECIMAL(15,2)"],
+    // "% empresa": lo que Transportes Lopez le descuenta a cada viaje de sus carros (5 % del flete; se cambia en Rentabilidad).
+    ["parametros_empresa", "pctEmpresaLopez", "DECIMAL(7,3) NOT NULL DEFAULT 5"],
+    // "Despachos": lo que se descuenta por tonelada a los viajes de Cartones America (el flete va a 168.000 y queda en 165.000).
+    ["parametros_empresa", "despachosPorTon", "DECIMAL(15,2) NOT NULL DEFAULT 3000"],
+    // Desde que fecha de viaje cuenta cada uno (el % empresa desde noviembre de 2026, los despachos desde febrero de 2026).
+    ["parametros_empresa", "pctEmpresaDesde", "DATE NOT NULL DEFAULT '2026-11-01'"],
+    ["parametros_empresa", "despachosDesde", "DATE NOT NULL DEFAULT '2026-02-01'"],
     ["cuentas_viaje", "liquidacionConductorId", "INT"],
+    // Igual, cuando el rojo paso a la nomina al aprobarla (conductor no liquidado o liquidado sin costo cargado).
+    ["cuentas_viaje", "nominaRojoId", "INT"],
+    // El rojo de los viajes que entro al gasto de la linea al aprobar la nomina.
+    ["nomina_lineas", "rojoViajes", "DECIMAL(15,2)"],
 
     // Tarifa que ya no viene en la matriz importada pero la usan viajes o la matriz de fletes conductor: queda, retirada.
     ["tarifas_flete", "retirada", "TINYINT(1) NOT NULL DEFAULT 0"],

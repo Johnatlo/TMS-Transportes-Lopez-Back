@@ -47,10 +47,10 @@ import {
   producidoPorConductor,
   validarUpcs,
 } from "./calculoNomina";
-import { entraAlProducido, periodoConductores } from "./calculoConductores";
+import { entraAlProducido, nominaConRojo, periodoConductores } from "./calculoConductores";
 import type { CalculoLinea, EntradaLinea, ParametrosNomina, ProducidoConductor, UpcBeneficiario, ViajeProducido } from "./calculoNomina";
 import { gastos, EMPRESAS } from "./gastos";
-import { conductores } from "./conductores";
+import { conductores, rojoDeViajes } from "./conductores";
 import type { Destino } from "./prorrateo";
 import type { EmpresaVehiculo } from "./roles";
 
@@ -128,8 +128,15 @@ export interface LineaNomina {
   reparto: Array<{ vehiculoId: number; placa: string; porcentaje: number }>;
   /** true = el reparto se escribio a mano. */
   repartoManual: boolean;
-  /** Lo que va al gasto: al reparto del empleado (general) y a su vehiculo (UPC). */
+  /** Lo que va al gasto: al reparto del empleado (general) y a su vehiculo (UPC). Sin el rojo (ver rojoGasto). */
   gasto: { general: number; upc: number; total: number };
+  /**
+   * Conductor: el rojo de sus viajes que va al gasto de su nomina (negativo:
+   * adelanto del sueldo que ya recibio en los anticipos; positivo: lo que puso
+   * de su bolsillo). Es el mismo que se le descuenta (o se le suma) al pagarle.
+   * Lo cargado a los vehiculos = gasto.total + rojoGasto.
+   */
+  rojoGasto: number;
   /**
    * Conductor ya liquidado en Cuentas conductores > Liquidacion: su linea
    * queda con los valores de esa liquidacion (no se edita) y su costo ya se
@@ -486,7 +493,8 @@ export const nomina = {
     const extras = new Map<number, { saldos: Map<number, { saldo: number; sinCuenta: number }>; mes: string }>();
     for (const n of filas) {
       const { desde, hasta } = periodoProducido(n);
-      extras.set(n.id, { saldos: await conductores.saldosEntre(desde, hasta), mes: desde.slice(0, 7) });
+      // El mes de los prestamos es el del producido (el de la liquidacion: corte del 27 al 26, termina en ese mes).
+      extras.set(n.id, { saldos: await conductores.saldosEntre(desde, hasta, mesDeNomina(n)), mes: mesDeNomina(n) });
     }
     return filas.map((n) => {
       const hasta = dia(n.hasta)!;
@@ -549,6 +557,17 @@ export const nomina = {
           problema = "Elige el vehiculo o el reparto entre vehiculos.";
         // Liquidado con su gasto: el vehiculo y el reparto ya se usaron alla.
         if (p && liq && liq.costo !== null) problema = null;
+        // Lo que se le paga: el de su liquidacion si ya se liquido (el mismo rojo y los mismos prestamos), si no el del mes.
+        const lineaPagada = liq?.pago ? { ...liq.pago, totalAPagar: liq.totalPagado } : extrasDe(e, calculoFinal, extras.get(n.id)!, todosPrestamos);
+        // El rojo que va al gasto: el que ya entro (liquidacion con costo o nomina aprobada) o el que entraria.
+        const rojoGasto =
+          e.tipo !== "CONDUCTOR"
+            ? 0
+            : liq && liq.costo !== null
+              ? liq.rojoViajes
+              : aprobada && l.gastoId
+                ? Number(l.rojoViajes ?? 0)
+                : (lineaPagada.cuentasViaje?.saldo ?? 0);
         propias.push({
           id: l.id,
           empleadoId: e.id,
@@ -568,7 +587,7 @@ export const nomina = {
           calculo: calculoFinal,
           gastoId: l.gastoId ?? null,
           problema: aprobada ? null : problema,
-          ...extrasDe(e, calculoFinal, extras.get(n.id)!, todosPrestamos),
+          ...lineaPagada,
           excluidos,
           upcAdicional: valores.upcAdicional,
           upcs: upcs.map((u) => ({ ...u, placa: placas.get(u.vehiculoId) ?? "?" })),
@@ -576,6 +595,7 @@ export const nomina = {
           reparto,
           repartoManual: !!repartoGuardado,
           gasto: gastoDeLinea(calculoFinal, excluidos),
+          rojoGasto,
           liquidada: liq
             ? {
                 fechaPago: liq.fechaPago,
@@ -928,28 +948,44 @@ export const nomina = {
             viajes: viajesPor.get(l.empleadoId)?.viajes ?? [],
           };
     for (const l of conCosto) await gastos.revisarCausaciones({ monto: l.gasto.total, causaDesde: n.desde, causaHasta: n.hasta });
+    // Los viajes de los conductores (con su cuenta) para pasar su rojo a la nomina: los de su liquidacion o los del mes.
+    const mesN = n.producidoHasta.slice(0, 7);
+    const viajesMes = conCosto.some((l) => l.tipo === "CONDUCTOR") ? await conductores.viajes(mesN, null) : [];
+    const liquidadas = await liquidacionesDe([mesN]);
     try {
       for (const l of conCosto) {
         const e = empleados.get(l.empleadoId)!;
         const periodo = `${fechaTexto(n.desde)} - ${fechaTexto(n.hasta)}`;
+        // El conductor: el rojo de sus viajes va con su nomina (por vehiculo) y esos viajes quedan cargando lo que recibio.
+        const liq = e.tipo === "CONDUCTOR" ? liquidadas.get(`${mesN}|${e.id}`) : undefined;
+        const suyos =
+          e.tipo !== "CONDUCTOR" ? [] : liq ? viajesMes.filter((v) => liq.viajesIds.includes(v.cuadroViajeId)) : viajesMes.filter((v) => v.empleadoId === e.id);
+        const { conRojo, rojos, total: rojo } = rojoDeViajes(suyos);
+        const conRojoNomina = conRojo.length ? nominaConRojo(l.gasto.general, l.reparto, rojos) : null;
         // El costo general: a los vehiculos del conductor segun su reparto, o a los destinos del de oficina.
         let gastoId: number | null = null;
-        if (l.gasto.general > 0)
+        const general = conRojoNomina ? conRojoNomina.monto : l.gasto.general;
+        if (general > 0)
           gastoId = await gastos.crear(
             {
               empresa: e.empresa,
               tipo: "GASTO",
               categoria: "NOMINA",
-              descripcion: `Nomina ${periodo}: ${e.nombre}`,
-              monto: l.gasto.general,
+              descripcion:
+                `Nomina ${periodo}: ${e.nombre}` + (conRojoNomina ? `; incluye el rojo de sus viajes: ${Math.round(rojo).toLocaleString("es-CO")}` : ""),
+              monto: general,
               causaDesde: n.desde,
               causaHasta: n.hasta,
-              destinos:
-                e.tipo === "CONDUCTOR" ? l.reparto.map((r) => ({ tipo: "VEHICULO", id: r.vehiculoId, modo: "PARTE", valor: r.porcentaje })) : e.destinos,
+              destinos: conRojoNomina
+                ? conRojoNomina.vehiculos.map((v) => ({ tipo: "VEHICULO", id: v.vehiculoId, modo: "FIJO", valor: v.valor }))
+                : e.tipo === "CONDUCTOR"
+                  ? l.reparto.map((r) => ({ tipo: "VEHICULO", id: r.vehiculoId, modo: "PARTE", valor: r.porcentaje }))
+                  : e.destinos,
             },
             usuarioId,
             { origen: "NOMINA", creditoId: null, nominaId },
           );
+        if (conRojoNomina) await conductores.marcarRojo(conRojo, { nominaId }, usuarioId);
         // La UPC adicional: un gasto por beneficiario, a su vehiculo (si la UPC va al gasto).
         if (l.gasto.upc > 0)
           for (const u of l.upcs)
@@ -968,10 +1004,11 @@ export const nomina = {
               { origen: "NOMINA", creditoId: null, nominaId },
             );
         // El reparto queda guardado con la nomina (el porcentaje de cada vehiculo).
-        await pool.query("UPDATE nomina_lineas SET entrada = ?, calculo = ?, gastoId = ?, detalleProducido = ?, reparto = ? WHERE id = ?", [
+        await pool.query("UPDATE nomina_lineas SET entrada = ?, calculo = ?, gastoId = ?, rojoViajes = ?, detalleProducido = ?, reparto = ? WHERE id = ?", [
           JSON.stringify(l.entrada),
           JSON.stringify(l.calculo),
           gastoId,
+          conRojoNomina ? rojo : null,
           JSON.stringify(detalleDe(l)),
           l.tipo === "CONDUCTOR" ? JSON.stringify(l.reparto.map(({ vehiculoId, porcentaje }) => ({ vehiculoId, porcentaje }))) : null,
           l.id,
@@ -987,7 +1024,11 @@ export const nomina = {
     } catch (exc) {
       // Si algo falla a mitad de camino, se deshace lo creado.
       await pool.query("DELETE FROM gastos WHERE nominaId = ?", [nominaId]);
-      await pool.query("UPDATE nomina_lineas SET entrada = NULL, calculo = NULL, gastoId = NULL, detalleProducido = NULL WHERE nominaId = ?", [nominaId]);
+      await conductores.devolverRojoNomina(nominaId, usuarioId).catch(() => {});
+      await pool.query(
+        "UPDATE nomina_lineas SET entrada = NULL, calculo = NULL, gastoId = NULL, rojoViajes = NULL, detalleProducido = NULL WHERE nominaId = ?",
+        [nominaId],
+      );
       throw exc;
     }
     await pool.query("UPDATE nominas SET estado = 'APROBADA', parametros = ?, aprobadaPorId = ?, aprobadaEn = NOW() WHERE id = ?", [
@@ -1002,7 +1043,11 @@ export const nomina = {
     const [[n]] = await pool.query<RowDataPacket[]>("SELECT estado FROM nominas WHERE id = ?", [nominaId]);
     if (!n || n.estado !== "APROBADA") return;
     await gastos.borrarDeNomina(nominaId);
-    await pool.query("UPDATE nomina_lineas SET entrada = NULL, calculo = NULL, gastoId = NULL, detalleProducido = NULL WHERE nominaId = ?", [nominaId]);
+    // El rojo que paso a la nomina vuelve a sus viajes.
+    await conductores.devolverRojoNomina(nominaId, null);
+    await pool.query("UPDATE nomina_lineas SET entrada = NULL, calculo = NULL, gastoId = NULL, rojoViajes = NULL, detalleProducido = NULL WHERE nominaId = ?", [
+      nominaId,
+    ]);
     await pool.query("UPDATE nominas SET estado = 'BORRADOR', parametros = NULL, aprobadaPorId = NULL, aprobadaEn = NULL WHERE id = ?", [nominaId]);
   },
 };
@@ -1120,6 +1165,10 @@ interface LiquidacionHecha {
   costo: number | null;
   /** El rojo de sus viajes que paso a la nomina al liquidar. */
   rojoViajes: number;
+  /** Los viajes con que se liquido. */
+  viajesIds: number[];
+  /** Lo que se le pago al liquidarlo: el rojo de sus cuentas de viaje y los prestamos descontados (null en las viejas). */
+  pago: Pick<LineaNomina, "cuentasViaje" | "prestamos"> | null;
 }
 
 /** Las liquidaciones de conductores de unos meses, por "mes|empleadoId". */
@@ -1133,7 +1182,17 @@ async function liquidacionesDe(meses: string[]): Promise<Map<string, Liquidacion
     [[...new Set(meses)]],
   );
   for (const f of filas) {
-    const foto = json<{ producido?: number; integro?: number; viajes?: number; calculoNomina?: CalculoLinea; rojoViajes?: number } | null>(f.detalle, null);
+    const foto = json<{
+      producido?: number;
+      integro?: number;
+      viajes?: number;
+      calculoNomina?: CalculoLinea;
+      rojoViajes?: number;
+      viajesIds?: number[];
+      saldoCuentas?: number;
+      viajesSinCuenta?: number;
+      prestamosDetalle?: LineaNomina["prestamos"];
+    } | null>(f.detalle, null);
     r.set(`${f.mes}|${f.empleadoId}`, {
       id: f.id,
       fechaPago: dia(f.fechaPago)!,
@@ -1144,6 +1203,21 @@ async function liquidacionesDe(meses: string[]): Promise<Map<string, Liquidacion
       calculo: foto?.calculoNomina ?? null,
       costo: f.costo === null ? null : Number(f.costo),
       rojoViajes: Number(foto?.rojoViajes ?? 0),
+      viajesIds: foto?.viajesIds ?? [],
+      pago:
+        foto?.saldoCuentas !== undefined
+          ? {
+              cuentasViaje: { saldo: Number(foto.saldoCuentas), sinCuenta: Number(foto.viajesSinCuenta ?? 0) },
+              prestamos: (foto.prestamosDetalle ?? []).map((x) => ({
+                prestamoId: x.prestamoId,
+                fecha: x.fecha,
+                monto: x.monto,
+                saldo: x.saldo,
+                cuota: x.cuota,
+                descuento: x.descuento,
+              })),
+            }
+          : null,
     });
   }
   return r;

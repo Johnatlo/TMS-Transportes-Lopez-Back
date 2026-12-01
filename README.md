@@ -524,6 +524,8 @@ Todas las rutas, salvo login y recuperación de contraseña, exigen sesión.
 | `GET` | `/api/seguimiento/rentabilidad` | Todos los viajes no anulados con su grupo (TERCEROS, CELSO, MAURICIO...) y lo que deja cada uno (ver src/rentabilidad.ts). |
 | `GET` | `/api/seguimiento/rentabilidad/matrices` | Comisiones y retenciones por cliente como rigen en esa fecha (hoy si no se da). |
 | `PUT` | `/api/seguimiento/rentabilidad/matrices` | Guarda las matrices desde una fecha ({ vigenteDesde?, comisiones?, retenciones? }); los viajes anteriores conservan sus valores. |
+| `GET` | `/api/seguimiento/rentabilidad/parametros` | El "% empresa" (carros de Transportes Lopez) y los despachos por tonelada (Cartones America). |
+| `PUT` | `/api/seguimiento/rentabilidad/parametros` | Cambia el "% empresa", los despachos por tonelada y desde que fecha cuenta cada uno ({ pctEmpresa?, pctEmpresaDesde?, despachosPorTon?, despachosDesde? }). Solo el rol total. |
 | `GET` | `/api/seguimiento/rentabilidad/liquidaciones` | Liquidaciones a los duenos ya registradas. |
 | `POST` | `/api/seguimiento/rentabilidad/liquidaciones` | Registra la liquidacion a un dueno y marca sus viajes como pagados ({ grupo, nombre?, fecha, ids, conceptos, pagado? }). |
 | `DELETE` | `/api/seguimiento/rentabilidad/liquidaciones/:id` | Anula la ultima liquidacion de un grupo. |
@@ -555,7 +557,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1270 funciones, componentes, métodos y rutas en 83 archivos._
+_1283 funciones, componentes, métodos y rutas en 84 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -567,7 +569,7 @@ _1270 funciones, componentes, métodos y rutas en 83 archivos._
 - [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (10)
 - [`src/cifrado.ts`](#srccifradots) (4)
 - [`src/clientesCobro.ts`](#srcclientescobrots) (3)
-- [`src/conductores.ts`](#srcconductorests) (37)
+- [`src/conductores.ts`](#srcconductorests) (42)
 - [`src/config.ts`](#srcconfigts) (3)
 - [`src/consecutivos.ts`](#srcconsecutivosts) (5)
 - [`src/contexto.ts`](#srccontextots) (1)
@@ -575,20 +577,21 @@ _1270 funciones, componentes, métodos y rutas en 83 archivos._
 - [`src/correo.ts`](#srccorreots) (9)
 - [`src/cuadro.ts`](#srccuadrots) (46)
 - [`src/cuentasPagar.ts`](#srccuentaspagarts) (24)
-- [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (3)
+- [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (2)
 - [`src/db.ts`](#srcdbts) (4)
 - [`src/documentosEmpresa.ts`](#srcdocumentosempresats) (7)
 - [`src/duenos.ts`](#srcduenosts) (1)
 - [`src/facturacion.ts`](#srcfacturacionts) (13)
 - [`src/fechas.ts`](#srcfechasts) (1)
 - [`src/flota.ts`](#srcflotats) (1)
-- [`src/gastos.ts`](#srcgastosts) (39)
+- [`src/gastos.ts`](#srcgastosts) (40)
 - [`src/importaciones.ts`](#srcimportacionests) (14)
 - [`src/index.ts`](#srcindexts) (1)
 - [`src/inicioResumen.ts`](#srcinicioresuments) (20)
 - [`src/inicioUsuario.ts`](#srciniciousuariots) (6)
 - [`src/liquidacionDuenos.ts`](#srcliquidacionduenosts) (8)
 - [`src/nomina.ts`](#srcnominats) (43)
+- [`src/nominaVehiculos.ts`](#srcnominavehiculosts) (4)
 - [`src/perfilVehiculos.ts`](#srcperfilvehiculosts) (3)
 - [`src/preoperacional.ts`](#srcpreoperacionalts) (13)
 - [`src/prorrateo.ts`](#srcprorrateots) (12)
@@ -596,7 +599,7 @@ _1270 funciones, componentes, métodos y rutas en 83 archivos._
 - [`src/proteccionMeses.ts`](#srcproteccionmesests) (3)
 - [`src/reglasGastos.ts`](#srcreglasgastosts) (6)
 - [`src/relacionesBomba.ts`](#srcrelacionesbombats) (19)
-- [`src/rentabilidad.ts`](#srcrentabilidadts) (13)
+- [`src/rentabilidad.ts`](#srcrentabilidadts) (15)
 - [`src/repo.ts`](#srcrepots) (96)
 - [`src/reportes.ts`](#srcreportests) (10)
 - [`src/retenciones.ts`](#srcretencionests) (8)
@@ -623,7 +626,7 @@ _1270 funciones, componentes, métodos y rutas en 83 archivos._
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
-- [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (28)
+- [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (30)
 - [`src/routes/usuarios.ts`](#srcroutesusuariosts) (5)
 - [`src/routes/utilidades.ts`](#srcroutesutilidadests) (24)
 - [`src/scripts/borrar-viaje.ts`](#srcscriptsborrarviajets) (6)
@@ -1472,7 +1475,8 @@ _1270 funciones, componentes, métodos y rutas en 83 archivos._
 
 - **`estadoEmpresa(e)`** · _función_
   Estado de resultados de la empresa: rentabilidad de terceros + reconocidos +
-  T. Lopez - gastos de la empresa. El anticipo de renta va aparte (no es gasto).
+  T. Lopez + "% empresa" - gastos de la empresa. El anticipo de renta va
+  aparte (no es gasto).
 
 ### `src/cifrado.ts`
 
@@ -1678,8 +1682,12 @@ _1270 funciones, componentes, métodos y rutas en 83 archivos._
   - **`conductores.descuentosDelMes(mes)`** · _método_
     Lo que se descuenta de prestamos a cada empleado en un mes.
 
-  - **`conductores.saldosEntre(desde, hasta)`** · _método_
-    Saldo de las cuentas de viaje de cada conductor entre dos fechas (lo que se le debe o debe).
+  - **`conductores.saldosEntre(desde, hasta, mes)`** · _método_
+    Saldo de las cuentas de viaje de cada conductor (lo que se le debe o debe)
+    y sus viajes sin cuenta, para la nomina de un mes: si el conductor ya se
+    liquido en ese mes, los viajes de su liquidacion; si no, los del periodo
+    (desde - hasta) que no se liquidaron en otro mes. Asi, al cambiar el
+    periodo del producido no aparecen viajes de otra liquidacion.
 
   - **`conductores.liquidacion(mes, empresa)`** · _método_
     Liquidacion de cada conductor en el mes (el mes del producido): sus viajes
@@ -1700,6 +1708,29 @@ _1270 funciones, componentes, métodos y rutas en 83 archivos._
   - **`conductores.devolverRojo(liquidacionConductorId, usuarioId, viajes)`** · _método_
     Devuelve a sus viajes el rojo que una liquidacion paso a la nomina: las
     cuentas vuelven a cargar todos sus gastos (como antes de liquidar).
+
+  - **`conductores.devolverRojoNomina(nominaId, usuarioId)`** · _método_
+    Devuelve a sus viajes el rojo que paso a la nomina al aprobarla (al reabrirla o si falla la aprobacion).
+
+  - **`conductores.marcarRojo(conRojo, marca, usuarioId, marcados)`** · _método_
+    Marca que el rojo de esas cuentas de viaje ya esta en una nomina (de la
+    liquidacion o de la nomina aprobada) y deja cada viaje cargando lo que
+    recibio el conductor. `marcados` junta los viajes tocados (para deshacer).
+
+  - **`conductores.aplicarRojoPendiente()`** · _método_
+    Una sola vez por liquidacion: las que se hicieron antes de que el rojo
+    pasara a la nomina y ya cargaron su costo a los vehiculos: su gasto de
+    nomina se rehace con el rojo de sus viajes y esos viajes quedan cargando
+    lo que recibio el conductor. Lo que no se pueda (un mes cerrado) se deja
+    como estaba y se avisa en el registro. Las liquidaciones sin costo
+    cargado toman el rojo al aprobar la nomina.
+
+- **`rojoDeViajes(viajes)`** · _función_
+  Viajes con cuenta de viaje cuyo rojo aun no paso a una nomina (y con
+  vehiculo), el rojo de cada vehiculo y el total.
+
+- **`devolverRojoDe(campo, id, usuarioId, viajes)`** · _función_
+  Quita la marca del rojo (por liquidacion o por nomina) y deja esos viajes cargando sus gastos otra vez.
 
 ### `src/config.ts`
 
@@ -2251,14 +2282,6 @@ _1270 funciones, componentes, métodos y rutas en 83 archivos._
 - **`c2(v)`** · _función_
   Centavos exactos.
 
-- **`desglosarNomina(monto, total, calculo, rojo)`** · _función_
-  Desglosa la parte de un gasto de nomina que le toco al vehiculo en el mes
-  (`monto`, de un gasto de `total`): los conceptos del calculo con que se
-  cargo y el rojo de los viajes, en la proporcion de esa parte. Lo que no
-  cuadre (conceptos que se excluyeron del gasto) queda en "otros" y el
-  redondeo en el concepto mas grande, para que la suma sea exactamente `monto`.
-  Sin calculo: una sola linea.
-
 - **`cuentasVehiculos(mes, empresa)`** · _función_
   Las cuentas de los vehiculos de un mes (con viajes o gastos), con la marca de mes aprobado en Utilidades.
 
@@ -2592,6 +2615,9 @@ _1270 funciones, componentes, métodos y rutas en 83 archivos._
 
   - **`gastos.borrarDeLiquidacion(liquidacionConductorId)`** · _método_
     Borra los gastos que genero la liquidacion de un conductor (al quitarla). Sus meses deben estar abiertos.
+
+  - **`gastos.borrarGastoDeOrigen(gastoId)`** · _método_
+    Borra un gasto que genero el sistema (para rehacerlo, por ejemplo la nomina con el rojo). Sus meses deben estar abiertos.
 
   - **`gastos.borrarDeCuenta(cuentaViajeId)`** · _método_
     Borra el gasto de una cuenta de viaje (sus meses deben estar abiertos).
@@ -3069,6 +3095,37 @@ _1270 funciones, componentes, métodos y rutas en 83 archivos._
 - **`ultimasLineas(empleados)`** · _función_
   Lo de la ultima linea de nomina de cada empleado (exclusiones y UPC adicional), para la nomina siguiente.
 
+### `src/nominaVehiculos.ts`
+
+> La nomina cargada a cada vehiculo en el mes (paso 4 de la cascada de
+> Utilidades), concepto por concepto, como en el cuadro del carro de antes
+> (SWK-973): el sueldo, el % salarial y los viaticos, el rojo de los viajes
+> (adelanto o reembolso del sueldo, que asume el conductor) y lo que paga la
+> empresa por el (pension, salud, ARL, caja, prima, cesantias, intereses,
+> vacaciones, UPC y ajuste).
+>
+> Cada gasto de nomina sale de una liquidacion de conductor (su foto guarda el
+> calculo y el rojo) o de una linea de nomina aprobada (calculo y rojo en la
+> linea). La parte que le toca al vehiculo en el mes se desglosa en la misma
+> proporcion, y la suma es exactamente lo cargado.
+
+- **`c2(v)`** · _función_
+  Centavos exactos.
+
+- **`desglosarNomina(monto, total, calculo, rojo)`** · _función_
+  Desglosa la parte de un gasto de nomina que le toco al vehiculo en el mes
+  (`monto`, de un gasto de `total`): los conceptos del calculo con que se
+  cargo y el rojo de los viajes, en la proporcion de esa parte. Lo que no
+  cuadre (conceptos que se excluyeron del gasto) queda en "otros" y el
+  redondeo en el concepto mas grande, para que la suma sea exactamente `monto`.
+  Sin calculo: una sola linea.
+
+- **`leer(x)`** · _función_
+  JSON guardado (texto u objeto) o null.
+
+- **`nominaDeVehiculos(cascadas)`** · _función_
+  La nomina desglosada de cada vehiculo (por id) a partir de las partidas del paso 4 de su cascada.
+
 ### `src/perfilVehiculos.ts`
 
 > Perfil de los vehiculos de los socios y la flota propia (no los terceros):
@@ -3459,6 +3516,16 @@ _1270 funciones, componentes, métodos y rutas en 83 archivos._
 
 - **`rentabilidad`** · _módulo_
   Repositorio de la rentabilidad y sus matrices.
+
+  - **`rentabilidad.parametros()`** · _método_
+    Parametros de la rentabilidad que se cambian en pantalla: el "% empresa"
+    que Transportes Lopez le descuenta a los viajes de sus carros (5) y los
+    "despachos" por tonelada de Cartones America (3.000).
+
+  - **`rentabilidad.guardarParametros(d)`** · _método_
+    Cambia los parametros ({ pctEmpresa?, pctEmpresaDesde?, despachosPorTon?,
+    despachosDesde? }). Valen para los viajes desde su fecha (las liquidaciones
+    a los duenos ya hechas y los meses aprobados quedan como se hicieron).
 
   - **`rentabilidad.listar()`** · _método_
     Todos los viajes no anulados, con su grupo y su rentabilidad (los mas recientes primero).
@@ -6129,6 +6196,14 @@ _1270 funciones, componentes, métodos y rutas en 83 archivos._
   PUT /api/seguimiento/rentabilidad/matrices: guarda las matrices desde una
   fecha ({ vigenteDesde?, comisiones?, retenciones? }); los viajes anteriores
   conservan sus valores.
+
+- **`GET /rentabilidad/parametros`** · _ruta HTTP_
+  GET /api/seguimiento/rentabilidad/parametros: el "% empresa" (carros de Transportes Lopez) y los despachos por tonelada (Cartones America).
+
+- **`PUT /rentabilidad/parametros`** · _ruta HTTP_
+  PUT /api/seguimiento/rentabilidad/parametros: cambia el "% empresa", los
+  despachos por tonelada y desde que fecha cuenta cada uno ({ pctEmpresa?,
+  pctEmpresaDesde?, despachosPorTon?, despachosDesde? }). Solo el rol total.
 
 - **`GET /rentabilidad/liquidaciones`** · _ruta HTTP_
   GET /api/seguimiento/rentabilidad/liquidaciones: liquidaciones a los duenos ya registradas.

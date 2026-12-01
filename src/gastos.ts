@@ -837,6 +837,13 @@ export const gastos = {
     await pool.query("DELETE FROM gastos WHERE liquidacionConductorId = ?", [liquidacionConductorId]);
   },
 
+  /** Borra un gasto que genero el sistema (para rehacerlo, por ejemplo la nomina con el rojo). Sus meses deben estar abiertos. */
+  async borrarGastoDeOrigen(gastoId: number): Promise<void> {
+    const [caus] = await pool.query<RowDataPacket[]>("SELECT fecha FROM gastos_causaciones WHERE gastoId = ?", [gastoId]);
+    await exigirAbierto(caus.map((c) => dia(c.fecha)!));
+    await pool.query("DELETE FROM gastos WHERE id = ?", [gastoId]);
+  },
+
   /** Borra el gasto de una cuenta de viaje (sus meses deben estar abiertos). */
   async borrarDeCuenta(cuentaViajeId: number): Promise<void> {
     const [caus] = await pool.query<RowDataPacket[]>("SELECT c.fecha FROM gastos_causaciones c JOIN gastos g ON g.id = c.gastoId WHERE g.cuentaViajeId = ?", [

@@ -14,6 +14,7 @@ import path from "path";
 import { config, describirAmbiente } from "./config";
 import { initSchema } from "./db";
 import { instalarBitacora } from "./bitacora";
+import { conductores } from "./conductores";
 import { controlRouter } from "./routes/control";
 import { inicioRouter } from "./routes/inicio";
 import { catalogoRouter } from "./routes/catalogo";
@@ -47,6 +48,8 @@ async function main() {
   await initSchema();
   // Bitacora de cambios: su tabla y los triggers de las tablas sensibles (ver bitacora.ts).
   await instalarBitacora();
+  // El rojo de las liquidaciones hechas antes de que pasara a la nomina (una sola vez por liquidacion).
+  await conductores.aplicarRojoPendiente().catch((exc) => console.warn("No se pudo revisar el rojo de las liquidaciones:", (exc as Error).message));
 
   const app = express();
 

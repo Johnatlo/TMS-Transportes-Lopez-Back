@@ -37,6 +37,10 @@ export interface FilaLiquidacionDueno {
   tLopez: number;
   descargue: number;
   poliza: number;
+  /** "% empresa" (carros de Transportes Lopez). */
+  pctEmpresa?: number;
+  /** "Despachos" de Cartones America. */
+  despachos?: number;
   anticipo: number;
   /** Saldo del viaje sin sus otros descuentos (esos van como conceptos). */
   saldo: number;
@@ -87,6 +91,8 @@ export function fotoViaje(f: FilaRentabilidad): FilaLiquidacionDueno {
     tLopez: f.tLopez,
     descargue: f.descargue,
     poliza: f.poliza,
+    pctEmpresa: f.pctEmpresa,
+    despachos: f.despachos,
     anticipo: f.anticipo,
     saldo: f.saldoBeneficiario + f.otrosDescuentos,
     fechaPagoEmpresa: f.fechaPagoEmpresa,
@@ -108,11 +114,19 @@ export function totalesLiquidacion(filas: Array<{ saldo: number }>, conceptos: A
 function leerConceptos(x: unknown): ConceptoLiquidacion[] {
   if (x !== undefined && !Array.isArray(x)) throw new ErrorCuadro("Los conceptos no son validos.");
   return ((x ?? []) as Record<string, unknown>[]).map((c) => {
-    const descripcion = String(c.descripcion ?? "").trim().slice(0, 300);
+    const descripcion = String(c.descripcion ?? "")
+      .trim()
+      .slice(0, 300);
     const valor = Number(c.valor);
     if (!descripcion) throw new ErrorCuadro("Hay un concepto sin descripcion.");
     if (!Number.isFinite(valor)) throw new ErrorCuadro(`"${descripcion}" no tiene un valor valido.`);
-    return { descripcion, expresion: String(c.expresion ?? "").trim().slice(0, 120), valor };
+    return {
+      descripcion,
+      expresion: String(c.expresion ?? "")
+        .trim()
+        .slice(0, 120),
+      valor,
+    };
   });
 }
 
@@ -168,13 +182,25 @@ export const liquidacionDuenos = {
       await con.beginTransaction();
       const [marcados] = await con.query<ResultSetHeader>(
         "UPDATE cuadro_viajes SET fechaPagoSaldo = ? WHERE id IN (?) AND fechaPagoSaldo IS NULL AND anulado = 0",
-        [fecha, ids]
+        [fecha, ids],
       );
       if (marcados.affectedRows !== ids.length) throw new ErrorCuadro("Algun viaje ya estaba pagado al dueno. Vuelve a abrir la liquidacion.");
       const [res] = await con.query<ResultSetHeader>(
         `INSERT INTO liquidaciones_duenos (grupo, nombre, fecha, filas, conceptos, totalViajes, total, pagado, saldoPendiente)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [grupo, String(d.nombre ?? "").trim().slice(0, 80) || grupo, fecha, JSON.stringify(filas), JSON.stringify(conceptos), t.totalViajes, t.total, t.pagado, t.saldoPendiente]
+        [
+          grupo,
+          String(d.nombre ?? "")
+            .trim()
+            .slice(0, 80) || grupo,
+          fecha,
+          JSON.stringify(filas),
+          JSON.stringify(conceptos),
+          t.totalViajes,
+          t.total,
+          t.pagado,
+          t.saldoPendiente,
+        ],
       );
       await con.commit();
       const [nueva] = await pool.query<RowDataPacket[]>("SELECT * FROM liquidaciones_duenos WHERE id = ?", [res.insertId]);

@@ -173,6 +173,8 @@ export const CLAVES_RETENCION = [
   "tLopez",
   "descargue",
   "poliza",
+  "pctEmpresa",
+  "despachos",
 ] as const;
 export type ClaveRetencion = (typeof CLAVES_RETENCION)[number];
 
@@ -221,6 +223,15 @@ export interface EntradaRentabilidad extends AjustesRentabilidad {
   icaTerceroPorMil: number;
   comisionMatriz: ComisionCliente | null;
   icaMatriz: number | null;
+  /**
+   * "% empresa" del viaje: el % del flete que Transportes Lopez le descuenta a
+   * los viajes de sus carros (5 % por defecto; 0 en los demas carros).
+   */
+  pctEmpresa: number;
+  /** Peso del viaje en kg (para los despachos de Cartones America). */
+  pesoKg: number | null;
+  /** "Despachos": pesos por tonelada que se descuentan a los viajes de Cartones America. */
+  despachosPorTon: number;
 }
 
 /** Valores calculados de un viaje (en pesos, redondeados). */
@@ -237,6 +248,10 @@ export interface CalculoRentabilidad {
   tLopez: number;
   descargue: number;
   poliza: number;
+  /** "% empresa": lo que Transportes Lopez le descuenta al viaje de su carro (ingreso de la empresa). */
+  pctEmpresa: number;
+  /** "Despachos" de Cartones America: pesos por tonelada del viaje. */
+  despachos: number;
   anticipo: number;
   anticipoRenta: number;
   /** Terceros: lo que le queda a la empresa del flete despues de sus descuentos. */
@@ -276,6 +291,10 @@ export function calcular(e: EntradaRentabilidad): CalculoRentabilidad {
     supertransporteTercero: r(p * SUPERTRANSPORTE),
     // Socios: del flete; terceros: de la rentabilidad (se calcula abajo).
     anticipoRenta: r(v * ANTICIPO_RENTA),
+    // Carros de Transportes Lopez (no terceros ni reconocidos): el % empresa del flete.
+    pctEmpresa: !terceros && !e.reconocido ? r((v * e.pctEmpresa) / 100) : 0,
+    // Cartones America: despachos por tonelada del viaje (no en los reconocidos, que no son viajes).
+    despachos: !e.reconocido && /CORAME|CARTONES\s+AMERICA/i.test(e.empresa) && (e.pesoKg ?? 0) > 0 ? r(((e.pesoKg ?? 0) / 1000) * e.despachosPorTon) : 0,
     // Se llenan abajo con lo que da cada una (ver desmarcable).
     comision: 0,
     tLopez: 0,
@@ -318,6 +337,8 @@ export function calcular(e: EntradaRentabilidad): CalculoRentabilidad {
       tLopez: 0,
       descargue: 0,
       poliza: 0,
+      pctEmpresa: 0,
+      despachos: 0,
       anticipo,
       anticipoRenta,
       saldoEmpresa,
@@ -338,7 +359,9 @@ export function calcular(e: EntradaRentabilidad): CalculoRentabilidad {
     const tLopez = desmarcable("tLopez", e.rentTLopez ?? 0);
     // Los urbanos no llevan poliza RCE.
     const poliza = desmarcable("poliza", e.rentPoliza ?? (e.primeraDeManifiesto && !e.urbano && p > 0 ? POLIZA_RCE : 0));
-    const saldoEmpresa = v - retencion - reteIca - supertransporte - comision - tLopez;
+    // Despachos de Cartones America: los asume la empresa (el tercero cobra lo pactado).
+    const despachos = aplicada("despachos");
+    const saldoEmpresa = v - retencion - reteIca - supertransporte - comision - tLopez - despachos;
     const retencionTercero = aplicada("retencionTercero");
     const reteIcaTercero = aplicada("reteIcaTercero");
     const supertransporteTercero = aplicada("supertransporteTercero");
@@ -358,6 +381,8 @@ export function calcular(e: EntradaRentabilidad): CalculoRentabilidad {
       tLopez,
       descargue: 0,
       poliza,
+      pctEmpresa: 0,
+      despachos,
       anticipo,
       anticipoRenta,
       saldoEmpresa,
@@ -382,8 +407,23 @@ export function calcular(e: EntradaRentabilidad): CalculoRentabilidad {
   const descargue = desmarcable("descargue", e.rentDescargue ?? (corame && !sinExtras && e.primeraDeManifiesto ? DESCARGUE_CAME : 0));
   const poliza = desmarcable("poliza", e.rentPoliza ?? (!sinExtras && e.primeraDeManifiesto ? POLIZA_RCE : 0));
   const anticipoRenta = aplicada("anticipoRenta");
+  const pctEmpresa = aplicada("pctEmpresa");
+  const despachos = aplicada("despachos");
   const saldoBeneficiario =
-    v - retencion - reteIca - anticipoRenta - bancaria - supertransporte - comision - tLopez - descargue - poliza - anticipo - otrosDescuentos;
+    v -
+    retencion -
+    reteIca -
+    anticipoRenta -
+    bancaria -
+    supertransporte -
+    comision -
+    tLopez -
+    descargue -
+    poliza -
+    pctEmpresa -
+    despachos -
+    anticipo -
+    otrosDescuentos;
   return {
     retencion,
     icaPorMil,
@@ -395,6 +435,8 @@ export function calcular(e: EntradaRentabilidad): CalculoRentabilidad {
     tLopez,
     descargue,
     poliza,
+    pctEmpresa,
+    despachos,
     anticipo,
     anticipoRenta,
     saldoEmpresa: v - retencion - reteIca - supertransporte,
@@ -475,6 +517,51 @@ const claveRetencion = (r: { cliente: string; ciudad: string | null }) => `${r.c
 
 /** Repositorio de la rentabilidad y sus matrices. */
 export const rentabilidad = {
+  /**
+   * Parametros de la rentabilidad que se cambian en pantalla: el "% empresa"
+   * que Transportes Lopez le descuenta a los viajes de sus carros (5) y los
+   * "despachos" por tonelada de Cartones America (3.000).
+   */
+  async parametros(): Promise<{ pctEmpresa: number; pctEmpresaDesde: string; despachosPorTon: number; despachosDesde: string }> {
+    const [[p]] = await pool.query<RowDataPacket[]>(
+      "SELECT pctEmpresaLopez, pctEmpresaDesde, despachosPorTon, despachosDesde FROM parametros_empresa WHERE id = 1",
+    );
+    const num = (x: unknown, defecto: number) => (x === undefined || x === null ? defecto : Number(x));
+    return {
+      pctEmpresa: num(p?.pctEmpresaLopez, 5),
+      pctEmpresaDesde: dia(p?.pctEmpresaDesde) ?? "2026-11-01",
+      despachosPorTon: num(p?.despachosPorTon, 3000),
+      despachosDesde: dia(p?.despachosDesde) ?? "2026-02-01",
+    };
+  },
+
+  /**
+   * Cambia los parametros ({ pctEmpresa?, pctEmpresaDesde?, despachosPorTon?,
+   * despachosDesde? }). Valen para los viajes desde su fecha (las liquidaciones
+   * a los duenos ya hechas y los meses aprobados quedan como se hicieron).
+   */
+  async guardarParametros(d: Record<string, unknown>): Promise<void> {
+    if (d.pctEmpresa !== undefined) {
+      const v = Number(d.pctEmpresa);
+      if (d.pctEmpresa === null || d.pctEmpresa === "" || !Number.isFinite(v) || v < 0 || v > 100) throw new ErrorCuadro("Escribe el % empresa (de 0 a 100).");
+      await pool.query("UPDATE parametros_empresa SET pctEmpresaLopez = ? WHERE id = 1", [v]);
+    }
+    for (const [campo, columna, nombre] of [
+      ["pctEmpresaDesde", "pctEmpresaDesde", "la fecha desde la que cuenta el % empresa"],
+      ["despachosDesde", "despachosDesde", "la fecha desde la que cuentan los despachos"],
+    ] as const) {
+      if (d[campo] === undefined) continue;
+      const f = String(d[campo] ?? "").slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) throw new ErrorCuadro(`Escribe ${nombre}.`);
+      await pool.query(`UPDATE parametros_empresa SET ${columna} = ? WHERE id = 1`, [f]);
+    }
+    if (d.despachosPorTon !== undefined) {
+      const v = Number(d.despachosPorTon);
+      if (d.despachosPorTon === null || d.despachosPorTon === "" || !Number.isFinite(v) || v < 0) throw new ErrorCuadro("Escribe los despachos por tonelada.");
+      await pool.query("UPDATE parametros_empresa SET despachosPorTon = ? WHERE id = 1", [v]);
+    }
+  },
+
   /** Todos los viajes no anulados, con su grupo y su rentabilidad (los mas recientes primero). */
   async listar(): Promise<FilaRentabilidad[]> {
     // Sin esperar el mantenimiento que arranca al guardar: el cambio se ve de una vez.
@@ -558,6 +645,21 @@ export const rentabilidad = {
       g.fechaTransferencia = g.fechaTransferencia ?? x.fechaTransferencia;
       anticipoManifiesto.set(f.manifiesto, g);
     }
+    // "% empresa": a los viajes de los carros de Transportes Lopez (por el vehiculo o, si no tiene, por la placa).
+    const [flotaEmpresa] = await pool.query<RowDataPacket[]>("SELECT id, placa, empresa FROM vehiculos WHERE eliminado = 0 AND empresa IS NOT NULL");
+    const empresaPorId = new Map(flotaEmpresa.map((x) => [Number(x.id), String(x.empresa)]));
+    const empresaPorPlaca = new Map(
+      flotaEmpresa.map((x) => [
+        String(x.placa)
+          .replace(/[^A-Z0-9]/gi, "")
+          .toUpperCase(),
+        String(x.empresa),
+      ]),
+    );
+    const empresaDe = (f: FilaCuadro) =>
+      (f.vehiculoId ? empresaPorId.get(f.vehiculoId) : undefined) ?? empresaPorPlaca.get(f.placa.replace(/[^A-Z0-9]/gi, "").toUpperCase()) ?? null;
+    const parametrosRent = await rentabilidad.parametros();
+    const pctEmpresaLopez = parametrosRent.pctEmpresa;
     // Sociedades: carros con dos o mas socios vigentes en la fecha del viaje (Utilidades > Participaciones).
     const [partes] = await pool.query<RowDataPacket[]>("SELECT vehiculoId, desde, hasta FROM participaciones");
     const tramos = partes.map((p) => ({ vehiculoId: Number(p.vehiculoId), desde: dia(p.desde)!, hasta: dia(p.hasta) }));
@@ -602,6 +704,10 @@ export const rentabilidad = {
         icaTerceroPorMil: t?.icaPorMil ?? 0,
         comisionMatriz: buscarEnMatriz(matricesEn(f.fecha).comisiones, f.empresa, f.urbano),
         icaMatriz: buscarEnMatriz(matricesEn(f.fecha).retenciones, f.empresa)?.reteicaPorMil ?? null,
+        // Cada uno desde su fecha (el % empresa desde noviembre de 2026; los despachos desde febrero de 2026).
+        pctEmpresa: empresaDe(f) === "LOPEZ" && f.fecha >= parametrosRent.pctEmpresaDesde ? pctEmpresaLopez : 0,
+        pesoKg: f.pesoKg,
+        despachosPorTon: f.fecha >= parametrosRent.despachosDesde ? parametrosRent.despachosPorTon : 0,
       };
       return {
         ...ajustes,

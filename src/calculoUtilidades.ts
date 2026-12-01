@@ -72,6 +72,10 @@ export interface ViajeCascada {
   tLopez: number;
   descargue: number;
   poliza: number;
+  /** "% empresa" que Transportes Lopez le descuenta al viaje de su carro. */
+  pctEmpresa: number;
+  /** "Despachos" de Cartones America (por tonelada). */
+  despachos: number;
   otrosDescuentos: number;
   /** Anticipos del viaje: combustible + efectivo + transferencia. */
   anticipo: number;
@@ -116,6 +120,8 @@ export const DESCUENTOS = [
   ["tLopez", "T. Lopez"],
   ["descargue", "Descargue"],
   ["poliza", "Poliza RCE"],
+  ["pctEmpresa", "% empresa"],
+  ["despachos", "Despachos (Cartones America)"],
   ["otrosDescuentos", "Otros descuentos"],
 ] as const;
 export type ClaveDescuento = (typeof DESCUENTOS)[number][0];
@@ -154,7 +160,7 @@ const sumar = (xs: number[]) => c2(xs.reduce((s, x) => s + x, 0));
 export function cascadas(vehiculos: number[], viajes: ViajeCascada[], partidas: PartidaGasto[]): Cascada[] {
   return vehiculos.map((vehiculoId) => {
     const suyos = viajes.filter((v) => v.vehiculoId === vehiculoId);
-    const descuentos = Object.fromEntries(DESCUENTOS.map(([k]) => [k, sumar(suyos.map((v) => v[k]))])) as Record<ClaveDescuento, number>;
+    const descuentos = Object.fromEntries(DESCUENTOS.map(([k]) => [k, sumar(suyos.map((v) => v[k] ?? 0))])) as Record<ClaveDescuento, number>;
     const deLibro = (paso: PasoGasto) => partidas.filter((p) => p.vehiculoId === vehiculoId && p.paso === paso);
     const ingresos = sumar(suyos.map((v) => v.flete));
     const totalDescuentos = sumar(Object.values(descuentos));
@@ -432,6 +438,8 @@ export interface EstadoEmpresa {
   gananciaTerceros: number;
   reconocidos: number;
   tLopez: number;
+  /** "% empresa" cobrado a los viajes de los carros de Transportes Lopez. */
+  pctEmpresa: number;
   ingresos: number;
   totalGastos: number;
   /** Ingresos - gastos de la empresa. */
@@ -444,19 +452,23 @@ export interface EstadoEmpresa {
 
 /**
  * Estado de resultados de la empresa: rentabilidad de terceros + reconocidos +
- * T. Lopez - gastos de la empresa. El anticipo de renta va aparte (no es gasto).
+ * T. Lopez + "% empresa" - gastos de la empresa. El anticipo de renta va
+ * aparte (no es gasto).
  */
 export function estadoEmpresa(e: {
   terceros: Array<{ rentabilidad: number; anticipoRenta: number }>;
   reconocidos: Array<{ ingreso: number; anticipoRenta: number }>;
   tLopez: Array<{ total: number }>;
+  /** "% empresa" de cada carro (ingreso de la empresa). */
+  pctEmpresa?: Array<{ total: number }>;
   anticipoSocios: number;
   totalGastos: number;
 }): EstadoEmpresa {
   const gananciaTerceros = sumar(e.terceros.map((t) => t.rentabilidad));
   const reconocidos = sumar(e.reconocidos.map((r) => r.ingreso));
   const tLopez = sumar(e.tLopez.map((t) => t.total));
-  const ingresos = sumar([gananciaTerceros, reconocidos, tLopez]);
+  const pctEmpresa = sumar((e.pctEmpresa ?? []).map((t) => t.total));
+  const ingresos = sumar([gananciaTerceros, reconocidos, tLopez, pctEmpresa]);
   const utilidad = c2(ingresos - e.totalGastos);
   const asumido = sumar([...e.terceros, ...e.reconocidos].map((x) => x.anticipoRenta));
   const descontadoSocios = c2(e.anticipoSocios);
@@ -465,6 +477,7 @@ export function estadoEmpresa(e: {
     gananciaTerceros,
     reconocidos,
     tLopez,
+    pctEmpresa,
     ingresos,
     totalGastos: c2(e.totalGastos),
     utilidad,

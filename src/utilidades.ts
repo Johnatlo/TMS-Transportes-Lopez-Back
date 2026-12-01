@@ -30,6 +30,8 @@ import type { RowDataPacket } from "mysql2/promise";
 import { pool } from "./db";
 import { dia, ErrorCuadro, hoyColombia } from "./cuadro";
 import { rentabilidad } from "./rentabilidad";
+import { nominaDeVehiculos } from "./nominaVehiculos";
+import type { NominaEnVehiculo } from "./nominaVehiculos";
 import type { FilaRentabilidad } from "./rentabilidad";
 import { cascadas, cuentaSocio, estadoEmpresa, finDeMes, participacionPonderada, pasoDe, repartoMes } from "./calculoUtilidades";
 import type {
@@ -92,6 +94,8 @@ export interface UtilidadesMes {
     cascada: Cascada;
     detalleViajes: ViajeCascada[];
     fondo: FondoVehiculo | null;
+    /** La nomina cargada al vehiculo (paso 4) concepto por concepto: sueldo, %, rojo, aportes y prestaciones. */
+    nomina?: NominaEnVehiculo[];
   }>;
   socios: Array<RepartoSocio & { nombre: string; externo: boolean }>;
   /** Vehiculos que reparten o liquidan algo sin participacion que sume 100 %. */
@@ -101,6 +105,8 @@ export interface UtilidadesMes {
     detalleTerceros: ViajeTercero[];
     detalleReconocidos: ReconocidoEmpresa[];
     detalleTLopez: TLopezVehiculo[];
+    /** "% empresa" cobrado a cada carro de Transportes Lopez. */
+    detallePctEmpresa?: TLopezVehiculo[];
     gastos: PartidaGasto[];
   };
 }
@@ -243,6 +249,7 @@ function armarEmpresa(d: {
   detalleTerceros: ViajeTercero[];
   detalleReconocidos: ReconocidoEmpresa[];
   detalleTLopez: TLopezVehiculo[];
+  detallePctEmpresa?: TLopezVehiculo[];
   anticipoSocios: number;
   gastos: PartidaGasto[];
   totalGastos: number;
@@ -252,12 +259,14 @@ function armarEmpresa(d: {
       terceros: d.detalleTerceros,
       reconocidos: d.detalleReconocidos,
       tLopez: d.detalleTLopez,
+      pctEmpresa: d.detallePctEmpresa ?? [],
       anticipoSocios: d.anticipoSocios,
       totalGastos: d.totalGastos,
     }),
     detalleTerceros: d.detalleTerceros,
     detalleReconocidos: d.detalleReconocidos,
     detalleTLopez: d.detalleTLopez,
+    detallePctEmpresa: d.detallePctEmpresa ?? [],
     gastos: d.gastos,
   };
 }
@@ -331,6 +340,9 @@ export const utilidades = {
       cerrado: !!cierre,
       aprobado: aprob ? { por: aprob.por ?? null, en: iso(aprob.aprobadoEn) } : null,
     };
+    // La nomina de cada carro desglosada (tambien en los meses aprobados: sale de los mismos gastos).
+    const nomina = await nominaDeVehiculos(resultado.vehiculos.map((v) => v.cascada));
+    resultado.vehiculos = resultado.vehiculos.map((v) => ({ ...v, nomina: nomina.get(v.vehiculoId) ?? [] }));
     return this.recortar(resultado, vista);
   },
 
@@ -400,6 +412,8 @@ export const utilidades = {
         tLopez: f.tLopez,
         descargue: f.descargue,
         poliza: f.poliza,
+        pctEmpresa: f.pctEmpresa ?? 0,
+        despachos: f.despachos ?? 0,
         otrosDescuentos: f.otrosDescuentos,
         anticipo: viajesConCuenta.has(f.id) ? 0 : f.anticipo,
         combustible: viajesConCuenta.has(f.id) ? 0 : f.combustible,
@@ -461,6 +475,16 @@ export const utilidades = {
       tl.set(k, x);
     }
     const detalleTLopez = [...tl.values()].sort((a, b) => b.total - a.total);
+    // El "% empresa" que Transportes Lopez cobra a los viajes de sus carros, por carro.
+    const pe = new Map<string, TLopezVehiculo>();
+    for (const f of delMes.filter((x) => (x.pctEmpresa ?? 0) > 0)) {
+      const k = placaClave(f.placa);
+      const x = pe.get(k) ?? { placa: f.placa, propio: porPlaca.has(k), viajes: 0, total: 0 };
+      x.viajes += 1;
+      x.total = c2(x.total + f.pctEmpresa);
+      pe.set(k, x);
+    }
+    const detallePctEmpresa = [...pe.values()].sort((a, b) => b.total - a.total);
     // El anticipo de renta que se les descuenta a los socios (viajes de la flota propia, sin reconocidos).
     const anticipoSocios = c2(viajes.reduce((t, v) => t + v.anticipoRenta, 0));
     // 3, 4, 5 y lo de la empresa: lo que le toco a cada vehiculo, socio o a la empresa del libro de gastos.
@@ -555,7 +579,15 @@ export const utilidades = {
             .sort((a, b) => a.nombre.localeCompare(b.nombre))
         : [],
       sinParticipacion: conFondo ? reparto.sinParticipacion.map((id) => flota.find((v) => v.id === id)?.placa ?? "?") : [],
-      empresa: armarEmpresa({ detalleTerceros, detalleReconocidos, detalleTLopez, anticipoSocios, gastos: gastosEmpresa, totalGastos: totalGastosEmpresa }),
+      empresa: armarEmpresa({
+        detalleTerceros,
+        detalleReconocidos,
+        detalleTLopez,
+        detallePctEmpresa,
+        anticipoSocios,
+        gastos: gastosEmpresa,
+        totalGastos: totalGastosEmpresa,
+      }),
     };
   },
 
