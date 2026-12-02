@@ -24,7 +24,7 @@
  */
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { pool } from "./db";
-import { cuadro, dia, ErrorCuadro, ESTADOS_PAPELES, hoyColombia, papelesListos, sumarDias } from "./cuadro";
+import { CLIENTES_ZORRO, cuadro, dia, ErrorCuadro, ESTADOS_PAPELES, hoyColombia, papelesListos, sumarDias } from "./cuadro";
 import type { EstadoPapeles, FilaCuadro } from "./cuadro";
 import { grupoDe, GRUPOS_DUENO } from "./duenos";
 import { relacionesBomba } from "./relacionesBomba";
@@ -507,6 +507,8 @@ export function alertaFacturaBomba(r: Pick<RelacionBomba, "numero" | "total" | "
  */
 export function alertaAnticipoEmpresa(f: FilaCuadro, desde = ""): AlertaFila | null {
   if (f.fecha < desde) return null;
+  // La factura ya se pago completa: no queda anticipo que cobrar (salvo el del Zorro, que va a la bomba).
+  if (f.facturaFechaPago && !f.anticipoEmpresaABomba) return null;
   const valor = Math.round(f.anticipoEmpresa ?? 0).toLocaleString("es-CO");
   if (f.estadoAnticipoEmpresa === "FALTA_REGISTRAR") {
     return {
@@ -766,16 +768,21 @@ export function viajesCubiertos(escrito: number, viajes: Array<{ id: number; val
 }
 
 /**
- * Reparte un anticipo registrado en la cartera entre los anticipos por cobrar
- * de los viajes de la factura (los mas antiguos primero): paga los que caben
- * completos. Si sobra y hay UN solo viaje al que le falta escribir el
- * anticipo, el sobrante es el suyo. Lo que quede es un abono suelto.
+ * Reparte un anticipo registrado en la cartera entre los viajes de la
+ * factura (los mas antiguos primero):
+ * 1. Paga los anticipos por cobrar que caben completos.
+ * 2. Lo que sobra va a los viajes a los que les falta escribir el anticipo:
+ *    con uno solo, todo es suyo; con varios, el valor de siempre del cliente
+ *    (`usual`, p. ej. 2.000.000 de Aburra) a cada uno mientras alcance; sin
+ *    valor de siempre, en partes iguales.
+ * Lo que quede es un abono suelto de la factura.
  */
 export function repartirAnticipoCartera(
   valor: number,
   porCobrar: Array<{ id: number; valor: number }>,
   faltaRegistrar: number[],
-): { pagados: number[]; registrar: { id: number; valor: number } | null; sobrante: number } {
+  usual: number | null = null,
+): { pagados: number[]; registrar: Array<{ id: number; valor: number }>; sobrante: number } {
   let resto = Math.round(valor);
   const pagados: number[] = [];
   for (const v of porCobrar) {
@@ -785,8 +792,112 @@ export function repartirAnticipoCartera(
       resto -= suyo;
     }
   }
-  const registrar = resto > 0 && faltaRegistrar.length === 1 ? { id: faltaRegistrar[0], valor: resto } : null;
-  return { pagados, registrar, sobrante: registrar ? 0 : resto };
+  const registrar: Array<{ id: number; valor: number }> = [];
+  if (resto > 0 && faltaRegistrar.length === 1) {
+    registrar.push({ id: faltaRegistrar[0], valor: resto });
+    resto = 0;
+  } else if (resto > 0 && faltaRegistrar.length > 1) {
+    const u = usual && usual > 0 ? Math.round(usual) : 0;
+    if (u) {
+      for (const id of faltaRegistrar) {
+        if (resto < u - MARGEN_PESOS) break;
+        const suyo = Math.abs(resto - u) <= MARGEN_PESOS ? resto : u;
+        registrar.push({ id, valor: suyo });
+        resto -= suyo;
+      }
+    } else {
+      const n = faltaRegistrar.length;
+      const parte = Math.floor(resto / n);
+      faltaRegistrar.forEach((id, i) => registrar.push({ id, valor: parte + (i === 0 ? resto - parte * n : 0) }));
+      resto = 0;
+    }
+  }
+  return { pagados, registrar, sobrante: resto };
+}
+
+/** El anticipo de siempre de un cliente: el valor que mas se repite en sus viajes (null si no hay). */
+export function anticipoUsual(viajes: Array<Pick<FilaCuadro, "empresa" | "anticipoEmpresa">>, empresa: string): number | null {
+  const cuenta = new Map<number, number>();
+  for (const v of viajes) {
+    if (v.empresa !== empresa || !v.anticipoEmpresa || v.anticipoEmpresa <= 0) continue;
+    const k = Math.round(v.anticipoEmpresa);
+    cuenta.set(k, (cuenta.get(k) ?? 0) + 1);
+  }
+  return [...cuenta.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0] ?? null;
+}
+
+/**
+ * Aplica a los viajes de una factura un anticipo del cliente (ver
+ * repartirAnticipoCartera). Con fecha: queda pagado en los viajes (los por
+ * cobrar y los que no tenian valor). Sin fecha: solo escribe el valor en los
+ * viajes que no lo tenian (queda por cobrar, como deuda). Los del Zorro no se
+ * tocan con fecha: ese anticipo se abona a la bomba (Anticipos > Bombas).
+ * Devuelve lo que sobro (no le toco a ningun viaje).
+ */
+async function aplicarAnticipoAViajes(todos: FilaCuadro[], facturaNumero: string, empresa: string, valor: number, fecha: string | null): Promise<number> {
+  const orden = (a: FilaCuadro, b: FilaCuadro) => a.fecha.localeCompare(b.fecha) || a.id - b.id;
+  const viajes = todos.filter((f) => !f.anulado && f.facturaNumero === facturaNumero && f.empresa === empresa && (!fecha || !f.anticipoEmpresaABomba));
+  const reparto = repartirAnticipoCartera(
+    valor,
+    fecha
+      ? viajes
+          .filter((f) => f.estadoAnticipoEmpresa === "POR_COBRAR")
+          .sort(orden)
+          .map((f) => ({ id: f.id, valor: f.anticipoEmpresa ?? 0 }))
+      : [],
+    viajes
+      .filter((f) => f.estadoAnticipoEmpresa === "FALTA_REGISTRAR")
+      .sort(orden)
+      .map((f) => f.id),
+    anticipoUsual(todos, empresa),
+  );
+  if (reparto.pagados.length)
+    await pool.query("UPDATE cuadro_viajes SET anticipoEmpresaFechaPago = ? WHERE id IN (?) AND anticipoEmpresaFechaPago IS NULL", [fecha, reparto.pagados]);
+  for (const r of reparto.registrar)
+    await pool.query("UPDATE cuadro_viajes SET anticipoEmpresa = ?, anticipoEmpresaFechaPago = ?, anticipoEmpresaNoAplica = 0 WHERE id = ?", [
+      r.valor,
+      fecha,
+      r.id,
+    ]);
+  return reparto.sobrante;
+}
+
+/** Firma de la ultima revision de abonos sueltos sin nada que aplicar (para no repetirla en cada carga de la cartera). */
+let firmaSinCambios = "";
+
+/**
+ * Aplica a los viajes los anticipos registrados a mano en la cartera que
+ * quedaron sueltos (registrados antes del cruce, o cuando la factura tenia
+ * varios viajes sin valor): lo que le toque a cada viaje queda pagado alla y
+ * sale del registro suelto (asi no cuenta dos veces). Lo que no le toque a
+ * nadie sigue como abono de la factura.
+ */
+export async function aplicarAnticiposSueltos(): Promise<void> {
+  const [sueltos] = await pool.query<RowDataPacket[]>(
+    `SELECT id, facturaNumero, empresa, valor, fecha FROM cartera_anticipos_cliente_registros
+      WHERE origen = 'MANUAL' AND cuadroViajeId IS NULL AND fecha IS NOT NULL ORDER BY fecha, id`,
+  );
+  if (!sueltos.length) return;
+  // Solo si alguna de esas facturas tiene un viaje con el anticipo por cobrar o sin escribir.
+  const [candidatos] = await pool.query<RowDataPacket[]>(
+    `SELECT COUNT(*) AS n FROM cuadro_viajes c JOIN cartera_anticipos_cliente_registros r
+        ON r.origen = 'MANUAL' AND r.cuadroViajeId IS NULL AND r.facturaNumero = c.facturaNumero AND r.empresa = c.empresa
+      WHERE c.anulado = 0 AND c.anticipoEmpresaNoAplica = 0 AND c.anticipoEmpresaFechaPago IS NULL`,
+  );
+  const firma = `${sueltos.map((s) => `${s.id}:${s.valor}`).join(",")}|${candidatos[0].n}`;
+  if (!Number(candidatos[0].n) || firma === firmaSinCambios) return;
+  let todos = await cuadro.listar();
+  let aplico = false;
+  for (const s of sueltos) {
+    const valor = Math.round(Number(s.valor));
+    const sobrante = await aplicarAnticipoAViajes(todos, String(s.facturaNumero), String(s.empresa), valor, dia(s.fecha));
+    if (sobrante === valor) continue;
+    aplico = true;
+    if (sobrante <= 0) await pool.query("DELETE FROM cartera_anticipos_cliente_registros WHERE id = ?", [s.id]);
+    else await pool.query("UPDATE cartera_anticipos_cliente_registros SET valor = ? WHERE id = ?", [sobrante, s.id]);
+    todos = await cuadro.listar();
+  }
+  firmaSinCambios = aplico ? "" : firma;
 }
 
 /**
@@ -993,7 +1104,8 @@ export const seguimiento = {
 
   /** Anticipo del cliente de cada factura (la suma de sus registros), por llave "numero|empresa". */
   async anticiposCliente(): Promise<Map<string, number>> {
-    // Primero la cartera al dia con los anticipos pagados en los viajes.
+    // Primero la cartera al dia con los anticipos pagados en los viajes (y los sueltos aplicados a sus viajes).
+    await aplicarAnticiposSueltos();
     await sincronizarAnticiposCartera();
     const [rows] = await pool.query<RowDataPacket[]>(
       "SELECT facturaNumero, empresa, SUM(valor) AS valor FROM cartera_anticipos_cliente_registros GROUP BY facturaNumero, empresa",
@@ -1075,6 +1187,7 @@ export const seguimiento = {
 
   /** Los anticipos del cliente de una factura, uno por transferencia (el mas reciente primero). */
   async registrosAnticipoCliente(facturaNumero: unknown, empresa: unknown): Promise<RegistroAnticipoCliente[]> {
+    await aplicarAnticiposSueltos();
     await sincronizarAnticiposCartera();
     const [rows] = await pool.query<RowDataPacket[]>(
       `SELECT r.id, r.valor, r.fecha, r.origen, r.creadoEn, r.cuadroViajeId, u.nombre AS registradoPor,
@@ -1098,9 +1211,10 @@ export const seguimiento = {
   },
 
   /**
-   * Registra un anticipo (o abono) que el cliente pago de una factura ({
-   * facturaNumero, empresa, valor, fecha }): la fecha en que transfirio. Se
-   * resta de lo que debe en la cartera.
+   * Registra un anticipo del cliente de una factura ({ facturaNumero, empresa,
+   * valor, fecha? }). Con fecha (la de la transferencia): queda pagado en los
+   * viajes de la factura y se resta de lo que debe. Sin fecha: queda por
+   * cobrar en los viajes que no tenian el anticipo escrito (como deuda).
    */
   async agregarAnticipoCliente(d: Record<string, unknown>, usuarioId: number | null): Promise<void> {
     const facturaNumero = String(d.facturaNumero ?? "").trim();
@@ -1108,36 +1222,21 @@ export const seguimiento = {
     if (!facturaNumero || !empresa) throw new ErrorCuadro("Falta la factura.");
     const valor = Number(d.valor);
     if (!Number.isFinite(valor) || valor <= 0) throw new ErrorCuadro("Escribe el valor del anticipo (mayor que cero).");
-    const fecha = String(d.fecha ?? "").slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new ErrorCuadro("Escribe la fecha en que el cliente transfirio.");
-    // Primero paga los anticipos por cobrar de los viajes de la factura (asi
-    // quedan pagados tambien en el Cuadro pagos y en Anticipos); lo que sobre
-    // queda como abono suelto de la factura.
-    const viajes = (await cuadro.listar()).filter((f) => !f.anulado && f.facturaNumero === facturaNumero && f.empresa === empresa);
-    const orden = (a: FilaCuadro, b: FilaCuadro) => a.fecha.localeCompare(b.fecha) || a.id - b.id;
-    const reparto = repartirAnticipoCartera(
-      valor,
-      viajes
-        .filter((f) => f.estadoAnticipoEmpresa === "POR_COBRAR")
-        .sort(orden)
-        .map((f) => ({ id: f.id, valor: f.anticipoEmpresa ?? 0 })),
-      viajes
-        .filter((f) => f.estadoAnticipoEmpresa === "FALTA_REGISTRAR")
-        .sort(orden)
-        .map((f) => f.id),
-    );
-    if (reparto.pagados.length)
-      await pool.query("UPDATE cuadro_viajes SET anticipoEmpresaFechaPago = ? WHERE id IN (?) AND anticipoEmpresaFechaPago IS NULL", [fecha, reparto.pagados]);
-    if (reparto.registrar)
-      await pool.query("UPDATE cuadro_viajes SET anticipoEmpresa = ?, anticipoEmpresaFechaPago = ?, anticipoEmpresaNoAplica = 0 WHERE id = ?", [
-        reparto.registrar.valor,
-        fecha,
-        reparto.registrar.id,
-      ]);
-    if (reparto.sobrante > 0)
+    const fecha = d.fecha ? String(d.fecha).slice(0, 10) : null;
+    if (fecha !== null && !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new ErrorCuadro("Revisa la fecha en que el cliente transfirio.");
+    // Primero va a los viajes de la factura (asi queda igual en el Cuadro pagos y en Anticipos);
+    // con fecha, lo que sobre queda como abono suelto de la factura.
+    const sobrante = await aplicarAnticipoAViajes(await cuadro.listar(), facturaNumero, empresa, Math.round(valor), fecha);
+    if (fecha === null && sobrante > 0)
+      throw new ErrorCuadro(
+        sobrante === Math.round(valor)
+          ? "Esta factura no tiene viajes sin anticipo escrito: el anticipo por cobrar se escribe en el viaje (o registra el pago con su fecha)."
+          : `Sobran ${sobrante.toLocaleString("es-CO")}: no hay mas viajes de esta factura sin anticipo escrito.`,
+      );
+    if (fecha !== null && sobrante > 0)
       await pool.query(
         "INSERT INTO cartera_anticipos_cliente_registros (facturaNumero, empresa, valor, fecha, origen, creadoPorId) VALUES (?, ?, ?, ?, 'MANUAL', ?)",
-        [facturaNumero, empresa, reparto.sobrante, fecha, usuarioId],
+        [facturaNumero, empresa, sobrante, fecha, usuarioId],
       );
     await sincronizarAnticiposCartera();
   },
@@ -1245,6 +1344,13 @@ export const seguimiento = {
       `UPDATE cuadro_viajes SET facturaFechaPago = ?
         WHERE facturaNumero = ? AND empresa = ? AND facturaFechaPago IS NULL AND anulado = 0`,
       [fecha, facturaNumero, empresa],
+    );
+    // La factura completa pagada: lo que quedaba del anticipo por cobrar de sus viajes tambien (no los del Zorro: ese va a la bomba).
+    await pool.query(
+      `UPDATE cuadro_viajes SET anticipoEmpresaFechaPago = ?
+        WHERE facturaNumero = ? AND empresa = ? AND anulado = 0 AND anticipoEmpresa > 0 AND anticipoEmpresaFechaPago IS NULL
+          AND anticipoEmpresaNoAplica = 0 AND NOT (empresa REGEXP ?)`,
+      [fecha, facturaNumero, empresa, CLIENTES_ZORRO.source],
     );
     // Si es un saldo sin viaje, queda pagado el saldo.
     const [saldo] = await pool.query<ResultSetHeader>("UPDATE cartera_saldos SET fechaPago = ? WHERE facturaNumero = ? AND empresa = ? AND fechaPago IS NULL", [

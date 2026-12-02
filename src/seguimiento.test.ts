@@ -16,6 +16,7 @@ import {
   alertaPapeles,
   alertasDe,
   diasEntre,
+  anticipoUsual,
   repartirAnticipoCartera,
   resumirAnticiposEmpresa,
   resumirPorCliente,
@@ -322,6 +323,8 @@ describe("anticipo que da la empresa (Zorro, Aburra Limpio, sin manifiesto)", ()
     expect(fila({ empresa: "ECOAMBIENTAL RECICLAJE S.A.S." }).estadoAnticipoEmpresa).toBe("FALTA_REGISTRAR");
     expect(fila({ empresa: "RECICLAJES BOGOTA N.S. S.A.S." }).estadoAnticipoEmpresa).toBe("FALTA_REGISTRAR");
     expect(fila({ empresa: "CORPORACION ABURRA LIMPIO" }).estadoAnticipoEmpresa).toBe("FALTA_REGISTRAR");
+    expect(fila({ empresa: "GESTION AMBIENTAL VILLAPAPEL" }).estadoAnticipoEmpresa).toBe("FALTA_REGISTRAR");
+    expect(fila({ empresa: "GESTIÓN AMBIENTAL VILLA PAPEL" }).estadoAnticipoEmpresa).toBe("FALTA_REGISTRAR");
     expect(fila({ empresa: "CARTONES AMERICA" }).estadoAnticipoEmpresa).toBe("NO_APLICA");
     expect(fila({ empresa: "CARTONES AMERICA", viajeId: null }).estadoAnticipoEmpresa).toBe("FALTA_REGISTRAR");
     expect(fila({ empresa: "CORAME URBANO", viajeId: null }).estadoAnticipoEmpresa).toBe("NO_APLICA");
@@ -338,6 +341,9 @@ describe("anticipo que da la empresa (Zorro, Aburra Limpio, sin manifiesto)", ()
     expect(alertaAnticipoEmpresa(fila({ ...base, anticipoEmpresa: 1_500_000, anticipoEmpresaFechaPago: "2026-10-18" }))).toBeNull();
     // Antes de la fecha de inicio del seguimiento no avisa.
     expect(alertaAnticipoEmpresa(fila({ ...base, fecha: "2026-09-10" }), "2026-10-01")).toBeNull();
+    // La factura ya se pago completa: no queda anticipo que cobrar (el del Zorro si: va a la bomba).
+    expect(alertaAnticipoEmpresa(fila({ ...base, facturaFechaPago: "2026-11-01" }))).toBeNull();
+    expect(alertaAnticipoEmpresa(fila({ empresa: "ECOAMBIENTAL RECICLAJE S.A.S.", facturaFechaPago: "2026-11-01" }))?.motivos[0]).toMatch(/Zorro/);
   });
 
   test("resumen por empresa para cobrar", () => {
@@ -493,14 +499,44 @@ describe("anticipos de la empresa cruzados con la cartera", () => {
       { id: 1, valor: 2_200_000 },
       { id: 2, valor: 2_200_000 },
     ];
-    expect(repartirAnticipoCartera(4_400_000, porCobrar, [])).toEqual({ pagados: [1, 2], registrar: null, sobrante: 0 });
-    expect(repartirAnticipoCartera(3_000_000, porCobrar, [])).toEqual({ pagados: [1], registrar: null, sobrante: 800_000 });
-    expect(repartirAnticipoCartera(1_000_000, porCobrar, [])).toEqual({ pagados: [], registrar: null, sobrante: 1_000_000 });
+    expect(repartirAnticipoCartera(4_400_000, porCobrar, [])).toEqual({ pagados: [1, 2], registrar: [], sobrante: 0 });
+    expect(repartirAnticipoCartera(3_000_000, porCobrar, [])).toEqual({ pagados: [1], registrar: [], sobrante: 800_000 });
+    expect(repartirAnticipoCartera(1_000_000, porCobrar, [])).toEqual({ pagados: [], registrar: [], sobrante: 1_000_000 });
   });
 
   test("si sobra y a un solo viaje le falta escribir el anticipo, el sobrante es el suyo", () => {
-    expect(repartirAnticipoCartera(2_200_000, [], [7])).toEqual({ pagados: [], registrar: { id: 7, valor: 2_200_000 }, sobrante: 0 });
-    // Con dos viajes sin escribir no se adivina a cual va: queda como abono.
-    expect(repartirAnticipoCartera(2_200_000, [], [7, 8])).toEqual({ pagados: [], registrar: null, sobrante: 2_200_000 });
+    expect(repartirAnticipoCartera(2_200_000, [], [7])).toEqual({ pagados: [], registrar: [{ id: 7, valor: 2_200_000 }], sobrante: 0 });
+    // Con varios sin escribir: el valor de siempre del cliente a cada uno mientras alcance; lo demas queda como abono.
+    expect(repartirAnticipoCartera(4_000_000, [], [7, 8, 9], 2_000_000)).toEqual({
+      pagados: [],
+      registrar: [
+        { id: 7, valor: 2_000_000 },
+        { id: 8, valor: 2_000_000 },
+      ],
+      sobrante: 0,
+    });
+    expect(repartirAnticipoCartera(5_000_000, [], [7, 8], 2_000_000)).toEqual({
+      pagados: [],
+      registrar: [
+        { id: 7, valor: 2_000_000 },
+        { id: 8, valor: 2_000_000 },
+      ],
+      sobrante: 1_000_000,
+    });
+    // Sin valor de siempre: en partes iguales.
+    expect(repartirAnticipoCartera(3_000_001, [], [7, 8])).toEqual({
+      pagados: [],
+      registrar: [
+        { id: 7, valor: 1_500_001 },
+        { id: 8, valor: 1_500_000 },
+      ],
+      sobrante: 0,
+    });
+  });
+
+  test("el anticipo de siempre de un cliente es el valor que mas se repite", () => {
+    const v = (empresa: string, anticipoEmpresa: number | null) => ({ empresa, anticipoEmpresa });
+    expect(anticipoUsual([v("ABURRA", 2_000_000), v("ABURRA", 2_000_000), v("ABURRA", 1_500_000), v("OTRA", 9), v("ABURRA", null)], "ABURRA")).toBe(2_000_000);
+    expect(anticipoUsual([], "ABURRA")).toBeNull();
   });
 });

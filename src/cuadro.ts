@@ -109,10 +109,18 @@ export const CLIENTE_FLUJO_LARGO = /CORAME|CARTONES\s+AMERICA/i;
 
 /**
  * Clientes que dan anticipo en sus viajes: los del Zorro (Ecoambiental,
- * Reciclajes Bogota, Bodegas de Reciclaje), que lo abona a la bomba, y Aburra
- * Limpio. Ademas, todo viaje sin manifiesto lo lleva, salvo los urbanos.
+ * Reciclajes Bogota, Bodegas de Reciclaje), que lo abona a la bomba, Aburra
+ * Limpio y Gestion Ambiental Villapapel. Ademas, todo viaje sin manifiesto lo
+ * lleva, salvo los urbanos.
  */
-export const CLIENTES_CON_ANTICIPO = /ECOAMBIENTAL|RECICLAJES?\s+BOGOTA|BODEGAS?\s+DE\s+RECICLAJE|ABURRA\s+LIMPIO/i;
+export const CLIENTES_CON_ANTICIPO = /ECOAMBIENTAL|RECICLAJES?\s+BOGOTA|BODEGAS?\s+DE\s+RECICLAJE|ABURRA\s+LIMPIO|VILLA\s*PAPEL/i;
+
+/**
+ * Anticipo predeterminado de los viajes del Zorro: el que abona a la bomba en
+ * cada viaje. Al entrar al cuadro (desde la fecha del seguimiento) queda con
+ * este valor por cobrar; se cambia en el viaje, o "no aplica" si no lo lleva.
+ */
+export const ANTICIPO_ZORRO = 2_200_000;
 
 /**
  * Clientes del Zorro: son los unicos que abonan el anticipo directamente a la
@@ -985,6 +993,7 @@ export const cuadro = {
       do {
         otraVuelta = false;
         await cuadro.sincronizarManifiestos();
+        await cuadro.anticiposPredeterminados();
         const [rows] = await pool.query<RowDataPacket[]>(SELECT_CUADRO);
         await cuadro.deducirFletes(rows.map(mapear));
         ultimoMantenimiento = Date.now();
@@ -993,6 +1002,22 @@ export const cuadro = {
       mantenimientoEnCurso = null;
     });
     return mantenimientoEnCurso;
+  },
+
+  /**
+   * Pone el anticipo predeterminado del Zorro (ANTICIPO_ZORRO, por cobrar) en
+   * sus viajes que aun no lo tienen escrito, desde la fecha del seguimiento.
+   * No toca los marcados "no aplica" ni los del historial. Devuelve cuantos.
+   */
+  async anticiposPredeterminados(): Promise<number> {
+    const { SEGUIMIENTO_DESDE } = await import("./seguimiento");
+    const [res] = await pool.query<ResultSetHeader>(
+      `UPDATE cuadro_viajes SET anticipoEmpresa = ?
+        WHERE anulado = 0 AND historico = 0 AND anticipoEmpresaNoAplica = 0 AND anticipoEmpresa IS NULL
+          AND fecha >= ? AND empresa REGEXP ?`,
+      [ANTICIPO_ZORRO, SEGUIMIENTO_DESDE, CLIENTES_ZORRO.source],
+    );
+    return res.affectedRows;
   },
 
   /**

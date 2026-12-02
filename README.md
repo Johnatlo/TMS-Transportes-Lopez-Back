@@ -559,7 +559,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1351 funciones, componentes, métodos y rutas en 87 archivos._
+_1355 funciones, componentes, métodos y rutas en 87 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -578,7 +578,7 @@ _1351 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/contexto.ts`](#srccontextots) (1)
 - [`src/contingencia.ts`](#srccontingenciats) (9)
 - [`src/correo.ts`](#srccorreots) (9)
-- [`src/cuadro.ts`](#srccuadrots) (46)
+- [`src/cuadro.ts`](#srccuadrots) (47)
 - [`src/cuentasPagar.ts`](#srccuentaspagarts) (26)
 - [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (2)
 - [`src/db.ts`](#srcdbts) (4)
@@ -643,7 +643,7 @@ _1351 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/scripts/respaldo.ts`](#srcscriptsrespaldots) (3)
 - [`src/scripts/verificar-rndc.ts`](#srcscriptsverificarrndcts) (5)
 - [`src/seed.ts`](#srcseedts) (1)
-- [`src/seguimiento.ts`](#srcseguimientots) (48)
+- [`src/seguimiento.ts`](#srcseguimientots) (51)
 - [`src/tarifasFlete.ts`](#srctarifasfletets) (16)
 - [`src/terceros.ts`](#srctercerosts) (13)
 - [`src/utilidades.ts`](#srcutilidadests) (34)
@@ -2104,6 +2104,11 @@ _1351 funciones, componentes, métodos y rutas en 87 archivos._
     vueltas de anticipos de ida y vuelta y guarda los fletes exactos de la
     matriz. Corre cada MANTENIMIENTO_CADA_MS (ver index.ts) y despues de cada
     cambio (mantenerPronto). Una sola vuelta a la vez.
+
+  - **`cuadro.anticiposPredeterminados()`** · _método_
+    Pone el anticipo predeterminado del Zorro (ANTICIPO_ZORRO, por cobrar) en
+    sus viajes que aun no lo tienen escrito, desde la fecha del seguimiento.
+    No toca los marcados "no aplica" ni los del historial. Devuelve cuantos.
 
   - **`cuadro.mantenerPronto()`** · _método_
     Pide una vuelta de mantenimiento sin esperarla (despues de expedir,
@@ -7071,11 +7076,33 @@ _1351 funciones, componentes, métodos y rutas en 87 archivos._
   en la cartera: se toman mientras quepan en ese total (con el margen de los
   redondeos). Asi lo que ya estaba en la cartera no se resta dos veces.
 
-- **`repartirAnticipoCartera(valor, porCobrar, faltaRegistrar)`** · _función_
-  Reparte un anticipo registrado en la cartera entre los anticipos por cobrar
-  de los viajes de la factura (los mas antiguos primero): paga los que caben
-  completos. Si sobra y hay UN solo viaje al que le falta escribir el
-  anticipo, el sobrante es el suyo. Lo que quede es un abono suelto.
+- **`repartirAnticipoCartera(valor, porCobrar, faltaRegistrar, usual)`** · _función_
+  Reparte un anticipo registrado en la cartera entre los viajes de la
+  factura (los mas antiguos primero):
+  1. Paga los anticipos por cobrar que caben completos.
+  2. Lo que sobra va a los viajes a los que les falta escribir el anticipo:
+     con uno solo, todo es suyo; con varios, el valor de siempre del cliente
+     (`usual`, p. ej. 2.000.000 de Aburra) a cada uno mientras alcance; sin
+     valor de siempre, en partes iguales.
+  Lo que quede es un abono suelto de la factura.
+
+- **`anticipoUsual(viajes, empresa)`** · _función_
+  El anticipo de siempre de un cliente: el valor que mas se repite en sus viajes (null si no hay).
+
+- **`aplicarAnticipoAViajes(todos, facturaNumero, empresa, valor, fecha)`** · _función_
+  Aplica a los viajes de una factura un anticipo del cliente (ver
+  repartirAnticipoCartera). Con fecha: queda pagado en los viajes (los por
+  cobrar y los que no tenian valor). Sin fecha: solo escribe el valor en los
+  viajes que no lo tenian (queda por cobrar, como deuda). Los del Zorro no se
+  tocan con fecha: ese anticipo se abona a la bomba (Anticipos > Bombas).
+  Devuelve lo que sobro (no le toco a ningun viaje).
+
+- **`aplicarAnticiposSueltos()`** · _función_
+  Aplica a los viajes los anticipos registrados a mano en la cartera que
+  quedaron sueltos (registrados antes del cruce, o cuando la factura tenia
+  varios viajes sin valor): lo que le toque a cada viaje queda pagado alla y
+  sale del registro suelto (asi no cuenta dos veces). Lo que no le toque a
+  nadie sigue como abono de la factura.
 
 - **`sincronizarAnticiposCartera()`** · _función_
   Pone la cartera al dia con los anticipos de los viajes: crea el registro de
@@ -7139,9 +7166,10 @@ _1351 funciones, componentes, métodos y rutas en 87 archivos._
     Los anticipos del cliente de una factura, uno por transferencia (el mas reciente primero).
 
   - **`seguimiento.agregarAnticipoCliente(d, usuarioId)`** · _método_
-    Registra un anticipo (o abono) que el cliente pago de una factura ({
-    facturaNumero, empresa, valor, fecha }): la fecha en que transfirio. Se
-    resta de lo que debe en la cartera.
+    Registra un anticipo del cliente de una factura ({ facturaNumero, empresa,
+    valor, fecha? }). Con fecha (la de la transferencia): queda pagado en los
+    viajes de la factura y se resta de lo que debe. Sin fecha: queda por
+    cobrar en los viajes que no tenian el anticipo escrito (como deuda).
 
   - **`seguimiento.borrarAnticipoCliente(id)`** · _método_
     Borra un anticipo del cliente (si se digito mal).
