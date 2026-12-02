@@ -34,6 +34,7 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { pool } from "./db";
 import { dia, ErrorCuadro, hoyColombia, SQL_NO_RECONOCIDO } from "./cuadro";
+import { cierresReparto } from "./cierres";
 import {
   calcularLinea,
   CONCEPTOS_GASTO,
@@ -47,7 +48,7 @@ import {
   producidoPorConductor,
   validarUpcs,
 } from "./calculoNomina";
-import { entraAlProducido, nominaConRojo, periodoConductores } from "./calculoConductores";
+import { entraAlProducido, mesConductores, nominaConRojo, periodoConductores } from "./calculoConductores";
 import type { CalculoLinea, EntradaLinea, ParametrosNomina, ProducidoConductor, UpcBeneficiario, ViajeProducido } from "./calculoNomina";
 import { gastos, EMPRESAS } from "./gastos";
 import { conductores, rojoDeViajes } from "./conductores";
@@ -636,8 +637,8 @@ export const nomina = {
     if (hasta < desde) throw new ErrorCuadro("El periodo termina antes de empezar.");
     const [[cruce]] = await pool.query<RowDataPacket[]>("SELECT id FROM nominas WHERE desde <= ? AND hasta >= ? LIMIT 1", [hasta, desde]);
     if (cruce) throw new ErrorCuadro("Ya hay una nomina que cubre parte de ese periodo.");
-    // El producido por defecto: el mismo corte de la Liquidacion de conductores (del 27 del mes anterior al 26); se puede cambiar.
-    const mes = periodoConductores(desde.slice(0, 7));
+    // El producido por defecto: el cierre general (el de la Liquidacion de conductores y el reparto); se puede cambiar.
+    const mes = periodoConductores(desde.slice(0, 7), await cierresReparto());
     const [res] = await pool.query<ResultSetHeader>(
       "INSERT INTO nominas (desde, hasta, producidoDesde, producidoHasta, nota, creadoPorId) VALUES (?, ?, ?, ?, ?, ?)",
       [desde, hasta, mes.desde, mes.hasta, texto(d.nota, 300), usuarioId],
@@ -1096,7 +1097,9 @@ function periodoProducido(n: RowDataPacket): { desde: string; hasta: string } {
  * (entraAlProducido): la nomina y la liquidacion cuentan los mismos viajes.
  */
 async function viajesDelCuadro(desde: string, hasta: string): Promise<ViajeProducido[]> {
-  const mes = hasta.slice(0, 7);
+  const cierres = await cierresReparto();
+  // El mes cuyo cierre es `hasta` (con un cierre movido puede caer en los primeros dias del mes siguiente).
+  const mes = mesConductores(hasta, cierres);
   const [todas] = await pool.query<RowDataPacket[]>(
     `SELECT c.id, c.fecha, COALESCE(c.vehiculoId, v.id) AS vehiculoId, m.mes AS mesMovido
        FROM cuadro_viajes c LEFT JOIN vehiculos v ON v.placa = c.placa AND v.eliminado = 0
@@ -1104,7 +1107,7 @@ async function viajesDelCuadro(desde: string, hasta: string): Promise<ViajeProdu
       WHERE c.anulado = 0 AND (c.historico = 0 OR c.fecha >= (SELECT p.gastosDesde FROM parametros_empresa p WHERE p.id = 1)) AND ${SQL_NO_RECONOCIDO} AND (c.fecha BETWEEN ? AND ? OR m.mes = ?)`,
     [desde, hasta, mes],
   );
-  const filas = todas.filter((f) => entraAlProducido(dia(f.fecha)!, f.mesMovido ?? null, desde, hasta, mes));
+  const filas = todas.filter((f) => entraAlProducido(dia(f.fecha)!, f.mesMovido ?? null, desde, hasta, mes, cierres));
   // El producido de los traidos de fuera del periodo tambien: se pide del primero al ultimo.
   const fechas = filas
     .map((f) => dia(f.fecha)!)

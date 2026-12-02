@@ -559,7 +559,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1365 funciones, componentes, métodos y rutas en 87 archivos._
+_1367 funciones, componentes, métodos y rutas en 88 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -570,9 +570,10 @@ _1365 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/calculoDeudas.ts`](#srccalculodeudasts) (3)
 - [`src/calculoNomina.ts`](#srccalculonominats) (18)
 - [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (15)
+- [`src/cierres.ts`](#srccierrests) (1)
 - [`src/cifrado.ts`](#srccifradots) (4)
 - [`src/clientesCobro.ts`](#srcclientescobrots) (3)
-- [`src/conductores.ts`](#srcconductorests) (43)
+- [`src/conductores.ts`](#srcconductorests) (44)
 - [`src/config.ts`](#srcconfigts) (3)
 - [`src/consecutivos.ts`](#srcconsecutivosts) (5)
 - [`src/contexto.ts`](#srccontextots) (1)
@@ -582,7 +583,7 @@ _1365 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/cuentasPagar.ts`](#srccuentaspagarts) (26)
 - [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (2)
 - [`src/db.ts`](#srcdbts) (4)
-- [`src/deudasSocios.ts`](#srcdeudassociosts) (19)
+- [`src/deudasSocios.ts`](#srcdeudassociosts) (18)
 - [`src/documentosEmpresa.ts`](#srcdocumentosempresats) (7)
 - [`src/duenos.ts`](#srcduenosts) (1)
 - [`src/facturacion.ts`](#srcfacturacionts) (13)
@@ -622,7 +623,7 @@ _1365 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/roles.ts`](#srcrolests) (9)
 - [`src/routes/auth.ts`](#srcroutesauthts) (10)
 - [`src/routes/catalogo.ts`](#srcroutescatalogots) (52)
-- [`src/routes/conductores.ts`](#srcroutesconductorests) (24)
+- [`src/routes/conductores.ts`](#srcroutesconductorests) (25)
 - [`src/routes/control.ts`](#srcroutescontrolts) (5)
 - [`src/routes/cuadro.ts`](#srcroutescuadrots) (56)
 - [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (17)
@@ -1171,10 +1172,10 @@ _1365 funciones, componentes, métodos y rutas en 87 archivos._
 - **`mesAnterior(mes)`** · _función_
   El mes anterior ("AAAA-MM").
 
-- **`periodoConductores(mes)`** · _función_
+- **`periodoConductores(mes, cierres)`** · _función_
   Fechas del periodo de las cuentas de los conductores de un mes ("AAAA-MM").
 
-- **`entraAlProducido(fecha, mesMovido, desde, hasta, mes)`** · _función_
+- **`entraAlProducido(fecha, mesMovido, desde, hasta, mes, cierres)`** · _función_
   Si un viaje entra al producido de la nomina del mes `mes` (su periodo de
   producido va de `desde` a `hasta`): solo si en Cuentas conductores tambien
   es de ese mes, asi la nomina y la Liquidacion de conductores cuentan los
@@ -1184,13 +1185,13 @@ _1365 funciones, componentes, métodos y rutas en 87 archivos._
   otra vez un viaje ya pagado el mes anterior, y los del 27 en adelante
   entraban a la nomina de este mes y a la liquidacion del siguiente.
 
-- **`mesConductores(fecha)`** · _función_
+- **`mesConductores(fecha, cierres)`** · _función_
   El mes de las cuentas de los conductores al que pertenece un viaje (despues del cierre, el siguiente).
 
 - **`mesSiguiente(mes)`** · _función_
   El mes siguiente ("AAAA-MM").
 
-- **`mesesDelViaje(fecha)`** · _función_
+- **`mesesDelViaje(fecha, cierres)`** · _función_
   Meses de las cuentas de los conductores en que puede contar un viaje: el
   suyo (por la fecha) y los dos vecinos. Para los viajes del cierre: el que ya
   se liquido el mes anterior (antes del corte del 27 al 26) o el que se quiere
@@ -1526,6 +1527,18 @@ _1365 funciones, componentes, métodos y rutas en 87 archivos._
   T. Lopez + "% empresa" - gastos de la empresa. El anticipo de renta va
   aparte (no es gasto).
 
+### `src/cierres.ts`
+
+> Cierres de mes generales: el mismo periodo para las cuentas de los
+> conductores, la nomina (el producido), la rentabilidad y el reparto a
+> socios. Por defecto el "mes" va del 27 del mes anterior al 26
+> (DIA_CIERRE_REPARTO); el cierre de un mes se puede mover (Reparto a socios >
+> Cambiar el cierre) y el siguiente arranca al dia siguiente. Los calculos del
+> periodo estan en calculoUtilidades.ts (periodoReparto, mesDelReparto).
+
+- **`cierresReparto()`** · _función_
+  Fechas de cierre escritas a mano ({ "AAAA-MM": "AAAA-MM-DD" }); los demas meses cierran el dia por defecto.
+
 ### `src/cifrado.ts`
 
 > Cifrado de datos sensibles guardados en la base (hoy: la clave de la
@@ -1602,6 +1615,9 @@ _1365 funciones, componentes, métodos y rutas en 87 archivos._
 >   a mes; se ve y se cambia igual aqui y en la nomina).
 > - Liquidacion del mes: neto de la nomina + saldo de las cuentas de viaje -
 >   prestamos descontados. Se marca pagada con su fecha.
+
+- **`fleteEmpresa(f)`** · _función_
+  El flete del viaje como en el Cuadro pagos: fijo, o kilos (los facturados si los hay) x tarifa + adicional.
 
 - **`c2(v)`** · _función_
   Centavos exactos.
@@ -2449,9 +2465,6 @@ _1365 funciones, componentes, métodos y rutas en 87 archivos._
 
 - **`montoDe(v, campo)`** · _función_
   Valor en pesos mayor que cero.
-
-- **`cierresReparto()`** · _función_
-  Fechas de cierre del reparto escritas a mano ({ "AAAA-MM": "AAAA-MM-DD" }).
 
 - **`mesesAprobados(con)`** · _función_
   Meses aprobados en Reparto a socios.
@@ -5604,6 +5617,9 @@ _1365 funciones, componentes, métodos y rutas en 87 archivos._
 - **`POST /fletes/importar`** · _ruta HTTP_
   POST /api/conductores/fletes/importar: importa la matriz del Excel ({ filas, aplicar }); sin aplicar solo dice cuales encontro.
 
+- **`GET /periodo/:mes`** · _ruta HTTP_
+  GET /api/conductores/periodo/:mes: las fechas del mes ("AAAA-MM") con el cierre general.
+
 - **`GET /viajes`** · _ruta HTTP_
   GET /api/conductores/viajes?mes=AAAA-MM: viajes de la flota propia con su producido conductor y su cuenta de viaje.
 
@@ -7382,9 +7398,11 @@ _1365 funciones, componentes, métodos y rutas en 87 archivos._
 > vigencia), rentabilidad de la empresa y la cuenta de cada socio. Los
 > calculos estan en calculoUtilidades.ts.
 >
-> - Periodo de cada mes: el del cierre, como las cuentas de los conductores
->   (noviembre = del 27 de octubre al 26 de noviembre); el cierre de un mes se
->   puede mover (cortes_reparto) y el siguiente arranca al dia siguiente.
+> - Periodo de cada mes: el cierre general (ver cierres.ts), el mismo de las
+>   cuentas de los conductores y la nomina (noviembre = del 27 de octubre al
+>   26 de noviembre); el cierre de un mes se puede mover (cortes_reparto) y el
+>   siguiente arranca al dia siguiente. Los viajes que se pasaron de mes al
+>   liquidar al conductor cuentan en el mes al que se movieron.
 > - Viajes: los de Rentabilidad (flete, descuentos, anticipos y saldo del
 >   dueno, ya calculados) de los vehiculos de la flota propia, por su fecha.
 > - Libro de gastos: lo que le toco a cada vehiculo, socio o a la empresa

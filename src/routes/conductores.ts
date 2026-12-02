@@ -6,6 +6,9 @@
 import { Router, type Request } from "express";
 import { responder } from "./cuadro";
 import { conductores } from "../conductores";
+import { ErrorCuadro } from "../cuadro";
+import { cierresReparto } from "../cierres";
+import { periodoConductores } from "../calculoConductores";
 import { rolDePeticion } from "../accesos";
 import { soloGastosConductores } from "../roles";
 import type { EmpresaVehiculo } from "../roles";
@@ -72,6 +75,15 @@ conductoresRouter.delete("/fletes/:id", async (req, res) => {
 /** POST /api/conductores/fletes/importar: importa la matriz del Excel ({ filas, aplicar }); sin aplicar solo dice cuales encontro. */
 conductoresRouter.post("/fletes/importar", async (req, res) => {
   await responder(res, () => conductores.importarFletes(req.body?.filas, req.body?.aplicar === true, usuario(req)));
+});
+
+/** GET /api/conductores/periodo/:mes: las fechas del mes ("AAAA-MM") con el cierre general. */
+conductoresRouter.get("/periodo/:mes", async (req, res) => {
+  await responder(res, async () => {
+    const mes = String(req.params.mes);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) throw new ErrorCuadro("Elige el mes.");
+    return periodoConductores(mes, await cierresReparto());
+  });
 });
 
 /** GET /api/conductores/viajes?mes=AAAA-MM: viajes de la flota propia con su producido conductor y su cuenta de viaje. */

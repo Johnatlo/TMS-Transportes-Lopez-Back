@@ -5,9 +5,11 @@
  * vigencia), rentabilidad de la empresa y la cuenta de cada socio. Los
  * calculos estan en calculoUtilidades.ts.
  *
- * - Periodo de cada mes: el del cierre, como las cuentas de los conductores
- *   (noviembre = del 27 de octubre al 26 de noviembre); el cierre de un mes se
- *   puede mover (cortes_reparto) y el siguiente arranca al dia siguiente.
+ * - Periodo de cada mes: el cierre general (ver cierres.ts), el mismo de las
+ *   cuentas de los conductores y la nomina (noviembre = del 27 de octubre al
+ *   26 de noviembre); el cierre de un mes se puede mover (cortes_reparto) y el
+ *   siguiente arranca al dia siguiente. Los viajes que se pasaron de mes al
+ *   liquidar al conductor cuentan en el mes al que se movieron.
  * - Viajes: los de Rentabilidad (flete, descuentos, anticipos y saldo del
  *   dueno, ya calculados) de los vehiculos de la flota propia, por su fecha.
  * - Libro de gastos: lo que le toco a cada vehiculo, socio o a la empresa
@@ -34,7 +36,8 @@ import { pool } from "./db";
 import { dia, ErrorCuadro, hoyColombia } from "./cuadro";
 import { rentabilidad } from "./rentabilidad";
 import { nominaDeVehiculos } from "./nominaVehiculos";
-import { cierresReparto, deudasSocios } from "./deudasSocios";
+import { deudasSocios } from "./deudasSocios";
+import { cierresReparto } from "./cierres";
 import type { NominaEnVehiculo } from "./nominaVehiculos";
 import type { FilaRentabilidad } from "./rentabilidad";
 import { cascadas, cierreDe, cuentaSocio, estadoEmpresa, participacionPonderada, pasoDe, periodoReparto, repartoMes } from "./calculoUtilidades";
@@ -413,7 +416,14 @@ export const utilidades = {
     // como gasto directo del vehiculo; su anticipo ya no se cuenta (seria contar dos veces la plata del viaje).
     const [conCuenta] = await pool.query<RowDataPacket[]>("SELECT cuadroViajeId FROM cuentas_viaje WHERE gastoId IS NOT NULL");
     const viajesConCuenta = new Set(conCuenta.map((c) => c.cuadroViajeId as number));
-    const delMes = filasRent.filter((f) => f.fecha >= desde && f.fecha <= hasta);
+    // Los viajes del periodo; los que se pasaron de mes al liquidar al conductor ("Quitar de este mes" /
+    // "Traer viajes del cierre") cuentan en el mes al que se movieron, como en su liquidacion y su nomina.
+    const [movidos] = await pool.query<RowDataPacket[]>("SELECT cuadroViajeId, mes FROM viajes_mes_conductor");
+    const mesMovido = new Map(movidos.map((x) => [x.cuadroViajeId as number, String(x.mes)]));
+    const delMes = filasRent.filter((f) => {
+      const movido = mesMovido.get(f.id);
+      return movido ? movido === mes : f.fecha >= desde && f.fecha <= hasta;
+    });
     // 1 y 2 (y los anticipos del 3): los viajes de Rentabilidad de la flota propia en el mes (sin los reconocidos: son de la empresa).
     const viajes: ViajeCascada[] = delMes
       .filter((f) => !f.concepto && porPlaca.has(placaClave(f.placa)))
@@ -662,6 +672,12 @@ export const utilidades = {
     const [aprobados] = await pool.query<RowDataPacket[]>("SELECT mes FROM repartos_utilidades WHERE mes IN (?, ?)", [mes, siguiente]);
     if (aprobados.length)
       throw new ErrorCuadro(`El reparto de ${aprobados.map((a) => a.mes).join(" y ")} ya esta aprobado: el cierre no se cambia (anula la aprobacion primero).`);
+    // El cierre es general: tambien es el de las cuentas de los conductores. Con conductores ya liquidados no se mueve.
+    const [liquidados] = await pool.query<RowDataPacket[]>("SELECT DISTINCT mes FROM liquidaciones_conductor WHERE mes IN (?, ?)", [mes, siguiente]);
+    if (liquidados.length)
+      throw new ErrorCuadro(
+        `Ya hay conductores liquidados en ${liquidados.map((a) => a.mes).join(" y ")}: el cierre no se cambia (cambiaria lo que se les pago). Quita esas liquidaciones primero.`,
+      );
     if (hastaTexto === null || hastaTexto === undefined || hastaTexto === "") {
       await pool.query("DELETE FROM cortes_reparto WHERE mes = ?", [mes]);
       return;
