@@ -24,7 +24,7 @@
  */
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { pool } from "./db";
-import { dia, ErrorCuadro, hoyColombia, mapear, SELECT_CUADRO } from "./cuadro";
+import { dia, ErrorCuadro, hoyColombia, mapear, SELECT_CUADRO, SQL_NO_RECONOCIDO } from "./cuadro";
 import { cargarTarifas, clienteSoloUrbano, deducirConMatriz } from "./tarifasFlete";
 import {
   mesConductores,
@@ -244,7 +244,7 @@ async function viajesEntre(desde: string, hasta: string, empresa: EmpresaVehicul
        LEFT JOIN viajes vj ON vj.id = c.viajeId
        LEFT JOIN conductores co ON co.id = vj.conductorId
        LEFT JOIN viajes_mes_conductor vm ON vm.cuadroViajeId = c.id
-      WHERE c.anulado = 0 AND (c.historico = 0 OR c.fecha >= (SELECT p.gastosDesde FROM parametros_empresa p WHERE p.id = 1)) AND c.reconocidoDeViajeId IS NULL AND c.fecha BETWEEN ? AND ?
+      WHERE c.anulado = 0 AND (c.historico = 0 OR c.fecha >= (SELECT p.gastosDesde FROM parametros_empresa p WHERE p.id = 1)) AND ${SQL_NO_RECONOCIDO} AND c.fecha BETWEEN ? AND ?
         AND v.empresa IS NOT NULL ${empresa ? "AND (v.empresa = ? OR v.visibleTodos = 1)" : ""}
       ORDER BY c.fecha, c.placa, c.id`,
     empresa ? [desde, hasta, empresa] : [desde, hasta],

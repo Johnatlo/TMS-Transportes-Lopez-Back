@@ -104,6 +104,16 @@ export function datosAHeredar(anulada: FilaHeredable, nueva: FilaHeredable): Rec
   return cambios;
 }
 
+/**
+ * Viaje reconocido escrito a mano: el cliente dice RECONOCIDO ("CORAME
+ * RECONOCIDO", "CARTONES AMERICA RECONOCIDO"). Es de la empresa como los que
+ * arma SOFI del convenio: no es del dueno, del tercero ni producido del conductor.
+ */
+export const esReconocidoPorNombre = (empresa: string | null | undefined) => /RECONOCID/i.test(String(empresa ?? ""));
+
+/** Condicion SQL (alias c) de un viaje que NO es reconocido (ni del convenio ni escrito a mano). */
+export const SQL_NO_RECONOCIDO = "c.reconocidoDeViajeId IS NULL AND c.empresa NOT LIKE '%RECONOCID%'";
+
 /** El flujo largo de papeles (parqueadero, Don Alexander) es solo de este cliente. */
 export const CLIENTE_FLUJO_LARGO = /CORAME|CARTONES\s+AMERICA/i;
 
@@ -252,7 +262,11 @@ export interface FilaCuadro {
   ruta: string | null;
   /** Ruta escrita a mano (solo viajes sin manifiesto). */
   rutaManual: string | null;
-  /** Reconocido de Cartones America: "4 CLIENTES CARTONES AMERICA" o "RECONOCIDO CORAME". */
+  /**
+   * Reconocido de Cartones America: "4 CLIENTES CARTONES AMERICA" o "RECONOCIDO CORAME".
+   * Los escritos a mano con el cliente "CORAME RECONOCIDO" (Excel de pagos, cuadro
+   * viejo) cuentan como reconocidos aunque no tengan concepto: "RECONOCIDO".
+   */
   concepto: string | null;
   /** Manifiesto del viaje que origino el reconocido. */
   reconocidoDe: string | null;
@@ -506,7 +520,7 @@ export function mapear(r: RowDataPacket): FilaCuadro {
     conductor: r.conductor,
     ruta: r.viajeId ? (r.rutaOrigen || r.rutaDestino ? `${r.rutaOrigen ?? "?"} → ${r.rutaDestino ?? "?"}` : null) : (r.rutaManual ?? null),
     rutaManual: r.rutaManual ?? null,
-    concepto: r.concepto ?? null,
+    concepto: r.concepto ?? (esReconocidoPorNombre(r.empresa) ? "RECONOCIDO" : null),
     reconocidoDe: r.reconocidoDe ?? null,
     empresa: r.empresa,
     viajeId: r.viajeId,

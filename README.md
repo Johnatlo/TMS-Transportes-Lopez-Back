@@ -559,7 +559,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1355 funciones, componentes, métodos y rutas en 87 archivos._
+_1356 funciones, componentes, métodos y rutas en 87 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -578,7 +578,7 @@ _1355 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/contexto.ts`](#srccontextots) (1)
 - [`src/contingencia.ts`](#srccontingenciats) (9)
 - [`src/correo.ts`](#srccorreots) (9)
-- [`src/cuadro.ts`](#srccuadrots) (47)
+- [`src/cuadro.ts`](#srccuadrots) (48)
 - [`src/cuentasPagar.ts`](#srccuentaspagarts) (26)
 - [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (2)
 - [`src/db.ts`](#srcdbts) (4)
@@ -1969,6 +1969,11 @@ _1355 funciones, componentes, métodos y rutas en 87 archivos._
   - Los papeles, si la nueva sigue EN_RUTA y la anulada ya habia avanzado.
   - "Facturado", si la anulada ya estaba facturada.
   Lo que sale del manifiesto (placa, conductor, peso, fecha) es el de la nueva.
+
+- **`esReconocidoPorNombre(empresa)`** · _función_
+  Viaje reconocido escrito a mano: el cliente dice RECONOCIDO ("CORAME
+  RECONOCIDO", "CARTONES AMERICA RECONOCIDO"). Es de la empresa como los que
+  arma SOFI del convenio: no es del dueno, del tercero ni producido del conductor.
 
 - **`reconocidosCorame(v)`** · _función_
   Que reconoce Cartones America por un viaje despachado desde alla (pueden

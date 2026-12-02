@@ -718,7 +718,8 @@ export const rentabilidad = {
         fecha: f.fecha,
         placa: f.placa,
         tercero: t?.tercero ?? null,
-        empresa: f.concepto ? `${f.empresa} (${f.concepto})` : f.empresa,
+        // El concepto entre parentesis, salvo que el cliente ya lo diga ("CORAME RECONOCIDO").
+        empresa: f.concepto && !f.empresa.toUpperCase().includes(f.concepto.toUpperCase()) ? `${f.empresa} (${f.concepto})` : f.empresa,
         remision: f.remision,
         remisionUrl: f.remisionUrl,
         facturaUrl: f.facturaUrl,
