@@ -27,7 +27,7 @@ import { dia, ErrorCuadro, hoyColombia } from "./cuadro";
 import { dividirAbono, dividirDeuda, movimientosDelMes } from "./calculoDeudas";
 import type { ParteVehiculo, RepartoDeuda } from "./calculoDeudas";
 import { aCentavos, aPesos } from "./prorrateo";
-import { participacionesEn } from "./calculoUtilidades";
+import { mesDelReparto, participacionesEn, periodoReparto } from "./calculoUtilidades";
 import type { Participacion } from "./calculoUtilidades";
 import type { EmpresaVehiculo } from "./roles";
 
@@ -92,6 +92,12 @@ function montoDe(v: unknown, campo: string): number {
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) throw new ErrorCuadro(`Escribe ${campo} (mayor que cero).`);
   return aPesos(aCentavos(n));
+}
+
+/** Fechas de cierre del reparto escritas a mano ({ "AAAA-MM": "AAAA-MM-DD" }). */
+export async function cierresReparto(): Promise<Map<string, string>> {
+  const [filas] = await pool.query<RowDataPacket[]>("SELECT mes, hasta FROM cortes_reparto");
+  return new Map(filas.map((f) => [String(f.mes), dia(f.hasta)!]));
 }
 
 /** Meses aprobados en Reparto a socios. */
@@ -195,7 +201,7 @@ export const deudasSocios = {
    */
   async crear(d: Record<string, unknown>, usuarioId: number | null): Promise<number> {
     const x = await leerDeuda(d);
-    if (x.tipo === "APLAZADO") await exigirMesAbierto(x.fecha.slice(0, 7), "El gasto aplazado");
+    if (x.tipo === "APLAZADO") await exigirMesAbierto(mesDelReparto(x.fecha, await cierresReparto()), "El gasto aplazado");
     const con = await pool.getConnection();
     try {
       await con.beginTransaction();
@@ -240,7 +246,8 @@ export const deudasSocios = {
     if (tipo === "REPARTO") {
       mes = String(d.mes ?? "");
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) throw new ErrorCuadro("Elige el mes del reparto en que se descuenta.");
-      if (deuda.tipo === "APLAZADO" && mes < deuda.fecha.slice(0, 7)) throw new ErrorCuadro("Un aplazado se descuenta en su mes o despues.");
+      if (deuda.tipo === "APLAZADO" && mes < mesDelReparto(deuda.fecha, await cierresReparto()))
+        throw new ErrorCuadro("Un aplazado se descuenta en el reparto de su mes o despues.");
       await exigirMesAbierto(mes, "El descuento");
       fecha = `${mes}-01`;
     } else fecha = fechaDe(d.fecha, "la fecha del pago");
@@ -299,6 +306,7 @@ export const deudasSocios = {
         )
       : [[] as RowDataPacket[]];
     const aprobados = await mesesAprobados();
+    const cierres = await cierresReparto();
     return deudas.map((d) => {
       const suyos = abonos
         .filter((a) => a.deudaId === d.id)
@@ -333,16 +341,17 @@ export const deudasSocios = {
         saldo: d.anulada ? 0 : aPesos(aCentavos(monto) - aCentavos(abonado)),
         anulada: !!d.anulada,
         creadoPor: d.creadoPor ?? null,
-        bloqueada: d.tipo === "APLAZADO" && aprobados.has(fecha.slice(0, 7)),
+        bloqueada: d.tipo === "APLAZADO" && aprobados.has(mesDelReparto(fecha, cierres)),
       };
     });
   },
 
-  /** Lo que las deudas mueven en el fondo de cada vehiculo en un mes ("AAAA-MM"): aplazados (suman) y descuentos (restan). */
+  /** Lo que las deudas mueven en el fondo de cada vehiculo en un mes ("AAAA-MM", su periodo de reparto): aplazados (suman) y descuentos (restan). */
   async delMes(mes: string): Promise<Map<number, { aplazado: number; descontado: number }>> {
     const todas = await this.listar();
     return movimientosDelMes(
       mes,
+      periodoReparto(mes, await cierresReparto()),
       todas.map((d) => ({ tipo: d.tipo, fecha: d.fecha, anulada: d.anulada, partes: d.vehiculos })),
       todas.flatMap((d) => (d.anulada ? [] : d.abonos.map((a) => ({ tipo: a.tipo, mes: a.mes, partes: a.vehiculos })))),
     );

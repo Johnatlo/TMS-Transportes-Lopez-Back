@@ -36,6 +36,7 @@ describe("deudas de los socios", () => {
   test("en el mes: el aplazado vuelve al fondo y lo descontado sale; los prestamos y pagos directos no lo mueven", () => {
     const m = movimientosDelMes(
       "2026-08",
+      { desde: "2026-07-27", hasta: "2026-08-26" },
       [
         { tipo: "APLAZADO", fecha: "2026-08-10", anulada: false, partes: [{ vehiculoId: 1, monto: 500 }] },
         { tipo: "APLAZADO", fecha: "2026-08-12", anulada: true, partes: [{ vehiculoId: 1, monto: 999 }] },

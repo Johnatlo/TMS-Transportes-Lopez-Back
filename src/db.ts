@@ -1489,6 +1489,14 @@ export async function initSchema(): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
 
+  // Cierre del reparto de un mes cambiado a mano (por defecto el dia 26, como los conductores).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS cortes_reparto (
+      mes CHAR(7) PRIMARY KEY,
+      hasta DATE NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
   // Deudas de los socios con la empresa (ver deudasSocios.ts): la deuda es del socio y la pagan
   // sus vehiculos (la parte de cada uno); los abonos se descuentan en un reparto o los paga el socio.
   await pool.query(`

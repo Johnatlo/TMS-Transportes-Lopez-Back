@@ -559,7 +559,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1356 funciones, componentes, métodos y rutas en 87 archivos._
+_1365 funciones, componentes, métodos y rutas en 87 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -569,10 +569,10 @@ _1356 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/calculoConductores.ts`](#srccalculoconductorests) (23)
 - [`src/calculoDeudas.ts`](#srccalculodeudasts) (3)
 - [`src/calculoNomina.ts`](#srccalculonominats) (18)
-- [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (10)
+- [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (15)
 - [`src/cifrado.ts`](#srccifradots) (4)
 - [`src/clientesCobro.ts`](#srcclientescobrots) (3)
-- [`src/conductores.ts`](#srcconductorests) (42)
+- [`src/conductores.ts`](#srcconductorests) (43)
 - [`src/config.ts`](#srcconfigts) (3)
 - [`src/consecutivos.ts`](#srcconsecutivosts) (5)
 - [`src/contexto.ts`](#srccontextots) (1)
@@ -582,7 +582,7 @@ _1356 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/cuentasPagar.ts`](#srccuentaspagarts) (26)
 - [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (2)
 - [`src/db.ts`](#srcdbts) (4)
-- [`src/deudasSocios.ts`](#srcdeudassociosts) (18)
+- [`src/deudasSocios.ts`](#srcdeudassociosts) (19)
 - [`src/documentosEmpresa.ts`](#srcdocumentosempresats) (7)
 - [`src/duenos.ts`](#srcduenosts) (1)
 - [`src/facturacion.ts`](#srcfacturacionts) (13)
@@ -633,7 +633,7 @@ _1356 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
 - [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (30)
 - [`src/routes/usuarios.ts`](#srcroutesusuariosts) (5)
-- [`src/routes/utilidades.ts`](#srcroutesutilidadests) (24)
+- [`src/routes/utilidades.ts`](#srcroutesutilidadests) (25)
 - [`src/scripts/borrar-viaje.ts`](#srcscriptsborrarviajets) (6)
 - [`src/scripts/cargar-datos.ts`](#srcscriptscargardatosts) (3)
 - [`src/scripts/crear-usuario.ts`](#srcscriptscrearusuariots) (1)
@@ -646,7 +646,7 @@ _1356 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/seguimiento.ts`](#srcseguimientots) (51)
 - [`src/tarifasFlete.ts`](#srctarifasfletets) (16)
 - [`src/terceros.ts`](#srctercerosts) (13)
-- [`src/utilidades.ts`](#srcutilidadests) (34)
+- [`src/utilidades.ts`](#srcutilidadests) (35)
 - [`src/vigencias.ts`](#srcvigenciasts) (3)
 
 ### `src/accesos.ts`
@@ -1292,8 +1292,9 @@ _1356 funciones, componentes, métodos y rutas en 87 archivos._
 - **`dividirAbono(monto, partesDeuda)`** · _función_
   Divide un abono entre los vehiculos en la misma proporcion que la deuda (al centavo).
 
-- **`movimientosDelMes(mes, deudas, abonos)`** · _función_
-  Lo que las deudas mueven en el fondo de cada vehiculo en un mes:
+- **`movimientosDelMes(mes, periodo, deudas, abonos)`** · _función_
+  Lo que las deudas mueven en el fondo de cada vehiculo en un mes (su periodo
+  de reparto, del cierre anterior al de este):
   - aplazado: gastos que el socio pidio no asumir ese mes (la empresa los
     cubre): vuelven al fondo del vehiculo (suman).
   - descontado: lo que se cobro de las deudas en el reparto del mes (resta).
@@ -1502,6 +1503,21 @@ _1356 funciones, componentes, métodos y rutas en 87 archivos._
   es de la empresa; la nomina de un conductor va al paso 4; un gasto que va completo a un solo vehiculo (sin socios) es costo
   directo (paso 3); lo repartido entre varios es gasto general (paso 5).
 
+- **`mesVecino(mes, paso)`** · _función_
+  "AAAA-MM" del mes anterior y del siguiente.
+
+- **`diaSiguiente(f)`** · _función_
+  El dia siguiente a una fecha "AAAA-MM-DD".
+
+- **`cierreDe(mes, cierres)`** · _función_
+  Fecha de cierre de un mes: la escrita (cortes_reparto) o el dia de cierre por defecto.
+
+- **`periodoReparto(mes, cierres)`** · _función_
+  Periodo del reparto de un mes: del dia siguiente al cierre del mes anterior hasta el cierre de este.
+
+- **`mesDelReparto(fecha, cierres)`** · _función_
+  El mes del reparto al que pertenece una fecha (despues del cierre, el siguiente).
+
 - **`finDeMes(mes)`** · _función_
   Ultimo dia de un mes "AAAA-MM".
 
@@ -1602,6 +1618,14 @@ _1356 funciones, componentes, métodos y rutas en 87 archivos._
 - **`viajesEntre(desde, hasta, empresa)`** · _función_
   Los viajes de la flota propia (no anulados, sin reconocidos) entre dos fechas, con su cuenta.
   Los del historial (Excel de pagos) cuentan desde la fecha desde la que se registran gastos.
+
+- **`unaFilaPorViaje(viajes)`** · _función_
+  Un viaje con varios clientes (mismo manifiesto y placa) es una sola fila en
+  las cuentas de los conductores: los gastos se llevan por viaje. Las filas en
+  0 de un manifiesto consolidado no se muestran y sus anticipos (efectivo,
+  combustible, transferencias) se suman en la fila que cuenta, con su cuenta
+  de viaje recalculada (ACPM y saldo). Si una de esas filas ya tiene su propia
+  cuenta de viaje, sigue aparte (no se pierde lo anotado).
 
 - **`tarifasDeducidas(ids, fletes)`** · _función_
   Tarifa del flete conductor de los viajes que no tienen tarifa en el Cuadro
@@ -2426,6 +2450,9 @@ _1356 funciones, componentes, métodos y rutas en 87 archivos._
 - **`montoDe(v, campo)`** · _función_
   Valor en pesos mayor que cero.
 
+- **`cierresReparto()`** · _función_
+  Fechas de cierre del reparto escritas a mano ({ "AAAA-MM": "AAAA-MM-DD" }).
+
 - **`mesesAprobados(con)`** · _función_
   Meses aprobados en Reparto a socios.
 
@@ -2470,7 +2497,7 @@ _1356 funciones, componentes, métodos y rutas en 87 archivos._
     Todas las deudas (tambien las anuladas) con sus vehiculos, abonos y saldo.
 
   - **`deudasSocios.delMes(mes)`** · _método_
-    Lo que las deudas mueven en el fondo de cada vehiculo en un mes ("AAAA-MM"): aplazados (suman) y descuentos (restan).
+    Lo que las deudas mueven en el fondo de cada vehiculo en un mes ("AAAA-MM", su periodo de reparto): aplazados (suman) y descuentos (restan).
 
   - **`deudasSocios.pendientesPorSocio()`** · _método_
     Lo que cada socio debe hoy (solo los que deben), para avisar en el reparto.
@@ -6672,6 +6699,9 @@ _1356 funciones, componentes, métodos y rutas en 87 archivos._
 - **`GET /:mes`** · _ruta HTTP_
   GET /api/utilidades/:mes: cascada, fondos y reparto del mes ("AAAA-MM"), segun lo que ve el rol.
 
+- **`PUT /:mes/cierre`** · _ruta HTTP_
+  PUT /api/utilidades/:mes/cierre: cambia el dia de cierre del reparto del mes ({ hasta: "AAAA-MM-DD" } o null = el de siempre). Solo total.
+
 - **`POST /:mes/simular`** · _ruta HTTP_
   POST /api/utilidades/:mes/simular: el mes con lo que se reparte de cada vehiculo ({ repartimos: { vehiculoId: monto } }).
 
@@ -7352,6 +7382,9 @@ _1356 funciones, componentes, métodos y rutas en 87 archivos._
 > vigencia), rentabilidad de la empresa y la cuenta de cada socio. Los
 > calculos estan en calculoUtilidades.ts.
 >
+> - Periodo de cada mes: el del cierre, como las cuentas de los conductores
+>   (noviembre = del 27 de octubre al 26 de noviembre); el cierre de un mes se
+>   puede mover (cortes_reparto) y el siguiente arranca al dia siguiente.
 > - Viajes: los de Rentabilidad (flete, descuentos, anticipos y saldo del
 >   dueno, ya calculados) de los vehiculos de la flota propia, por su fecha.
 > - Libro de gastos: lo que le toco a cada vehiculo, socio o a la empresa
@@ -7443,6 +7476,11 @@ _1356 funciones, componentes, métodos y rutas en 87 archivos._
 
   - **`utilidades.aprobados()`** · _método_
     Meses con reparto aprobado.
+
+  - **`utilidades.fijarCierre(mesTexto, hastaTexto)`** · _método_
+    Cambia el dia de cierre del reparto de un mes ({ hasta: "AAAA-MM-DD" }, o
+    null = el dia por defecto). El periodo del mes siguiente arranca al dia
+    siguiente. No se cambia si este mes o el siguiente ya estan aprobados.
 
   - **`utilidades.fondos()`** · _método_
     Configuracion del fondo de cada vehiculo de la flota propia (base y saldo inicial).

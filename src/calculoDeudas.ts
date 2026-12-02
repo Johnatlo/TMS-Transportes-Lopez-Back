@@ -51,7 +51,8 @@ export function dividirAbono(monto: number, partesDeuda: ParteVehiculo[]): Parte
 }
 
 /**
- * Lo que las deudas mueven en el fondo de cada vehiculo en un mes:
+ * Lo que las deudas mueven en el fondo de cada vehiculo en un mes (su periodo
+ * de reparto, del cierre anterior al de este):
  * - aplazado: gastos que el socio pidio no asumir ese mes (la empresa los
  *   cubre): vuelven al fondo del vehiculo (suman).
  * - descontado: lo que se cobro de las deudas en el reparto del mes (resta).
@@ -60,6 +61,7 @@ export function dividirAbono(monto: number, partesDeuda: ParteVehiculo[]): Parte
  */
 export function movimientosDelMes(
   mes: string,
+  periodo: { desde: string; hasta: string },
   deudas: Array<{ tipo: string; fecha: string; anulada: boolean; partes: ParteVehiculo[] }>,
   abonos: Array<{ tipo: string; mes: string | null; partes: ParteVehiculo[] }>,
 ): Map<number, { aplazado: number; descontado: number }> {
@@ -73,7 +75,7 @@ export function movimientosDelMes(
     return x;
   };
   for (const d of deudas) {
-    if (d.anulada || d.tipo !== "APLAZADO" || d.fecha.slice(0, 7) !== mes) continue;
+    if (d.anulada || d.tipo !== "APLAZADO" || d.fecha < periodo.desde || d.fecha > periodo.hasta) continue;
     for (const p of d.partes) de(p.vehiculoId).aplazado = aPesos(aCentavos(de(p.vehiculoId).aplazado) + aCentavos(p.monto));
   }
   for (const a of abonos) {

@@ -5,6 +5,9 @@
  * vigencia), rentabilidad de la empresa y la cuenta de cada socio. Los
  * calculos estan en calculoUtilidades.ts.
  *
+ * - Periodo de cada mes: el del cierre, como las cuentas de los conductores
+ *   (noviembre = del 27 de octubre al 26 de noviembre); el cierre de un mes se
+ *   puede mover (cortes_reparto) y el siguiente arranca al dia siguiente.
  * - Viajes: los de Rentabilidad (flete, descuentos, anticipos y saldo del
  *   dueno, ya calculados) de los vehiculos de la flota propia, por su fecha.
  * - Libro de gastos: lo que le toco a cada vehiculo, socio o a la empresa
@@ -31,10 +34,10 @@ import { pool } from "./db";
 import { dia, ErrorCuadro, hoyColombia } from "./cuadro";
 import { rentabilidad } from "./rentabilidad";
 import { nominaDeVehiculos } from "./nominaVehiculos";
-import { deudasSocios } from "./deudasSocios";
+import { cierresReparto, deudasSocios } from "./deudasSocios";
 import type { NominaEnVehiculo } from "./nominaVehiculos";
 import type { FilaRentabilidad } from "./rentabilidad";
-import { cascadas, cuentaSocio, estadoEmpresa, finDeMes, participacionPonderada, pasoDe, repartoMes } from "./calculoUtilidades";
+import { cascadas, cierreDe, cuentaSocio, estadoEmpresa, participacionPonderada, pasoDe, periodoReparto, repartoMes } from "./calculoUtilidades";
 import type {
   Cascada,
   EstadoEmpresa,
@@ -76,6 +79,11 @@ export interface ViajeTercero {
 /** La cascada, el fondo y el reparto de un mes. */
 export interface UtilidadesMes {
   mes: string;
+  /** Periodo del reparto: del dia siguiente al cierre del mes anterior hasta el cierre de este. */
+  desde?: string;
+  hasta?: string;
+  /** El cierre de este mes se cambio a mano (si no, el dia de cierre por defecto). */
+  cierreManual?: boolean;
   /** Mes en que arrancan los fondos (el de la fecha de inicio de los gastos). */
   inicio: string;
   /** Mes cerrado en Gastos. */
@@ -345,8 +353,12 @@ export const utilidades = {
     const [[cierre]] = await pool.query<RowDataPacket[]>("SELECT 1 AS si FROM periodos_cierre WHERE mes = ?", [mes]);
     const datos: Omit<UtilidadesMes, "cerrado" | "aprobado"> =
       aprob && repartimos === undefined ? json(aprob.datos, null)! : await this.calcular(mes, repartimosDe(repartimos), filasRent);
+    // El periodo siempre al dia (los meses aprobados antes de esto no lo traen en su foto).
+    const cierres = await cierresReparto();
     const resultado: UtilidadesMes = {
       ...datos,
+      ...periodoReparto(mes, cierres),
+      cierreManual: cierres.has(mes),
       cerrado: !!cierre,
       aprobado: aprob ? { por: aprob.por ?? null, en: iso(aprob.aprobadoEn) } : null,
     };
@@ -388,8 +400,9 @@ export const utilidades = {
   /** Calcula el mes con los datos actuales y lo que se reparte de cada vehiculo (lo que falte: el sugerido). */
   async calcular(mes: string, repartimos: Map<number, number>, filasRentDadas?: FilaRentabilidad[]): Promise<Omit<UtilidadesMes, "cerrado" | "aprobado">> {
     const { inicio, gmfPorMil } = await parametros();
-    const desde = `${mes}-01`;
-    const hasta = finDeMes(mes);
+    // El periodo del cierre (como las cuentas de los conductores), no el mes calendario.
+    const cierres = await cierresReparto();
+    const { desde, hasta } = periodoReparto(mes, cierres);
     const [flota] = await pool.query<RowDataPacket[]>(
       "SELECT id, placa, empresa, dueno FROM vehiculos WHERE eliminado = 0 AND empresa IS NOT NULL ORDER BY empresa, placa",
     );
@@ -572,6 +585,9 @@ export const utilidades = {
     const conFondo = mes >= inicio;
     return {
       mes,
+      desde,
+      hasta,
+      cierreManual: cierres.has(mes),
       inicio,
       pendientes,
       gmfPorMil,
@@ -633,6 +649,32 @@ export const utilidades = {
   async aprobados(): Promise<string[]> {
     const [filas] = await pool.query<RowDataPacket[]>("SELECT mes FROM repartos_utilidades ORDER BY mes");
     return filas.map((f) => String(f.mes));
+  },
+
+  /**
+   * Cambia el dia de cierre del reparto de un mes ({ hasta: "AAAA-MM-DD" }, o
+   * null = el dia por defecto). El periodo del mes siguiente arranca al dia
+   * siguiente. No se cambia si este mes o el siguiente ya estan aprobados.
+   */
+  async fijarCierre(mesTexto: unknown, hastaTexto: unknown): Promise<void> {
+    const mes = mesDe(mesTexto);
+    const siguiente = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 1)).toISOString().slice(0, 7);
+    const [aprobados] = await pool.query<RowDataPacket[]>("SELECT mes FROM repartos_utilidades WHERE mes IN (?, ?)", [mes, siguiente]);
+    if (aprobados.length)
+      throw new ErrorCuadro(`El reparto de ${aprobados.map((a) => a.mes).join(" y ")} ya esta aprobado: el cierre no se cambia (anula la aprobacion primero).`);
+    if (hastaTexto === null || hastaTexto === undefined || hastaTexto === "") {
+      await pool.query("DELETE FROM cortes_reparto WHERE mes = ?", [mes]);
+      return;
+    }
+    const hasta = String(hastaTexto).slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(hasta) || Number.isNaN(Date.parse(hasta))) throw new ErrorCuadro("Revisa la fecha de cierre.");
+    // Cerca del fin del mes: del 15 de este mes al 15 del siguiente.
+    if (hasta < `${mes}-15` || hasta > `${siguiente}-15`) throw new ErrorCuadro(`El cierre de ${mes} debe estar entre el 15 de ese mes y el 15 del siguiente.`);
+    const cierres = await cierresReparto();
+    const desde = periodoReparto(mes, cierres).desde;
+    if (hasta < desde) throw new ErrorCuadro(`El periodo de ${mes} empieza el ${desde}: el cierre no puede ser antes.`);
+    if (hasta >= cierreDe(siguiente, cierres)) throw new ErrorCuadro(`El cierre debe ser antes del cierre de ${siguiente} (${cierreDe(siguiente, cierres)}).`);
+    await pool.query("INSERT INTO cortes_reparto (mes, hasta) VALUES (?, ?) ON DUPLICATE KEY UPDATE hasta = VALUES(hasta)", [mes, hasta]);
   },
 
   /** Configuracion del fondo de cada vehiculo de la flota propia (base y saldo inicial). */
@@ -725,7 +767,7 @@ export const utilidades = {
     const suma = limpias.reduce((s, p) => s + p.porcentaje, 0);
     if (Math.abs(suma - 100) > 0.001) throw new ErrorCuadro(`Los porcentajes suman ${suma} %: deben sumar 100 %.`);
     const [[aprob]] = await pool.query<RowDataPacket[]>("SELECT MAX(mes) AS mes FROM repartos_utilidades");
-    if (aprob?.mes && desde <= finDeMes(String(aprob.mes)))
+    if (aprob?.mes && desde <= cierreDe(String(aprob.mes), await cierresReparto()))
       throw new ErrorCuadro(`El reparto de ${aprob.mes} ya esta aprobado: la nueva participacion debe empezar despues.`);
     await pool.query("DELETE FROM participaciones WHERE vehiculoId = ? AND desde >= ?", [vehiculoId, desde]);
     await pool.query("UPDATE participaciones SET hasta = ? WHERE vehiculoId = ? AND (hasta IS NULL OR hasta >= ?)", [diaAntes(desde), vehiculoId, desde]);

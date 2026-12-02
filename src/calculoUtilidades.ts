@@ -409,6 +409,39 @@ export function pasoDe(g: { esNominaConductor: boolean; destinosVehiculo: number
   return "GENERAL";
 }
 
+/**
+ * Dia de cierre del reparto por defecto: el mismo de las cuentas de los
+ * conductores (noviembre = del 27 de octubre al 26 de noviembre). Cada mes se
+ * puede cerrar otro dia (cortes_reparto); el siguiente arranca al dia siguiente.
+ */
+export const DIA_CIERRE_REPARTO = 26;
+
+/** "AAAA-MM" del mes anterior y del siguiente. */
+const mesVecino = (mes: string, paso: 1 | -1) => {
+  const [a, m] = mes.split("-").map(Number);
+  const d = new Date(Date.UTC(a, m - 1 + paso, 1));
+  return d.toISOString().slice(0, 7);
+};
+/** El dia siguiente a una fecha "AAAA-MM-DD". */
+const diaSiguiente = (f: string) => new Date(Date.parse(f) + 86_400_000).toISOString().slice(0, 10);
+
+/** Fecha de cierre de un mes: la escrita (cortes_reparto) o el dia de cierre por defecto. */
+export const cierreDe = (mes: string, cierres: ReadonlyMap<string, string>) => cierres.get(mes) ?? `${mes}-${DIA_CIERRE_REPARTO}`;
+
+/** Periodo del reparto de un mes: del dia siguiente al cierre del mes anterior hasta el cierre de este. */
+export function periodoReparto(mes: string, cierres: ReadonlyMap<string, string> = new Map()): { desde: string; hasta: string } {
+  return { desde: diaSiguiente(cierreDe(mesVecino(mes, -1), cierres)), hasta: cierreDe(mes, cierres) };
+}
+
+/** El mes del reparto al que pertenece una fecha (despues del cierre, el siguiente). */
+export function mesDelReparto(fecha: string, cierres: ReadonlyMap<string, string> = new Map()): string {
+  const mes = fecha.slice(0, 7);
+  const p = periodoReparto(mes, cierres);
+  if (fecha > p.hasta) return mesVecino(mes, 1);
+  if (fecha < p.desde) return mesVecino(mes, -1);
+  return mes;
+}
+
 /** Ultimo dia de un mes "AAAA-MM". */
 export function finDeMes(mes: string): string {
   const [a, m] = mes.split("-").map(Number);

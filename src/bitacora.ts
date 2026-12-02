@@ -63,6 +63,7 @@ export const TABLAS_BITACORA: Record<string, { nombre: string; restaurable?: boo
   creditos_descuentos: { nombre: "Descuento de una cuota (deuda)", describe: ["numero", "monto"] },
   deudas_abonos: { nombre: "Abono a una deuda", describe: ["fecha", "monto"] },
   deudas_socios: { nombre: "Deuda de un socio", describe: ["descripcion", "monto"] },
+  cortes_reparto: { nombre: "Cierre del reparto de un mes", describe: ["mes", "hasta"] },
   deudas_socios_vehiculos: { nombre: "Parte de un vehiculo en una deuda", describe: ["monto"] },
   deudas_socios_abonos: { nombre: "Abono a la deuda de un socio", describe: ["tipo", "mes", "monto"] },
   deudas_socios_abonos_vehiculos: { nombre: "Parte de un vehiculo en un abono", describe: ["monto"] },

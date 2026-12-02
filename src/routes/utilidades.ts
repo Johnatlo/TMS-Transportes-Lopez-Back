@@ -189,6 +189,15 @@ utilidadesRouter.get("/:mes", async (req, res) => {
   });
 });
 
+/** PUT /api/utilidades/:mes/cierre: cambia el dia de cierre del reparto del mes ({ hasta: "AAAA-MM-DD" } o null = el de siempre). Solo total. */
+utilidadesRouter.put("/:mes/cierre", async (req, res) => {
+  await responder(res, async () => {
+    exigirTotal(req);
+    await utilidades.fijarCierre(req.params.mes, req.body?.hasta ?? null);
+    return utilidades.mes(req.params.mes, await vistaDe(req));
+  });
+});
+
 /** POST /api/utilidades/:mes/simular: el mes con lo que se reparte de cada vehiculo ({ repartimos: { vehiculoId: monto } }). */
 utilidadesRouter.post("/:mes/simular", async (req, res) => {
   await responder(res, async () => {

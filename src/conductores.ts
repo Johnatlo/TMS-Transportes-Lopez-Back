@@ -132,6 +132,11 @@ export interface ViajeConductor {
    * se le cuenta una sola vez, en la fila con el mayor (filasConsolidadas).
    */
   consolidado: boolean;
+  /**
+   * Los otros clientes del mismo viaje (manifiesto consolidado): sus filas no se
+   * muestran aparte y sus anticipos van sumados en esta (los gastos son del viaje).
+   */
+  otrosClientes?: Array<{ cuadroViajeId: number; cliente: string; remision: string | null }>;
   /** Flete conductor INTEGRO: se le paga completo (no va al %). */
   integro: boolean;
   /** Lo que recibio: anticipos de la bomba (efectivo + combustible), transferencia del Cuadro pagos y las del gerente. */
@@ -367,7 +372,52 @@ async function viajesEntre(desde: string, hasta: string, empresa: EmpresaVehicul
   });
   // Manifiesto consolidado: para el conductor es un solo viaje (el mayor de sus filas).
   const enCero = filasConsolidadas(viajes);
-  return viajes.map((v) => (enCero.has(v.cuadroViajeId) ? { ...v, producido: 0, consolidado: true, integro: false } : v));
+  return unaFilaPorViaje(viajes.map((v) => (enCero.has(v.cuadroViajeId) ? { ...v, producido: 0, consolidado: true, integro: false } : v)));
+}
+
+/**
+ * Un viaje con varios clientes (mismo manifiesto y placa) es una sola fila en
+ * las cuentas de los conductores: los gastos se llevan por viaje. Las filas en
+ * 0 de un manifiesto consolidado no se muestran y sus anticipos (efectivo,
+ * combustible, transferencias) se suman en la fila que cuenta, con su cuenta
+ * de viaje recalculada (ACPM y saldo). Si una de esas filas ya tiene su propia
+ * cuenta de viaje, sigue aparte (no se pierde lo anotado).
+ */
+export function unaFilaPorViaje(viajes: ViajeConductor[]): ViajeConductor[] {
+  const clave = (v: ViajeConductor) => `${(v.manifiesto ?? "").trim()}|${v.placa.toUpperCase().replace(/[^A-Z0-9]/g, "")}`;
+  const principal = new Map<string, ViajeConductor>();
+  for (const v of viajes) {
+    if (v.consolidado || !(v.manifiesto ?? "").trim()) continue;
+    const otra = principal.get(clave(v));
+    if (!otra || (v.producido ?? -1) > (otra.producido ?? -1)) principal.set(clave(v), v);
+  }
+  const ocultas = new Set<number>();
+  const sumado = new Map<number, ViajeConductor>();
+  for (const v of viajes) {
+    if (!v.consolidado || v.cuenta || v.producidoManual) continue;
+    const base = principal.get(clave(v));
+    if (!base) continue;
+    const p = sumado.get(base.cuadroViajeId) ?? { ...base, otrosClientes: [...(base.otrosClientes ?? [])] };
+    p.efectivo = c2(p.efectivo + v.efectivo);
+    p.combustible = c2(p.combustible + v.combustible);
+    p.transferencia = c2(p.transferencia + v.transferencia);
+    p.transferenciasGerente = [...p.transferenciasGerente, ...v.transferenciasGerente];
+    p.recibido = c2(p.recibido + v.recibido);
+    p.otrosClientes!.push({ cuadroViajeId: v.cuadroViajeId, cliente: v.cliente, remision: v.remision });
+    sumado.set(base.cuadroViajeId, p);
+    ocultas.add(v.cuadroViajeId);
+  }
+  return viajes
+    .filter((v) => !ocultas.has(v.cuadroViajeId))
+    .map((v) => {
+      const p = sumado.get(v.cuadroViajeId);
+      if (!p) return v;
+      if (!p.cuenta) return p;
+      // La cuenta con los anticipos de todo el viaje: el ACPM vacio es el combustible del viaje completo.
+      const g = { ...p.cuenta, acpm: p.cuenta.acpmManual ? p.cuenta.acpm : p.combustible };
+      const total = totalGastos(g);
+      return { ...p, cuenta: { ...g, total, saldo: saldoCuenta(total, p.recibido) } };
+    });
 }
 
 /**
