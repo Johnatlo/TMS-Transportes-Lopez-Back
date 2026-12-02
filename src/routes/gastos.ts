@@ -4,6 +4,7 @@ import { Router, type Request } from "express";
 import { responder } from "./cuadro";
 import { ErrorCuadro } from "../cuadro";
 import { gastos } from "../gastos";
+import { deudasSocios, sociosConVehiculos } from "../deudasSocios";
 import { rolDePeticion } from "../accesos";
 import type { EmpresaVehiculo } from "../roles";
 
@@ -305,5 +306,103 @@ gastosRouter.delete("/deudas/abonos/:id", async (req, res) => {
     if (a) exigirEmpresa(req, a.empresa);
     await gastos.quitarAbono(id);
     return gastos.deudas();
+  });
+});
+
+// ---------- Deudas de los socios con la empresa (ver deudasSocios.ts) ----------
+
+/**
+ * Lo que ve cada rol de las deudas de los socios: el total, todo; M&C, las que
+ * van a sus vehiculos (o a los visibles para todos). Los demas roles no las ven
+ * (tampoco ven el reparto).
+ */
+async function vehiculosVisiblesDeudas(req: Request): Promise<Set<number> | null> {
+  const rol = rolDePeticion(req);
+  if (rol === "TOTAL") return null;
+  if (rol !== "MYC") throw new ErrorCuadro("Las deudas de los socios solo las ven el rol de acceso total y Transportes M&C.");
+  const [filas] = await pool.query<RowDataPacket[]>("SELECT id FROM vehiculos WHERE eliminado = 0 AND (empresa = 'MYC' OR visibleTodos = 1)");
+  return new Set(filas.map((f) => f.id as number));
+}
+
+/** Las deudas que el usuario ve. */
+async function deudasVisibles(req: Request) {
+  const ids = await vehiculosVisiblesDeudas(req);
+  const todas = await deudasSocios.listar();
+  return ids ? todas.filter((d) => d.vehiculos.every((v) => ids.has(v.vehiculoId))) : todas;
+}
+
+/** La deuda existe y el usuario la ve. */
+async function exigirDeudaSocio(req: Request, id: number): Promise<void> {
+  if (!(await deudasVisibles(req)).some((d) => d.id === id)) throw new ErrorCuadro("Esa deuda no existe o es de vehiculos que no ves.");
+}
+
+/** GET /api/gastos/deudas-socios: las deudas de los socios con sus vehiculos, abonos y saldo. */
+gastosRouter.get("/deudas-socios", async (req, res) => {
+  await responder(res, () => deudasVisibles(req));
+});
+
+/** GET /api/gastos/deudas-socios/socios?fecha=: los socios con sus vehiculos y su participacion en esa fecha (para crear una deuda). */
+gastosRouter.get("/deudas-socios/socios", async (req, res) => {
+  await responder(res, async () => {
+    const ids = await vehiculosVisiblesDeudas(req);
+    const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.fecha ?? "")) ? String(req.query.fecha) : undefined;
+    const socios = await sociosConVehiculos(fecha);
+    return ids ? socios.map((s) => ({ ...s, vehiculos: s.vehiculos.filter((v) => ids.has(v.id)) })).filter((s) => s.vehiculos.length) : socios;
+  });
+});
+
+/** Los vehiculos de la deuda son de los que el usuario ve (M&C). */
+async function exigirVehiculosDeuda(req: Request, vehiculos: unknown): Promise<void> {
+  const ids = await vehiculosVisiblesDeudas(req);
+  if (!ids) return;
+  const elegidos = Array.isArray(vehiculos) ? vehiculos.map(Number) : [];
+  if (elegidos.some((v) => !ids.has(v))) throw new ErrorCuadro("Tu usuario solo registra deudas de los vehiculos de Transportes M&C.");
+}
+
+/** POST /api/gastos/deudas-socios/previa: como quedaria repartida la deuda entre los vehiculos (no guarda). */
+gastosRouter.post("/deudas-socios/previa", async (req, res) => {
+  await responder(res, async () => {
+    await exigirVehiculosDeuda(req, req.body?.vehiculos);
+    return deudasSocios.previa(req.body ?? {});
+  });
+});
+
+/** POST /api/gastos/deudas-socios: crea una deuda ({ socioId, tipo, fecha, descripcion, monto, vehiculos, reparto, gastoId? }). */
+gastosRouter.post("/deudas-socios", async (req, res) => {
+  await responder(res, async () => {
+    await exigirVehiculosDeuda(req, req.body?.vehiculos);
+    await deudasSocios.crear(req.body ?? {}, req.usuario?.id ?? null);
+    return deudasVisibles(req);
+  });
+});
+
+/** DELETE /api/gastos/deudas-socios/:id: anula una deuda sin abonos. */
+gastosRouter.delete("/deudas-socios/:id", async (req, res) => {
+  await responder(res, async () => {
+    const id = Number(req.params.id);
+    await exigirDeudaSocio(req, id);
+    await deudasSocios.anular(id);
+    return deudasVisibles(req);
+  });
+});
+
+/** POST /api/gastos/deudas-socios/:id/abonos: abono ({ tipo REPARTO/PAGO, mes (REPARTO), fecha (PAGO), monto, nota? }). */
+gastosRouter.post("/deudas-socios/:id/abonos", async (req, res) => {
+  await responder(res, async () => {
+    const id = Number(req.params.id);
+    await exigirDeudaSocio(req, id);
+    await deudasSocios.abonar(id, req.body ?? {}, req.usuario?.id ?? null);
+    return deudasVisibles(req);
+  });
+});
+
+/** DELETE /api/gastos/deudas-socios/abonos/:id: quita un abono. */
+gastosRouter.delete("/deudas-socios/abonos/:id", async (req, res) => {
+  await responder(res, async () => {
+    const id = Number(req.params.id);
+    const [[a]] = await pool.query<RowDataPacket[]>("SELECT deudaId FROM deudas_socios_abonos WHERE id = ?", [id]);
+    if (a) await exigirDeudaSocio(req, a.deudaId);
+    await deudasSocios.quitarAbono(id);
+    return deudasVisibles(req);
   });
 });

@@ -109,6 +109,10 @@ export interface GastoRecurrente {
   categoria: Categoria;
   descripcion: string;
   proveedor: string | null;
+  /** Proveedor de Cuentas por pagar: cada periodo crea su factura alla (con retenciones y vencimiento) en vez de un gasto suelto. */
+  proveedorId: number | null;
+  /** Concepto de retencion de esas facturas (si no, el del proveedor). */
+  conceptoId: number | null;
   tipoFactura: TipoFactura | null;
   destinos: Destino[];
   periodicidad: Periodicidad;
@@ -718,6 +722,8 @@ export const gastos = {
         categoria: f.categoria,
         descripcion: f.descripcion,
         proveedor: f.proveedor ?? null,
+        proveedorId: f.proveedorId ?? null,
+        conceptoId: f.conceptoId ?? null,
         tipoFactura: f.tipoFactura ?? null,
         destinos: destinosDe(f.destinos),
         periodicidad: f.periodicidad,
@@ -750,21 +756,33 @@ export const gastos = {
     if (hasta && hasta < desde) throw new ErrorCuadro("La fecha final es antes del primer pago.");
     const destinos = await leerDestinos(d.destinos);
     conErrores(() => repartirGasto(100_00, destinos));
+    // Con proveedor de Cuentas por pagar: su nombre sale de alla (y las facturas son de credito).
+    const proveedorId = d.proveedorId ? Number(d.proveedorId) : null;
+    let proveedor = texto(d.proveedor, 150);
+    if (proveedorId) {
+      const [[p]] = await pool.query<RowDataPacket[]>("SELECT nombre FROM proveedores WHERE id = ?", [proveedorId]);
+      if (!p) throw new ErrorCuadro("Ese proveedor no existe en Cuentas por pagar.");
+      if (d.tipo === "INGRESO") throw new ErrorCuadro("Un ingreso no lleva proveedor de Cuentas por pagar.");
+      proveedor = String(p.nombre);
+    }
+    const conceptoId = proveedorId && d.conceptoId ? Number(d.conceptoId) : null;
     const valores = [
       empresa,
       d.tipo === "INGRESO" ? "INGRESO" : "GASTO",
       categoria,
       descripcion,
-      texto(d.proveedor, 150),
-      d.tipoFactura === "CREDITO" || d.tipoFactura === "DEBITO" ? d.tipoFactura : null,
+      proveedor,
+      proveedorId ? "CREDITO" : d.tipoFactura === "CREDITO" || d.tipoFactura === "DEBITO" ? d.tipoFactura : null,
       JSON.stringify(destinos),
       d.periodicidad === "QUINCENAL" ? "QUINCENAL" : "MENSUAL",
       desde,
       hasta,
+      proveedorId,
+      conceptoId,
     ];
     if (id) {
       await pool.query(
-        "UPDATE gastos_recurrentes SET empresa = ?, tipo = ?, categoria = ?, descripcion = ?, proveedor = ?, tipoFactura = ?, destinos = ?, periodicidad = ?, desde = ?, hasta = ? WHERE id = ?",
+        "UPDATE gastos_recurrentes SET empresa = ?, tipo = ?, categoria = ?, descripcion = ?, proveedor = ?, tipoFactura = ?, destinos = ?, periodicidad = ?, desde = ?, hasta = ?, proveedorId = ?, conceptoId = ? WHERE id = ?",
         [...valores, id],
       );
       return id;
@@ -772,8 +790,8 @@ export const gastos = {
     const monto = Number(d.monto);
     if (!Number.isFinite(monto) || monto <= 0) throw new ErrorCuadro("Escribe el valor (mayor que cero).");
     const [res] = await pool.query<ResultSetHeader>(
-      `INSERT INTO gastos_recurrentes (empresa, tipo, categoria, descripcion, proveedor, tipoFactura, destinos, periodicidad, desde, hasta, creadoPorId)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO gastos_recurrentes (empresa, tipo, categoria, descripcion, proveedor, tipoFactura, destinos, periodicidad, desde, hasta, proveedorId, conceptoId, creadoPorId)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [...valores, usuarioId],
     );
     await pool.query("INSERT INTO gastos_recurrentes_valores (recurrenteId, desde, monto, creadoPorId) VALUES (?, ?, ?, ?)", [
@@ -805,7 +823,7 @@ export const gastos = {
     ]);
     const { cerrados } = await limites();
     const [porActualizar] = await pool.query<RowDataPacket[]>(
-      "SELECT id, periodo FROM gastos WHERE recurrenteId = ? AND anulado = 0 AND fechaPago IS NULL AND periodo >= ?",
+      "SELECT id, periodo, facturaProveedorId FROM gastos WHERE recurrenteId = ? AND anulado = 0 AND fechaPago IS NULL AND periodo >= ?",
       [id, desde],
     );
     const valores = [...r.valores.filter((v) => v.desde !== desde), { desde, monto }];
@@ -814,6 +832,12 @@ export const gastos = {
       if (cerrados.has(mes(periodo))) continue;
       const nuevo = valorEn(valores, periodo);
       if (nuevo === null) continue;
+      if (g.facturaProveedorId) {
+        // Su factura en Cuentas por pagar (sin pagos): el nuevo valor es su subtotal; su gasto se rehace desde alla.
+        const { cuentasPagar } = await import("./cuentasPagar");
+        await cuentasPagar.cambiarSubtotalSinPagos(g.facturaProveedorId, nuevo);
+        continue;
+      }
       await enTransaccion(async (con) => {
         await con.query("UPDATE gastos SET monto = ? WHERE id = ?", [decimal(aCentavos(nuevo)), g.id]);
         await escribirReparto(con, g.id, { monto: aCentavos(nuevo), causaDesde: periodo, causaCuotas: 1, causaHasta: null, destinos: r.destinos });
@@ -848,6 +872,29 @@ export const gastos = {
         if (monto === null) continue;
         // Un recurrente con un problema (un vehiculo que ya no existe, otro que abrio el libro al tiempo) no tumba el libro.
         try {
+          if (r.proveedorId && r.tipo === "GASTO") {
+            // Con proveedor: la factura del periodo en Cuentas por pagar (crea su gasto con el reparto del recurrente).
+            // El numero es provisional hasta que llegue la factura real (se cambia alla).
+            const { cuentasPagar } = await import("./cuentasPagar");
+            await cuentasPagar.crearFactura(
+              {
+                empresa: r.empresa,
+                proveedorId: r.proveedorId,
+                numero: `REC${r.id}-${periodo}`,
+                fecha: periodo,
+                subtotal: monto,
+                iva: 0,
+                conceptoId: r.conceptoId,
+                categoria: r.categoria,
+                descripcion: `${r.descripcion} (${periodo})`,
+                destinos: r.destinos,
+              },
+              usuarioId,
+              { recurrenteId: r.id, periodo },
+            );
+            creados++;
+            continue;
+          }
           await this.crear(
             {
               empresa: r.empresa,

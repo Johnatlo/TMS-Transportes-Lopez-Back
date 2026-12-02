@@ -559,7 +559,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1318 funciones, componentes, métodos y rutas en 85 archivos._
+_1351 funciones, componentes, métodos y rutas en 87 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -567,6 +567,7 @@ _1318 funciones, componentes, métodos y rutas en 85 archivos._
 - [`src/auth.ts`](#srcauthts) (38)
 - [`src/bitacora.ts`](#srcbitacorats) (13)
 - [`src/calculoConductores.ts`](#srccalculoconductorests) (23)
+- [`src/calculoDeudas.ts`](#srccalculodeudasts) (3)
 - [`src/calculoNomina.ts`](#srccalculonominats) (18)
 - [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (10)
 - [`src/cifrado.ts`](#srccifradots) (4)
@@ -578,9 +579,10 @@ _1318 funciones, componentes, métodos y rutas en 85 archivos._
 - [`src/contingencia.ts`](#srccontingenciats) (9)
 - [`src/correo.ts`](#srccorreots) (9)
 - [`src/cuadro.ts`](#srccuadrots) (46)
-- [`src/cuentasPagar.ts`](#srccuentaspagarts) (25)
+- [`src/cuentasPagar.ts`](#srccuentaspagarts) (26)
 - [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (2)
 - [`src/db.ts`](#srcdbts) (4)
+- [`src/deudasSocios.ts`](#srcdeudassociosts) (18)
 - [`src/documentosEmpresa.ts`](#srcdocumentosempresats) (7)
 - [`src/duenos.ts`](#srcduenosts) (1)
 - [`src/facturacion.ts`](#srcfacturacionts) (13)
@@ -625,7 +627,7 @@ _1318 funciones, componentes, métodos y rutas en 85 archivos._
 - [`src/routes/cuadro.ts`](#srcroutescuadrots) (56)
 - [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (17)
 - [`src/routes/despacho.ts`](#srcroutesdespachots) (50)
-- [`src/routes/gastos.ts`](#srcroutesgastosts) (34)
+- [`src/routes/gastos.ts`](#srcroutesgastosts) (45)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
@@ -1270,6 +1272,33 @@ _1318 funciones, componentes, métodos y rutas en 85 archivos._
 
 - **`nombreComparable(t)`** · _función_
   Texto comparable de un nombre de tarifa (sin tildes ni signos, en mayuscula).
+
+### `src/calculoDeudas.ts`
+
+> Calculos de las deudas de los socios con la empresa (sin base de datos; ver
+> deudasSocios.ts).
+>
+> Una deuda es formalmente del socio, pero la pagan sus vehiculos: al crearla
+> se eligen los vehiculos y se divide entre ellos por la participacion del
+> socio en cada uno o en partes iguales. Es una sola deuda: la parte de cada
+> vehiculo es solo como se reparte. Cada abono que se descuenta en un reparto
+> se divide entre los vehiculos en la misma proporcion que la deuda.
+
+- **`dividirDeuda(monto, vehiculos, modo)`** · _función_
+  Divide el monto (en pesos) de una deuda entre los vehiculos: por la
+  participacion del socio en cada uno, o en partes iguales. Las partes suman
+  exacto (al centavo).
+
+- **`dividirAbono(monto, partesDeuda)`** · _función_
+  Divide un abono entre los vehiculos en la misma proporcion que la deuda (al centavo).
+
+- **`movimientosDelMes(mes, deudas, abonos)`** · _función_
+  Lo que las deudas mueven en el fondo de cada vehiculo en un mes:
+  - aplazado: gastos que el socio pidio no asumir ese mes (la empresa los
+    cubre): vuelven al fondo del vehiculo (suman).
+  - descontado: lo que se cobro de las deudas en el reparto del mes (resta).
+  Los prestamos y saldos anteriores no mueven el fondo al crearse (la plata
+  salio de la empresa); los pagos directos del socio tampoco.
 
 ### `src/calculoNomina.ts`
 
@@ -2232,12 +2261,18 @@ _1318 funciones, componentes, métodos y rutas en 85 archivos._
     Valida la factura y calcula sus retenciones (salvo que vengan a mano).
     Devuelve las columnas de la factura y los datos del gasto que crea.
 
-  - **`cuentasPagar.crearFactura(d, usuarioId)`** · _método_
+  - **`cuentasPagar.crearFactura(d, usuarioId, recurrente)`** · _método_
     Registra una factura y su gasto. De contado (pagoContado con fecha y
-    forma): queda pagada en el mismo paso. Devuelve el id.
+    forma): queda pagada en el mismo paso. Con reemplazaGastoId, reemplaza un
+    gasto manual del libro (se anula). Devuelve el id.
 
   - **`cuentasPagar.actualizarFactura(id, d)`** · _método_
     Cambia una factura y su gasto. El neto no puede quedar por debajo de lo ya pagado.
+
+  - **`cuentasPagar.cambiarSubtotalSinPagos(id, subtotal)`** · _método_
+    Cambia el subtotal de una factura sin pagos (el valor nuevo de un gasto
+    recurrente desde una fecha). Las retenciones se recalculan (salvo que
+    esten a mano). Con pagos no se toca.
 
   - **`cuentasPagar.anularFactura(id)`** · _método_
     Anula una factura sin pagos y su gasto (queda en el libro como anulado).
@@ -2347,6 +2382,88 @@ _1318 funciones, componentes, métodos y rutas en 85 archivos._
   "Illegal mix of collations ... for operation '='". Convirtiendo las que no
   coinciden, todas quedan iguales (solo se tocan las distintas, que suelen ser
   las nuevas y pequenas). Si algo falla se avisa y el sistema sigue.
+
+### `src/deudasSocios.ts`
+
+> Deudas de los socios con la empresa (Gastos > Deudas de socios): una cuenta
+> por cobrar a cada socio, que pagan sus vehiculos. Los calculos estan en
+> calculoDeudas.ts.
+>
+> - Una deuda es del socio y se divide entre los vehiculos que se elijan (por
+>   su participacion en cada uno o en partes iguales). Es una sola deuda: se
+>   ve a nombre del socio y en cada vehiculo con su parte.
+> - Tipos:
+>   . APLAZADO: un gasto que el socio pidio no asumir ese mes. La empresa lo
+>     cubre: en el reparto de ese mes vuelve al fondo de los vehiculos. La
+>     rentabilidad no cambia (el gasto si ocurrio en su mes).
+>   . PRESTAMO: plata que la empresa le presto o le adelanto al socio.
+>   . ANTERIOR: lo que ya debia antes de empezar en el sistema.
+> - Abonos:
+>   . REPARTO: se descuenta en el reparto de un mes: sale del fondo de los
+>     vehiculos de la deuda, en la misma proporcion. SOFI no lo propone solo:
+>     se registra a mano (el reparto solo avisa de las deudas pendientes).
+>   . PAGO: el socio pago directo; no mueve los fondos.
+> - Un mes aprobado en Reparto a socios no cambia: sus aplazados y descuentos
+>   quedan como estan.
+> - Las deudas por cuotas de creditos que no se pagaron siguen en Descontar.
+
+- **`texto(v, max)`** · _función_
+  Texto recortado (vacio = null).
+
+- **`fechaDe(v, campo)`** · _función_
+  Fecha AAAA-MM-DD valida.
+
+- **`montoDe(v, campo)`** · _función_
+  Valor en pesos mayor que cero.
+
+- **`mesesAprobados(con)`** · _función_
+  Meses aprobados en Reparto a socios.
+
+- **`mesInicio()`** · _función_
+  Mes en que arrancan los fondos (el de la fecha desde la que se registran gastos).
+
+- **`exigirMesAbierto(mes, que)`** · _función_
+  Un mes que mueve los fondos: desde el inicio y sin aprobar.
+
+- **`participaciones()`** · _función_
+  Participaciones de todos los vehiculos (con su vigencia).
+
+- **`sociosConVehiculos(fecha)`** · _función_
+  Los socios activos con sus vehiculos y su participacion en una fecha (para elegir a que vehiculos va la deuda).
+
+- **`leerDeuda(d)`** · _función_
+  Lee y valida una deuda nueva; devuelve sus datos y la parte de cada vehiculo.
+
+- **`deudasSocios`** · _módulo_
+  Deudas de los socios con la empresa: crear, anular, abonar y listar.
+
+  - **`deudasSocios.previa(d)`** · _método_
+    Como quedaria repartida una deuda entre los vehiculos (sin guardar).
+
+  - **`deudasSocios.crear(d, usuarioId)`** · _método_
+    Crea una deuda ({ socioId, tipo, fecha, descripcion, monto, vehiculos,
+    reparto PARTICIPACION/IGUALES, gastoId? }). Un aplazado mueve el fondo de
+    su mes: ese mes debe estar desde el inicio y sin aprobar.
+
+  - **`deudasSocios.anular(id)`** · _método_
+    Anula una deuda sin abonos (un aplazado, solo si su mes no esta aprobado).
+
+  - **`deudasSocios.abonar(deudaId, d, usuarioId)`** · _método_
+    Abona a una deuda ({ tipo REPARTO/PAGO, mes (REPARTO), fecha (PAGO),
+    monto, nota? }). REPARTO: se descuenta del fondo de los vehiculos de la
+    deuda en el reparto de ese mes (desde el inicio y sin aprobar).
+
+  - **`deudasSocios.quitarAbono(abonoId)`** · _método_
+    Quita un abono (uno descontado en un reparto, solo si ese mes no esta aprobado).
+
+  - **`deudasSocios.listar()`** · _método_
+    Todas las deudas (tambien las anuladas) con sus vehiculos, abonos y saldo.
+
+  - **`deudasSocios.delMes(mes)`** · _método_
+    Lo que las deudas mueven en el fondo de cada vehiculo en un mes ("AAAA-MM"): aplazados (suman) y descuentos (restan).
+
+  - **`deudasSocios.pendientesPorSocio()`** · _método_
+    Lo que cada socio debe hoy (solo los que deben), para avisar en el reparto.
 
 ### `src/documentosEmpresa.ts`
 
@@ -6203,6 +6320,41 @@ _1318 funciones, componentes, métodos y rutas en 85 archivos._
 
 - **`DELETE /deudas/abonos/:id`** · _ruta HTTP_
   DELETE /api/gastos/deudas/abonos/:id: quita un abono y su ingreso del libro.
+
+- **`vehiculosVisiblesDeudas(req)`** · _función_
+  Lo que ve cada rol de las deudas de los socios: el total, todo; M&C, las que
+  van a sus vehiculos (o a los visibles para todos). Los demas roles no las ven
+  (tampoco ven el reparto).
+
+- **`deudasVisibles(req)`** · _función_
+  Las deudas que el usuario ve.
+
+- **`exigirDeudaSocio(req, id)`** · _función_
+  La deuda existe y el usuario la ve.
+
+- **`GET /deudas-socios`** · _ruta HTTP_
+  GET /api/gastos/deudas-socios: las deudas de los socios con sus vehiculos, abonos y saldo.
+
+- **`GET /deudas-socios/socios`** · _ruta HTTP_
+  GET /api/gastos/deudas-socios/socios?fecha=: los socios con sus vehiculos y su participacion en esa fecha (para crear una deuda).
+
+- **`exigirVehiculosDeuda(req, vehiculos)`** · _función_
+  Los vehiculos de la deuda son de los que el usuario ve (M&C).
+
+- **`POST /deudas-socios/previa`** · _ruta HTTP_
+  POST /api/gastos/deudas-socios/previa: como quedaria repartida la deuda entre los vehiculos (no guarda).
+
+- **`POST /deudas-socios`** · _ruta HTTP_
+  POST /api/gastos/deudas-socios: crea una deuda ({ socioId, tipo, fecha, descripcion, monto, vehiculos, reparto, gastoId? }).
+
+- **`DELETE /deudas-socios/:id`** · _ruta HTTP_
+  DELETE /api/gastos/deudas-socios/:id: anula una deuda sin abonos.
+
+- **`POST /deudas-socios/:id/abonos`** · _ruta HTTP_
+  POST /api/gastos/deudas-socios/:id/abonos: abono ({ tipo REPARTO/PAGO, mes (REPARTO), fecha (PAGO), monto, nota? }).
+
+- **`DELETE /deudas-socios/abonos/:id`** · _ruta HTTP_
+  DELETE /api/gastos/deudas-socios/abonos/:id: quita un abono.
 
 ### `src/routes/inicio.ts`
 

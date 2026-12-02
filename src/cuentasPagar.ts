@@ -490,11 +490,20 @@ export const cuentasPagar = {
 
   /**
    * Registra una factura y su gasto. De contado (pagoContado con fecha y
-   * forma): queda pagada en el mismo paso. Devuelve el id.
+   * forma): queda pagada en el mismo paso. Con reemplazaGastoId, reemplaza un
+   * gasto manual del libro (se anula). Devuelve el id.
    */
-  async crearFactura(d: Record<string, unknown>, usuarioId: number | null): Promise<number> {
+  async crearFactura(d: Record<string, unknown>, usuarioId: number | null, recurrente?: { recurrenteId: number; periodo: string }): Promise<number> {
     const contado = d.pagoContado && typeof d.pagoContado === "object" ? (d.pagoContado as Record<string, unknown>) : null;
     const { fila: f, gasto, neto } = await this.leerFactura({ ...d, contado: !!contado });
+    // Pasar a Cuentas por pagar un gasto manual con proveedor: la factura lo reemplaza (el manual se anula).
+    const reemplazaId = d.reemplazaGastoId ? Number(d.reemplazaGastoId) : null;
+    if (reemplazaId) {
+      const [viejo] = await gastos.listar({ id: reemplazaId });
+      if (!viejo || viejo.anulado) throw new ErrorCuadro("El gasto que se pasa a Cuentas por pagar no existe o ya esta anulado.");
+      if (viejo.origen !== "MANUAL") throw new ErrorCuadro("Solo un gasto registrado a mano se pasa a Cuentas por pagar.");
+      if (viejo.empresa !== f.empresa) throw new ErrorCuadro("La factura debe ser de la misma empresa que el gasto que reemplaza.");
+    }
     const [res] = await pool.query<ResultSetHeader>(
       `INSERT INTO facturas_proveedor (empresa, proveedorId, numero, fecha, vencimiento, conceptoId, subtotal, iva, retefuente, reteiva, reteica,
                                        retencionesManual, descripcion, soporteUrl, creadoPorId)
@@ -519,8 +528,15 @@ export const cuentasPagar = {
     );
     const id = res.insertId;
     try {
-      const gastoId = await gastos.crear(gasto, usuarioId, { origen: "PROVEEDOR", creditoId: null, facturaProveedorId: id });
+      const gastoId = await gastos.crear(gasto, usuarioId, {
+        origen: "PROVEEDOR",
+        creditoId: null,
+        facturaProveedorId: id,
+        recurrenteId: recurrente?.recurrenteId ?? null,
+        periodo: recurrente?.periodo ?? null,
+      });
       await pool.query("UPDATE facturas_proveedor SET gastoId = ? WHERE id = ?", [gastoId, id]);
+      if (reemplazaId) await gastos.anular(reemplazaId);
       if (contado && neto > 0)
         await this.registrarPago(
           {
@@ -580,6 +596,38 @@ export const cuentasPagar = {
       ],
     );
     await this.sincronizarGasto([id]);
+  },
+
+  /**
+   * Cambia el subtotal de una factura sin pagos (el valor nuevo de un gasto
+   * recurrente desde una fecha). Las retenciones se recalculan (salvo que
+   * esten a mano). Con pagos no se toca.
+   */
+  async cambiarSubtotalSinPagos(id: number, subtotal: number): Promise<void> {
+    const [f] = await this.facturas({ id });
+    if (!f || f.anulada || f.pagos.length || !f.gasto) return;
+    await this.actualizarFactura(id, {
+      empresa: f.empresa,
+      proveedorId: f.proveedorId,
+      numero: f.numero,
+      fecha: f.fecha,
+      vencimiento: f.vencimiento,
+      conceptoId: f.conceptoId,
+      subtotal,
+      iva: f.iva,
+      retencionesManual: f.retencionesManual,
+      retefuente: f.retefuente,
+      reteiva: f.reteiva,
+      reteica: f.reteica,
+      descripcion: f.descripcion,
+      soporteUrl: f.soporteUrl,
+      categoria: f.gasto.categoria,
+      destinos: f.gasto.destinos,
+      forma: f.gasto.forma,
+      causaDesde: f.gasto.causaDesde,
+      causaCuotas: f.gasto.causaCuotas,
+      periodicidad: f.gasto.periodicidad,
+    });
   },
 
   /** Anula una factura sin pagos y su gasto (queda en el libro como anulado). */

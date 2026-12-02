@@ -236,7 +236,11 @@ export interface FondoVehiculo {
   utilidad: number;
   /** Lo que se le pago al dueno por los viajes en el mes (sale del fondo). */
   liquidado: number;
-  /** saldo anterior + utilidad - liquidado. */
+  /** Gastos que el socio aplazo este mes (deuda con la empresa): vuelven al fondo. */
+  aplazado?: number;
+  /** Lo que se desconto en este reparto de las deudas de los socios (sale del fondo). */
+  descontado?: number;
+  /** saldo anterior + utilidad - liquidado + aplazado - descontado. */
   antesDeRepartir: number;
   /** antes de repartir - base. */
   disponible: number;
@@ -286,6 +290,8 @@ export function repartoMes(e: {
   receptor: Map<number, number>;
   /** 4 x 1000: el gravamen sobre lo que se transfiere al repartir. */
   gmfPorMil: number;
+  /** Deudas de los socios: aplazados (vuelven al fondo) y descuentos (salen) de cada vehiculo en el mes. */
+  deudas?: Map<number, { aplazado: number; descontado: number }>;
 }): { fondos: FondoVehiculo[]; socios: RepartoSocio[]; sinParticipacion: number[] } {
   const socios = new Map<number, RepartoSocio>();
   const de = (socioId: number) => {
@@ -300,7 +306,10 @@ export function repartoMes(e: {
   const fondos = e.lista.map((c): FondoVehiculo => {
     const f = e.fondos.get(c.vehiculoId) ?? { base: 0, saldoAnterior: 0 };
     const liquidado = c2(e.liquidado.get(c.vehiculoId) ?? 0);
-    const antesDeRepartir = c2(f.saldoAnterior + c.utilidad - liquidado);
+    const deuda = e.deudas?.get(c.vehiculoId);
+    const aplazado = c2(deuda?.aplazado ?? 0);
+    const descontado = c2(deuda?.descontado ?? 0);
+    const antesDeRepartir = c2(f.saldoAnterior + c.utilidad - liquidado + aplazado - descontado);
     const disponible = c2(antesDeRepartir - f.base);
     const sugerido = Math.max(0, Math.floor(disponible));
     const repartimos = c2(e.repartimos.get(c.vehiculoId) ?? sugerido);
@@ -310,6 +319,8 @@ export function repartoMes(e: {
       saldoAnterior: f.saldoAnterior,
       utilidad: c.utilidad,
       liquidado,
+      aplazado,
+      descontado,
       antesDeRepartir,
       disponible,
       sugerido,

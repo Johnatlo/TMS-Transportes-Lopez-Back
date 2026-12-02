@@ -1306,6 +1306,9 @@ export async function initSchema(): Promise<void> {
     ["gastos", "proveedor", "VARCHAR(150)"],
     ["gastos", "numeroFactura", "VARCHAR(40)"],
     ["gastos", "tipoFactura", "VARCHAR(10)"],
+    // Recurrente con proveedor de Cuentas por pagar: cada periodo crea su factura (con retenciones y vencimiento).
+    ["gastos_recurrentes", "proveedorId", "INT"],
+    ["gastos_recurrentes", "conceptoId", "INT"],
     ["gastos", "recurrenteId", "INT"],
     ["gastos", "periodo", "DATE"],
     ["viaje_remesas", "minutosPactoCargue", "INT"],
@@ -1483,6 +1486,55 @@ export async function initSchema(): Promise<void> {
       creadoPorId INT,
       creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       INDEX idx_abono_deudor (deudorTipo, deudorId)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  // Deudas de los socios con la empresa (ver deudasSocios.ts): la deuda es del socio y la pagan
+  // sus vehiculos (la parte de cada uno); los abonos se descuentan en un reparto o los paga el socio.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS deudas_socios (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      socioId INT NOT NULL,
+      tipo VARCHAR(12) NOT NULL,
+      fecha DATE NOT NULL,
+      monto DECIMAL(15,2) NOT NULL,
+      reparto VARCHAR(14) NOT NULL DEFAULT 'PARTICIPACION',
+      gastoId INT,
+      descripcion VARCHAR(300) NOT NULL,
+      anulada TINYINT(1) NOT NULL DEFAULT 0,
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_deuda_socio (socioId)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS deudas_socios_vehiculos (
+      deudaId INT NOT NULL,
+      vehiculoId INT NOT NULL,
+      monto DECIMAL(15,2) NOT NULL,
+      PRIMARY KEY (deudaId, vehiculoId)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS deudas_socios_abonos (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      deudaId INT NOT NULL,
+      tipo VARCHAR(10) NOT NULL,
+      mes CHAR(7),
+      fecha DATE NOT NULL,
+      monto DECIMAL(15,2) NOT NULL,
+      nota VARCHAR(300),
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_abono_deuda_socio (deudaId)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS deudas_socios_abonos_vehiculos (
+      abonoId INT NOT NULL,
+      vehiculoId INT NOT NULL,
+      monto DECIMAL(15,2) NOT NULL,
+      PRIMARY KEY (abonoId, vehiculoId)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
 

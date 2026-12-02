@@ -31,6 +31,7 @@ import { pool } from "./db";
 import { dia, ErrorCuadro, hoyColombia } from "./cuadro";
 import { rentabilidad } from "./rentabilidad";
 import { nominaDeVehiculos } from "./nominaVehiculos";
+import { deudasSocios } from "./deudasSocios";
 import type { NominaEnVehiculo } from "./nominaVehiculos";
 import type { FilaRentabilidad } from "./rentabilidad";
 import { cascadas, cuentaSocio, estadoEmpresa, finDeMes, participacionPonderada, pasoDe, repartoMes } from "./calculoUtilidades";
@@ -100,6 +101,8 @@ export interface UtilidadesMes {
   socios: Array<RepartoSocio & { nombre: string; externo: boolean }>;
   /** Vehiculos que reparten o liquidan algo sin participacion que sume 100 %. */
   sinParticipacion: string[];
+  /** Socios que hoy le deben a la empresa (Gastos > Deudas de socios): el reparto solo avisa, no descuenta solo. */
+  deudasPendientes?: Array<{ socioId: number; socio: string; saldo: number; deudas: number }>;
   /** Estado de resultados de la empresa (no se reparte). */
   empresa: EstadoEmpresa & {
     detalleTerceros: ViajeTercero[];
@@ -228,7 +231,14 @@ export function soloVehiculos(u: UtilidadesMes, ids: Set<number>): UtilidadesMes
       const recibido = suma("recibido");
       return { ...s, porVehiculo, repartido, gmf, liquidado, recibido, neto: c2(repartido - gmf + liquidado - recibido - s.totalGastosPropios) };
     });
-  return { ...u, vehiculos, socios, sinParticipacion: u.sinParticipacion.filter((p) => placas.has(p)) };
+  const idsSocios = new Set(socios.map((s) => s.socioId));
+  return {
+    ...u,
+    vehiculos,
+    socios,
+    sinParticipacion: u.sinParticipacion.filter((p) => placas.has(p)),
+    deudasPendientes: u.deudasPendientes?.filter((d) => idsSocios.has(d.socioId)),
+  };
 }
 
 /** Los vehiculos de M&C y los visibles para todos (lo que M&C ve del reparto). */
@@ -554,7 +564,9 @@ export const utilidades = {
       const id = v.dueno ? idSocio.get(String(v.dueno).trim().toUpperCase()) : undefined;
       if (id) receptor.set(v.id, id);
     }
-    const reparto = repartoMes({ lista, fondos, liquidado, repartimos, participaciones, partidas, desde, hasta, receptor, gmfPorMil });
+    // Deudas de los socios: gastos aplazados (vuelven al fondo) y lo descontado de las deudas en este reparto (sale).
+    const deudas = await deudasSocios.delMes(mes);
+    const reparto = repartoMes({ lista, fondos, liquidado, repartimos, participaciones, partidas, desde, hasta, receptor, gmfPorMil, deudas });
     const gastosEmpresa = partidas.filter((p) => p.paso === "EMPRESA");
     const totalGastosEmpresa = c2(gastosEmpresa.reduce((t, p) => t + p.monto, 0));
     const conFondo = mes >= inicio;
@@ -579,6 +591,7 @@ export const utilidades = {
             .sort((a, b) => a.nombre.localeCompare(b.nombre))
         : [],
       sinParticipacion: conFondo ? reparto.sinParticipacion.map((id) => flota.find((v) => v.id === id)?.placa ?? "?") : [],
+      deudasPendientes: conFondo ? await deudasSocios.pendientesPorSocio() : [],
       empresa: armarEmpresa({
         detalleTerceros,
         detalleReconocidos,
