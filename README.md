@@ -1572,6 +1572,7 @@ _1318 funciones, componentes, métodos y rutas en 85 archivos._
 
 - **`viajesEntre(desde, hasta, empresa)`** · _función_
   Los viajes de la flota propia (no anulados, sin reconocidos) entre dos fechas, con su cuenta.
+  Los del historial (Excel de pagos) cuentan desde la fecha desde la que se registran gastos.
 
 - **`tarifasDeducidas(ids, fletes)`** · _función_
   Tarifa del flete conductor de los viajes que no tienen tarifa en el Cuadro

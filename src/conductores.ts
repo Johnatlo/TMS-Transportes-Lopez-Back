@@ -221,14 +221,18 @@ export interface LiquidacionMesConductor extends LiquidacionConductor {
   costoVehiculos?: number | null;
 }
 
-/** Los viajes de la flota propia (no anulados, sin reconocidos) entre dos fechas, con su cuenta. */
+/**
+ * Los viajes de la flota propia (no anulados, sin reconocidos) entre dos fechas, con su cuenta.
+ * Los del historial (Excel de pagos) cuentan desde la fecha desde la que se registran gastos.
+ */
 async function viajesEntre(desde: string, hasta: string, empresa: EmpresaVehiculo | null): Promise<ViajeConductor[]> {
   const [filas] = await pool.query<RowDataPacket[]>(
     `SELECT c.id, c.fecha, c.placa, COALESCE(c.vehiculoId, v.id) AS vehiculoId, v.empresa AS empresaVehiculo, c.empresa AS cliente,
             c.manifiesto, c.remision, c.remisionUrl, c.facturaUrl, COALESCE(c.pesoKg, 0) AS pesoKg, c.tarifaFleteId, tf.nombre AS tarifa,
             COALESCE(c.anticipoTransferencia, 0) AS transferencia,
             (SELECT COALESCE(SUM(a.efectivo), 0) FROM cuadro_anticipos a WHERE a.cuadroViajeId = c.id) AS efectivo,
-            (SELECT COALESCE(SUM(a.combustible), 0) FROM cuadro_anticipos a WHERE a.cuadroViajeId = c.id) AS combustible,
+            -- Viaje del historial (Excel de pagos) sin tanqueos: su anticipo de la bomba como combustible.
+            COALESCE((SELECT SUM(a.combustible) FROM cuadro_anticipos a WHERE a.cuadroViajeId = c.id), IF(c.historico = 1, c.anticipoBombaHistorico, 0), 0) AS combustible,
             cv.id AS cuentaId, cv.producidoManual, cv.acpm, cv.peajes, cv.cargue, cv.descargue, cv.parqueo, cv.llantas, cv.lavada, cv.comision,
             cv.engrase, cv.propinas, cv.arreglos, cv.accesorios, cv.otros, cv.otrosConcepto, cv.nota, cv.gastoId, cv.rojoLiquidado,
             vm.mes AS mesMovido, vm.nota AS notaMovido,
@@ -240,7 +244,7 @@ async function viajesEntre(desde: string, hasta: string, empresa: EmpresaVehicul
        LEFT JOIN viajes vj ON vj.id = c.viajeId
        LEFT JOIN conductores co ON co.id = vj.conductorId
        LEFT JOIN viajes_mes_conductor vm ON vm.cuadroViajeId = c.id
-      WHERE c.anulado = 0 AND c.historico = 0 AND c.reconocidoDeViajeId IS NULL AND c.fecha BETWEEN ? AND ?
+      WHERE c.anulado = 0 AND (c.historico = 0 OR c.fecha >= (SELECT p.gastosDesde FROM parametros_empresa p WHERE p.id = 1)) AND c.reconocidoDeViajeId IS NULL AND c.fecha BETWEEN ? AND ?
         AND v.empresa IS NOT NULL ${empresa ? "AND (v.empresa = ? OR v.visibleTodos = 1)" : ""}
       ORDER BY c.fecha, c.placa, c.id`,
     empresa ? [desde, hasta, empresa] : [desde, hasta],

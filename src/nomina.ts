@@ -1101,7 +1101,7 @@ async function viajesDelCuadro(desde: string, hasta: string): Promise<ViajeProdu
     `SELECT c.id, c.fecha, COALESCE(c.vehiculoId, v.id) AS vehiculoId, m.mes AS mesMovido
        FROM cuadro_viajes c LEFT JOIN vehiculos v ON v.placa = c.placa AND v.eliminado = 0
        LEFT JOIN viajes_mes_conductor m ON m.cuadroViajeId = c.id
-      WHERE c.anulado = 0 AND c.historico = 0 AND c.reconocidoDeViajeId IS NULL AND (c.fecha BETWEEN ? AND ? OR m.mes = ?)`,
+      WHERE c.anulado = 0 AND (c.historico = 0 OR c.fecha >= (SELECT p.gastosDesde FROM parametros_empresa p WHERE p.id = 1)) AND c.reconocidoDeViajeId IS NULL AND (c.fecha BETWEEN ? AND ? OR m.mes = ?)`,
     [desde, hasta, mes],
   );
   const filas = todas.filter((f) => entraAlProducido(dia(f.fecha)!, f.mesMovido ?? null, desde, hasta, mes));
