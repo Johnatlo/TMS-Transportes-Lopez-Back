@@ -171,6 +171,16 @@ gastosRouter.put("/:id(\\d+)/pago", async (req, res) => {
   });
 });
 
+/** PUT /api/gastos/:id/concepto: corrige categoria y descripcion de cualquier gasto ({ categoria, descripcion }). */
+gastosRouter.put("/:id(\\d+)/concepto", async (req, res) => {
+  await responder(res, async () => {
+    const id = Number(req.params.id);
+    await exigirGasto(req, id);
+    await gastos.concepto(id, req.body ?? {});
+    return (await gastos.listar({ id }))[0];
+  });
+});
+
 /** DELETE /api/gastos/:id: anula el gasto (queda en el libro, deja de contar). */
 gastosRouter.delete("/:id(\\d+)", async (req, res) => {
   await responder(res, async () => {

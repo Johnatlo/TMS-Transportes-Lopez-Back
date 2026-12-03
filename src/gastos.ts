@@ -649,6 +649,22 @@ export const gastos = {
     if (sets.length) await pool.query(`UPDATE gastos SET ${sets.join(", ")} WHERE id = ?`, [...valores, id]);
   },
 
+  /**
+   * Corrige el concepto de un gasto: categoria y descripcion. Sirve para
+   * cualquier gasto (de nomina, recurrente, proveedor, credito...), porque no
+   * toca valores ni reparto; por eso tambien con el mes cerrado.
+   */
+  async concepto(id: number, d: Record<string, unknown>): Promise<void> {
+    const [[g]] = await pool.query<RowDataPacket[]>("SELECT anulado FROM gastos WHERE id = ?", [id]);
+    if (!g) throw new ErrorCuadro("Ese gasto no existe.");
+    if (g.anulado) throw new ErrorCuadro("Ese gasto esta anulado.");
+    const categoria = String(d.categoria ?? "") as Categoria;
+    if (!CATEGORIAS.includes(categoria)) throw new ErrorCuadro("Elige la categoria.");
+    const descripcion = String(d.descripcion ?? "").trim();
+    if (!descripcion) throw new ErrorCuadro("Escribe la descripcion.");
+    await pool.query("UPDATE gastos SET categoria = ?, descripcion = ? WHERE id = ?", [categoria, descripcion.slice(0, 255), id]);
+  },
+
   /** Anula un gasto: deja de contar (se borra su reparto) pero queda en el libro. desdeOrigen: lo anula la factura de proveedor. */
   async anular(id: number, { desdeOrigen = false }: { desdeOrigen?: boolean } = {}): Promise<void> {
     const [actual] = await this.listar({ id });

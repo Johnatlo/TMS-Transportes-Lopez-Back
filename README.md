@@ -559,7 +559,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1371 funciones, componentes, métodos y rutas en 87 archivos._
+_1373 funciones, componentes, métodos y rutas en 87 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -588,7 +588,7 @@ _1371 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/facturacion.ts`](#srcfacturacionts) (13)
 - [`src/fechas.ts`](#srcfechasts) (1)
 - [`src/flota.ts`](#srcflotats) (1)
-- [`src/gastos.ts`](#srcgastosts) (50)
+- [`src/gastos.ts`](#srcgastosts) (51)
 - [`src/importaciones.ts`](#srcimportacionests) (14)
 - [`src/importarPagos.ts`](#srcimportarpagosts) (14)
 - [`src/index.ts`](#srcindexts) (1)
@@ -627,7 +627,7 @@ _1371 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/routes/cuadro.ts`](#srcroutescuadrots) (56)
 - [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (17)
 - [`src/routes/despacho.ts`](#srcroutesdespachots) (50)
-- [`src/routes/gastos.ts`](#srcroutesgastosts) (45)
+- [`src/routes/gastos.ts`](#srcroutesgastosts) (46)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
@@ -2752,6 +2752,11 @@ _1371 funciones, componentes, métodos y rutas en 87 archivos._
     Solo la fecha de pago y el link del soporte (no tocan el reparto, asi que
     se pueden cambiar con el mes cerrado). La fecha de pago de una factura de
     proveedor la ponen sus pagos en Cuentas por pagar (desdeOrigen).
+
+  - **`gastos.concepto(id, d)`** · _método_
+    Corrige el concepto de un gasto: categoria y descripcion. Sirve para
+    cualquier gasto (de nomina, recurrente, proveedor, credito...), porque no
+    toca valores ni reparto; por eso tambien con el mes cerrado.
 
   - **`gastos.anular(id, {...})`** · _método_
     Anula un gasto: deja de contar (se borra su reparto) pero queda en el libro. desdeOrigen: lo anula la factura de proveedor.
@@ -6340,6 +6345,9 @@ _1371 funciones, componentes, métodos y rutas en 87 archivos._
 
 - **`PUT /:id(\d+)/pago`** · _ruta HTTP_
   PUT /api/gastos/:id/pago: fecha de pago y link del soporte ({ fechaPago?, soporteUrl? }).
+
+- **`PUT /:id(\d+)/concepto`** · _ruta HTTP_
+  PUT /api/gastos/:id/concepto: corrige categoria y descripcion de cualquier gasto ({ categoria, descripcion }).
 
 - **`DELETE /:id(\d+)`** · _ruta HTTP_
   DELETE /api/gastos/:id: anula el gasto (queda en el libro, deja de contar).
