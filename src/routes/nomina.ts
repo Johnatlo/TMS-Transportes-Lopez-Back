@@ -118,6 +118,8 @@ nominaRouter.post("/", async (req, res) => {
   await responder(res, async () => {
     exigirAdministra(req);
     const id = await nomina.crearNomina(req.body ?? {}, req.usuario?.id ?? null);
+    // Sus gastos quedan en Gastos de una vez (provisionales, hasta cerrarla).
+    await nomina.sincronizarProvisionales(id, req.usuario?.id ?? null);
     return (await nomina.nominas({ id }))[0];
   });
 });
@@ -168,6 +170,7 @@ nominaRouter.put("/:id(\\d+)/lineas/:linea", async (req, res) => {
     const linea = Number(req.params.linea);
     await exigirLinea(req, linea);
     await nomina.actualizarLinea(id, linea, req.body ?? {});
+    await nomina.sincronizarProvisionales(id, req.usuario?.id ?? null);
     return (await nomina.nominas({ id, empresa: empresaDe(req) }))[0];
   });
 });
@@ -189,6 +192,7 @@ nominaRouter.put("/:id(\\d+)/producido", async (req, res) => {
     exigirAdministra(req);
     const id = Number(req.params.id);
     await nomina.periodoProducido(id, req.body ?? {});
+    await nomina.sincronizarProvisionales(id, req.usuario?.id ?? null);
     return (await nomina.nominas({ id, empresa: empresaDe(req) }))[0];
   });
 });

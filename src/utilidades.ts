@@ -516,7 +516,7 @@ export const utilidades = {
               MAX(e.tipo = 'CONDUCTOR' OR g.liquidacionConductorId IS NOT NULL) AS nominaConductor
 
          FROM gastos_reparto r JOIN gastos g ON g.id = r.gastoId
-         LEFT JOIN nomina_lineas nl ON nl.gastoId = g.id LEFT JOIN empleados e ON e.id = nl.empleadoId
+         LEFT JOIN nomina_lineas nl ON nl.gastoId = g.id OR nl.gastoProvisionalId = g.id LEFT JOIN empleados e ON e.id = nl.empleadoId
         WHERE g.anulado = 0 AND r.fecha BETWEEN ? AND ?
         GROUP BY r.gastoId, r.vehiculoId, r.socioId, g.descripcion, g.categoria, g.tipo, g.destinos, g.empresa, g.origen`,
       [desde, hasta],

@@ -108,6 +108,8 @@ export interface LineaNomina {
   entrada: EntradaLinea;
   calculo: CalculoLinea;
   gastoId: number | null;
+  /** Gasto provisional en Gastos mientras la nomina esta sin cerrar. */
+  gastoProvisionalId?: number | null;
   /** Por que no se puede aprobar (falta vehiculo, destinos o nota). */
   problema: string | null;
   /** Conductor: saldo de sus cuentas de viaje del mes del producido (positivo: se le debe) y viajes sin cuenta. */
@@ -586,6 +588,7 @@ export const nomina = {
           entrada,
           calculo: calculoFinal,
           gastoId: l.gastoId ?? null,
+          gastoProvisionalId: l.gastoProvisionalId ?? null,
           problema: aprobada ? null : problema,
           ...lineaPagada,
           excluidos,
@@ -888,6 +891,12 @@ export const nomina = {
 
   /** Agrega a la nomina un empleado que no esta. */
   async agregarLinea(nominaId: number, empleadoId: number): Promise<void> {
+    await this.agregarLineaSola(nominaId, empleadoId);
+    await this.sincronizarProvisionales(nominaId, null);
+  },
+
+  /** Agrega la linea de un empleado (sin tocar los gastos provisionales). */
+  async agregarLineaSola(nominaId: number, empleadoId: number): Promise<void> {
     await this.exigirBorrador(nominaId);
     const [e] = await this.empleados({ id: empleadoId });
     if (!e) throw new ErrorCuadro("Ese empleado no existe.");
@@ -909,12 +918,15 @@ export const nomina = {
   async quitarLinea(nominaId: number, lineaId: number): Promise<void> {
     await this.exigirBorrador(nominaId);
     await this.exigirNoLiquidada(nominaId, lineaId);
+    const [[l]] = await pool.query<RowDataPacket[]>("SELECT gastoProvisionalId FROM nomina_lineas WHERE id = ?", [lineaId]);
+    if (l?.gastoProvisionalId) await gastos.borrarGastoDeOrigen(l.gastoProvisionalId);
     await pool.query("DELETE FROM nomina_lineas WHERE id = ? AND nominaId = ?", [lineaId, nominaId]);
   },
 
   /** Borra una nomina en borrador. */
   async borrarNomina(nominaId: number): Promise<void> {
     await this.exigirBorrador(nominaId);
+    await pool.query("DELETE FROM gastos WHERE nominaId = ? AND origen = 'NOMINA_PROV'", [nominaId]);
     await pool.query("DELETE FROM nominas WHERE id = ?", [nominaId]);
   },
 
@@ -948,6 +960,9 @@ export const nomina = {
             viajes: viajesPor.get(l.empleadoId)?.viajes ?? [],
           };
     for (const l of conCosto) await gastos.revisarCausaciones({ monto: l.gasto.total, causaDesde: n.desde, causaHasta: n.hasta });
+    // Los gastos provisionales (nomina sin cerrar) se reemplazan por los definitivos.
+    await pool.query("DELETE FROM gastos WHERE nominaId = ? AND origen = 'NOMINA_PROV'", [nominaId]);
+    await pool.query("UPDATE nomina_lineas SET gastoProvisionalId = NULL WHERE nominaId = ?", [nominaId]);
     // Los viajes de los conductores (con su cuenta) para pasar su rojo a la nomina: los de su liquidacion o los del mes.
     const mesN = n.producidoHasta.slice(0, 7);
     const viajesMes = conCosto.some((l) => l.tipo === "CONDUCTOR") ? await conductores.viajes(mesN, null) : [];
@@ -1049,6 +1064,79 @@ export const nomina = {
       nominaId,
     ]);
     await pool.query("UPDATE nominas SET estado = 'BORRADOR', parametros = NULL, aprobadaPorId = NULL, aprobadaEn = NULL WHERE id = ?", [nominaId]);
+    // Sin cerrar otra vez: sus gastos vuelven a estar en Gastos como provisionales.
+    await this.sincronizarProvisionales(nominaId, null);
+  },
+
+  /** Los gastos provisionales de todas las nominas en borrador (al abrir Gastos). */
+  async sincronizarBorradores(usuarioId: number | null): Promise<void> {
+    const [borradores] = await pool.query<RowDataPacket[]>("SELECT id FROM nominas WHERE estado = 'BORRADOR'");
+    for (const b of borradores) await this.sincronizarProvisionales(b.id as number, usuarioId);
+  },
+
+  /**
+   * Una nomina sin cerrar (borrador) tiene en Gastos un gasto provisional por
+   * empleado (origen NOMINA_PROV): su costo total con el reparto de la
+   * nomina, causado por dias en el periodo. Se rehace solo cuando cambia (valor,
+   * reparto o periodo); al aprobarla lo reemplaza el definitivo. Los conductores
+   * ya liquidados no llevan (su costo salio al liquidarlos). Si un empleado no
+   * tiene a quien cargarse o el mes esta cerrado, se queda sin provisional.
+   */
+  async sincronizarProvisionales(nominaId: number, usuarioId: number | null): Promise<void> {
+    const [n] = await this.nominas({ id: nominaId });
+    if (!n || n.estado !== "BORRADOR") return;
+    const empleados = new Map((await this.empleados()).map((e) => [e.id, e]));
+    const periodo = `${fechaTexto(n.desde)} - ${fechaTexto(n.hasta)}`;
+    for (const l of n.lineas) {
+      const e = empleados.get(l.empleadoId);
+      const destinos =
+        !e || l.gasto.total <= 0 || (l.liquidada && l.liquidada.costo !== null)
+          ? []
+          : e.tipo === "CONDUCTOR"
+            ? l.reparto.map((r) => ({ tipo: "VEHICULO", id: r.vehiculoId, modo: "PARTE", valor: r.porcentaje }))
+            : e.destinos;
+      const monto = Math.round(l.gasto.total * 100) / 100;
+      // Lo que ya esta: si es igual, no se toca (asi no se llena la bitacora cada vez que se abre Gastos).
+      if (l.gastoProvisionalId) {
+        const [[g]] = await pool.query<RowDataPacket[]>("SELECT monto, causaDesde, causaHasta, destinos, anulado FROM gastos WHERE id = ?", [
+          l.gastoProvisionalId,
+        ]);
+        const igual =
+          g &&
+          !g.anulado &&
+          Math.abs(Number(g.monto) - monto) < 0.01 &&
+          dia(g.causaDesde) === n.desde &&
+          dia(g.causaHasta) === n.hasta &&
+          JSON.stringify(typeof g.destinos === "string" ? JSON.parse(g.destinos) : g.destinos) === JSON.stringify(destinos);
+        if (igual && destinos.length) continue;
+        try {
+          if (g) await gastos.borrarGastoDeOrigen(l.gastoProvisionalId);
+        } catch {
+          continue; // Mes cerrado: el provisional queda como estaba.
+        }
+        await pool.query("UPDATE nomina_lineas SET gastoProvisionalId = NULL WHERE id = ?", [l.id]);
+      }
+      if (!destinos.length || !e) continue;
+      try {
+        const gastoId = await gastos.crear(
+          {
+            empresa: e.empresa,
+            tipo: "GASTO",
+            categoria: "NOMINA",
+            descripcion: `Nomina sin cerrar ${periodo}: ${e.nombre}`,
+            monto,
+            causaDesde: n.desde,
+            causaHasta: n.hasta,
+            destinos,
+          },
+          usuarioId,
+          { origen: "NOMINA_PROV", creditoId: null, nominaId },
+        );
+        await pool.query("UPDATE nomina_lineas SET gastoProvisionalId = ? WHERE id = ?", [gastoId, l.id]);
+      } catch (exc) {
+        console.error(`Gasto provisional de la nomina ${nominaId} (${e.nombre}): ${(exc as Error).message}`);
+      }
+    }
   },
 };
 

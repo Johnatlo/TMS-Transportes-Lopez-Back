@@ -76,6 +76,9 @@ gastosRouter.get("/opciones", async (_req, res) => {
 gastosRouter.get("/", async (req, res) => {
   // Antes de listar, los periodos de los gastos recurrentes que ya tocaron (quedan por pagar).
   await gastos.generarRecurrentes(req.usuario?.id ?? null);
+  // Y los de las nominas sin cerrar, al dia (provisionales: cambian hasta que se aprueben).
+  const { nomina } = await import("../nomina");
+  await nomina.sincronizarBorradores(req.usuario?.id ?? null).catch((exc) => console.error(`Gastos de nominas sin cerrar: ${(exc as Error).message}`));
   res.json(await gastos.listar());
 });
 

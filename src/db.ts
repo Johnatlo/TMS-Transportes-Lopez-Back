@@ -1308,6 +1308,8 @@ export async function initSchema(): Promise<void> {
     ["gastos", "tipoFactura", "VARCHAR(10)"],
     // Recurrente con proveedor de Cuentas por pagar: cada periodo crea su factura (con retenciones y vencimiento).
     ["gastos_recurrentes", "proveedorId", "INT"],
+    // Gasto provisional de una linea de una nomina en borrador (origen NOMINA_PROV): se ve en Gastos antes de cerrarla.
+    ["nomina_lineas", "gastoProvisionalId", "INT"],
     ["gastos_recurrentes", "conceptoId", "INT"],
     ["gastos", "recurrenteId", "INT"],
     ["gastos", "periodo", "DATE"],

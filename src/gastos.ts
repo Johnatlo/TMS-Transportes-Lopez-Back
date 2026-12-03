@@ -380,6 +380,8 @@ async function escribirReparto(
 function exigirManual(g: Gasto, accion: "cambiar" | "anular" = "cambiar"): void {
   if (g.origen === "CREDITO") throw new ErrorCuadro("Este gasto sale de un credito: se cambia desde el credito (pago de la cuota).");
   if (g.origen === "NOMINA") throw new ErrorCuadro("Este gasto sale de la nomina: reabre la nomina para cambiarlo.");
+  if (g.origen === "NOMINA_PROV")
+    throw new ErrorCuadro("Este gasto es de una nomina sin cerrar: cambia la nomina (se actualiza solo) y cierrala para que quede definitivo.");
   if (g.origen === "CUENTA_VIAJE") throw new ErrorCuadro("Este gasto sale de una cuenta de viaje: se cambia en Cuentas vehiculos > Cuentas de viaje.");
   if (g.origen === "PROVEEDOR") throw new ErrorCuadro("Este gasto sale de una factura de proveedor: se cambia en Cuentas por pagar.");
   if (g.origen === "DEUDA") throw new ErrorCuadro("Este ingreso es un abono a una deuda: se cambia en Gastos > Descontar.");

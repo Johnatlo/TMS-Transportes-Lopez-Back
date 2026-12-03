@@ -559,7 +559,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1366 funciones, componentes, métodos y rutas en 87 archivos._
+_1369 funciones, componentes, métodos y rutas en 87 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -595,7 +595,7 @@ _1366 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/inicioResumen.ts`](#srcinicioresuments) (20)
 - [`src/inicioUsuario.ts`](#srciniciousuariots) (6)
 - [`src/liquidacionDuenos.ts`](#srcliquidacionduenosts) (8)
-- [`src/nomina.ts`](#srcnominats) (43)
+- [`src/nomina.ts`](#srcnominats) (46)
 - [`src/nominaVehiculos.ts`](#srcnominavehiculosts) (4)
 - [`src/perfilVehiculos.ts`](#srcperfilvehiculosts) (3)
 - [`src/preoperacional.ts`](#srcpreoperacionalts) (13)
@@ -3325,6 +3325,9 @@ _1366 funciones, componentes, métodos y rutas en 87 archivos._
   - **`nomina.agregarLinea(nominaId, empleadoId)`** · _método_
     Agrega a la nomina un empleado que no esta.
 
+  - **`nomina.agregarLineaSola(nominaId, empleadoId)`** · _método_
+    Agrega la linea de un empleado (sin tocar los gastos provisionales).
+
   - **`nomina.quitarLinea(nominaId, lineaId)`** · _método_
     Quita una linea de la nomina.
 
@@ -3339,6 +3342,17 @@ _1366 funciones, componentes, métodos y rutas en 87 archivos._
 
   - **`nomina.reabrir(nominaId)`** · _método_
     Reabre una nomina aprobada: borra sus gastos (sus meses deben estar abiertos).
+
+  - **`nomina.sincronizarBorradores(usuarioId)`** · _método_
+    Los gastos provisionales de todas las nominas en borrador (al abrir Gastos).
+
+  - **`nomina.sincronizarProvisionales(nominaId, usuarioId)`** · _método_
+    Una nomina sin cerrar (borrador) tiene en Gastos un gasto provisional por
+    empleado (origen NOMINA_PROV): su costo total con el reparto de la
+    nomina, causado por dias en el periodo. Se rehace solo cuando cambia (valor,
+    reparto o periodo); al aprobarla lo reemplaza el definitivo. Los conductores
+    ya liquidados no llevan (su costo salio al liquidarlos). Si un empleado no
+    tiene a quien cargarse o el mes esta cerrado, se queda sin provisional.
 
 - **`extrasDe(e, calculo, x, prestamos)`** · _función_
   Cuentas de viaje, prestamos del mes y total a pagar de una linea.
