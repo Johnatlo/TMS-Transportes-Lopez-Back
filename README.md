@@ -559,7 +559,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1369 funciones, componentes, métodos y rutas en 87 archivos._
+_1370 funciones, componentes, métodos y rutas en 87 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -569,7 +569,7 @@ _1369 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/calculoConductores.ts`](#srccalculoconductorests) (23)
 - [`src/calculoDeudas.ts`](#srccalculodeudasts) (3)
 - [`src/calculoNomina.ts`](#srccalculonominats) (18)
-- [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (15)
+- [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (16)
 - [`src/cifrado.ts`](#srccifradots) (4)
 - [`src/clientesCobro.ts`](#srcclientescobrots) (3)
 - [`src/conductores.ts`](#srcconductorests) (44)
@@ -1436,7 +1436,7 @@ _1369 funciones, componentes, métodos y rutas en 87 archivos._
 >
 > Fondo de cada vehiculo (como la hoja de la SWK-973): la utilidad no se
 > reparte toda. Cada mes:
->   saldo anterior + utilidad - liquidado al dueno por los viajes = antes de repartir
+>   saldo anterior + utilidad - liquidado al dueno = antes de repartir
 >   disponible = antes de repartir - base (lo que se deja por si el carro se
 >   accidenta o necesita un arreglo mayor; por defecto 10.000.000)
 >   "Repartimos" = lo que se decide repartir (se sugiere el disponible)
@@ -1517,6 +1517,13 @@ _1369 funciones, componentes, métodos y rutas en 87 archivos._
 
 - **`mesDelReparto(fecha, cierres)`** · _función_
   El mes del reparto al que pertenece una fecha (despues del cierre, el siguiente).
+
+- **`liquidadoPorVehiculo(liquidaciones, vehiculoDe)`** · _función_
+  Lo que se le pago a los duenos en las liquidaciones registradas a mano
+  (Liquidacion de viajes > Liquidacion a duenos), por vehiculo: lo pagado en
+  cada liquidacion se reparte entre sus carros segun el saldo de sus viajes.
+  Solo esas liquidaciones cuentan como "liquidado al dueno" (no la fecha de
+  pago de cada viaje).
 
 - **`finDeMes(mes)`** · _función_
   Ultimo dia de un mes "AAAA-MM".
@@ -7408,7 +7415,9 @@ _1369 funciones, componentes, métodos y rutas en 87 archivos._
 >   (gastos_reparto) en el mes, por fecha de causacion; los ingresos restan.
 > - Fondo de cada vehiculo: arranca en el mes de inicio de los gastos con su
 >   saldo inicial; cada mes suma la utilidad, resta lo que se le pago al dueno
->   por los viajes (por la fecha de pago) y lo que se reparte. La base
+>   (los carros en sociedad de MAURICIO: solo las liquidaciones a duenos
+>   registradas a mano, por su fecha; los demas: los viajes pagados al dueno,
+>   por la fecha de pago) y lo que se reparte. La base
 >   (10.000.000 por defecto) no se reparte. Todo editable (fondos_vehiculo).
 > - Aprobar un mes: el mes debe estar cerrado en Gastos y el anterior
 >   aprobado (el saldo de cada fondo sale de ahi). Se guarda la foto

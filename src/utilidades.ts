@@ -14,7 +14,9 @@
  *   (gastos_reparto) en el mes, por fecha de causacion; los ingresos restan.
  * - Fondo de cada vehiculo: arranca en el mes de inicio de los gastos con su
  *   saldo inicial; cada mes suma la utilidad, resta lo que se le pago al dueno
- *   por los viajes (por la fecha de pago) y lo que se reparte. La base
+ *   (los carros en sociedad de MAURICIO: solo las liquidaciones a duenos
+ *   registradas a mano, por su fecha; los demas: los viajes pagados al dueno,
+ *   por la fecha de pago) y lo que se reparte. La base
  *   (10.000.000 por defecto) no se reparte. Todo editable (fondos_vehiculo).
  * - Aprobar un mes: el mes debe estar cerrado en Gastos y el anterior
  *   aprobado (el saldo de cada fondo sale de ahi). Se guarda la foto
@@ -37,7 +39,17 @@ import { nominaDeVehiculos } from "./nominaVehiculos";
 import { cierresReparto, deudasSocios } from "./deudasSocios";
 import type { NominaEnVehiculo } from "./nominaVehiculos";
 import type { FilaRentabilidad } from "./rentabilidad";
-import { cascadas, cierreDe, cuentaSocio, estadoEmpresa, participacionPonderada, pasoDe, periodoReparto, repartoMes } from "./calculoUtilidades";
+import {
+  cascadas,
+  cierreDe,
+  cuentaSocio,
+  estadoEmpresa,
+  liquidadoPorVehiculo,
+  participacionPonderada,
+  pasoDe,
+  periodoReparto,
+  repartoMes,
+} from "./calculoUtilidades";
 import type {
   Cascada,
   EstadoEmpresa,
@@ -445,11 +457,30 @@ export const utilidades = {
         conCuenta: viajesConCuenta.has(f.id),
         saldoBeneficiario: f.saldoBeneficiario,
       }));
-    // Lo que se le pago al dueno por los viajes en el mes (por la fecha de pago, sea cual sea la del viaje).
+    // Lo que se le pago al dueno en el mes:
+    // - Carros en sociedad de MAURICIO (el con otro socio en el periodo): solo las liquidaciones a duenos
+    //   registradas a mano (por su fecha), repartidas entre sus carros segun el saldo de sus viajes.
+    // - Los demas: los viajes pagados al dueno, por la fecha de pago (sea cual sea la del viaje).
+    const [enSociedad] = await pool.query<RowDataPacket[]>(
+      `SELECT p.vehiculoId FROM participaciones p JOIN socios s ON s.id = p.socioId
+        WHERE p.desde <= ? AND (p.hasta IS NULL OR p.hasta >= ?)
+        GROUP BY p.vehiculoId HAVING COUNT(DISTINCT p.socioId) > 1 AND SUM(s.nombre LIKE 'MAURICIO%') > 0`,
+      [hasta, desde],
+    );
+    const soloLiquidaciones = new Set(enSociedad.map((x) => x.vehiculoId as number));
+    const [liqs] = await pool.query<RowDataPacket[]>("SELECT pagado, filas FROM liquidaciones_duenos WHERE fecha BETWEEN ? AND ?", [desde, hasta]);
+    const deLiquidaciones = liquidadoPorVehiculo(
+      liqs.map((l) => ({
+        pagado: Number(l.pagado),
+        filas: json<Array<{ placa: string; saldo: number }>>(l.filas, []).map((f) => ({ placa: String(f.placa), saldo: Number(f.saldo) })),
+      })),
+      (placa) => porPlaca.get(placaClave(placa)),
+    );
     const liquidado = new Map<number, number>();
+    for (const [id, valor] of deLiquidaciones) if (soloLiquidaciones.has(id)) liquidado.set(id, valor);
     for (const f of filasRent) {
       const id = porPlaca.get(placaClave(f.placa));
-      if (!id || !f.fechaPagoBeneficiario || f.fechaPagoBeneficiario < desde || f.fechaPagoBeneficiario > hasta) continue;
+      if (!id || soloLiquidaciones.has(id) || !f.fechaPagoBeneficiario || f.fechaPagoBeneficiario < desde || f.fechaPagoBeneficiario > hasta) continue;
       liquidado.set(id, c2((liquidado.get(id) ?? 0) + f.saldoBeneficiario));
     }
     // Empresa: los viajes de terceros del mes (sin reconocidos), los reconocidos de todos los carros y T. Lopez cobrado.

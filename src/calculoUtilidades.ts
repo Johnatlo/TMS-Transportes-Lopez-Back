@@ -17,7 +17,7 @@
  *
  * Fondo de cada vehiculo (como la hoja de la SWK-973): la utilidad no se
  * reparte toda. Cada mes:
- *   saldo anterior + utilidad - liquidado al dueno por los viajes = antes de repartir
+ *   saldo anterior + utilidad - liquidado al dueno = antes de repartir
  *   disponible = antes de repartir - base (lo que se deja por si el carro se
  *   accidenta o necesita un arreglo mayor; por defecto 10.000.000)
  *   "Repartimos" = lo que se decide repartir (se sugiere el disponible)
@@ -440,6 +440,37 @@ export function mesDelReparto(fecha: string, cierres: ReadonlyMap<string, string
   if (fecha > p.hasta) return mesVecino(mes, 1);
   if (fecha < p.desde) return mesVecino(mes, -1);
   return mes;
+}
+
+/**
+ * Lo que se le pago a los duenos en las liquidaciones registradas a mano
+ * (Liquidacion de viajes > Liquidacion a duenos), por vehiculo: lo pagado en
+ * cada liquidacion se reparte entre sus carros segun el saldo de sus viajes.
+ * Solo esas liquidaciones cuentan como "liquidado al dueno" (no la fecha de
+ * pago de cada viaje).
+ */
+export function liquidadoPorVehiculo(
+  liquidaciones: Array<{ pagado: number; filas: Array<{ placa: string; saldo: number }> }>,
+  vehiculoDe: (placa: string) => number | undefined,
+): Map<number, number> {
+  const r = new Map<number, number>();
+  for (const l of liquidaciones) {
+    if (!(l.pagado > 0)) continue;
+    const porVehiculo = new Map<number, number>();
+    for (const f of l.filas) {
+      const id = vehiculoDe(f.placa);
+      if (id === undefined || !(f.saldo > 0)) continue;
+      porVehiculo.set(id, (porVehiculo.get(id) ?? 0) + f.saldo);
+    }
+    const ids = [...porVehiculo.keys()];
+    if (!ids.length) continue;
+    const partes = repartir(
+      aCentavos(l.pagado),
+      ids.map((id) => aCentavos(porVehiculo.get(id)!)),
+    );
+    ids.forEach((id, i) => r.set(id, aPesos(aCentavos(r.get(id) ?? 0) + partes[i])));
+  }
+  return r;
 }
 
 /** Ultimo dia de un mes "AAAA-MM". */
