@@ -559,7 +559,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1370 funciones, componentes, métodos y rutas en 87 archivos._
+_1371 funciones, componentes, métodos y rutas en 87 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -604,7 +604,7 @@ _1370 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/proteccionMeses.ts`](#srcproteccionmesests) (3)
 - [`src/reglasGastos.ts`](#srcreglasgastosts) (6)
 - [`src/relacionesBomba.ts`](#srcrelacionesbombats) (19)
-- [`src/rentabilidad.ts`](#srcrentabilidadts) (15)
+- [`src/rentabilidad.ts`](#srcrentabilidadts) (16)
 - [`src/repo.ts`](#srcrepots) (96)
 - [`src/reportes.ts`](#srcreportests) (10)
 - [`src/retenciones.ts`](#srcretencionests) (8)
@@ -3803,6 +3803,12 @@ _1370 funciones, componentes, métodos y rutas en 87 archivos._
   aparezca en ella (como el SEARCH del Excel). Las de URBANO solo para urbanos
   y, para un urbano, primero esas.
 
+- **`buscarComision(matriz, empresa, urbano, ruta)`** · _función_
+  La comision que le toca a un viaje: si el cliente tiene filas por origen y
+  destino (Porcelatino), la de la misma combinacion; si ninguna coincide, la
+  fila general del cliente. La ruta es "ORIGEN → DESTINO" (del manifiesto); sin
+  ella se busca el origen y el destino en lo escrito del viaje.
+
 - **`leerRetenciones(texto)`** · _función_
   Texto guardado en rentRetenciones -> ajustes validos (lo demas se ignora).
 
@@ -3816,7 +3822,7 @@ _1370 funciones, componentes, métodos y rutas en 87 archivos._
   pruebas).
 
 - **`claveComision(c)`** · _función_
-  Clave de una comision: el cliente.
+  Clave de una comision: el cliente y, si tiene, su origen y destino (Porcelatino).
 
 - **`claveRetencion(r)`** · _función_
   Clave de una retencion: el cliente y su ciudad (un cliente puede tener varias).

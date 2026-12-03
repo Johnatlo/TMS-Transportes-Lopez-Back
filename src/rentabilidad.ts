@@ -92,18 +92,33 @@ export function grupoDe(placa: string, flota: string, dueno: string | null, esSo
   return dueno ? dueno.toUpperCase() : "PROPIOS";
 }
 
-/** Una fila de la Matriz Comisiones: el cliente (texto que se busca en la empresa), comision y T. Lopez. */
+/**
+ * Una fila de la Matriz Comisiones: el cliente (texto que se busca en la
+ * empresa), comision y T. Lopez. Solo Porcelatino (CLIENTES_POR_RUTA) puede
+ * llevar origen y destino: una comision por cada combinacion de municipios.
+ */
 export interface ComisionCliente {
   cliente: string;
   comision: number;
   tLopez: number;
+  /** Municipio de origen (remitente) y de destino; null = cualquiera. */
+  origen?: string | null;
+  destino?: string | null;
 }
+
+/** Clientes con comision por origen y destino (tienen varias sedes y despachan a distintos destinos). */
+export const CLIENTES_POR_RUTA = /PORCELATIN/i;
 
 /** Una fila de la Matriz Retenciones: el cliente y su ReteICA por mil. */
 export interface RetencionCliente {
   cliente: string;
   reteicaPorMil: number;
   ciudad: string | null;
+  /**
+   * El cliente nos descuenta el ICA al pagar (true) o no (false). Solo informa:
+   * la empresa siempre lo reporta, asi que en la rentabilidad se resta igual.
+   */
+  descuenta?: boolean;
 }
 
 /** Texto sin tildes ni signos, en mayuscula, para comparar nombres de clientes. */
@@ -135,6 +150,29 @@ export function buscarEnMatriz<T extends { cliente: string }>(matriz: T[], empre
     .filter(({ clave }) => urbano || !clave.includes("URBANO"))
     .sort((a, b) => Number(b.clave.includes("URBANO")) - Number(a.clave.includes("URBANO")) || b.clave.length - a.clave.length);
   return candidatas[0]?.m ?? null;
+}
+
+/**
+ * La comision que le toca a un viaje: si el cliente tiene filas por origen y
+ * destino (Porcelatino), la de la misma combinacion; si ninguna coincide, la
+ * fila general del cliente. La ruta es "ORIGEN → DESTINO" (del manifiesto); sin
+ * ella se busca el origen y el destino en lo escrito del viaje.
+ */
+export function buscarComision(matriz: ComisionCliente[], empresa: string, urbano: boolean, ruta: string | null): ComisionCliente | null {
+  const partes = (ruta ?? "").split(/\s*(?:→|->)\s*/);
+  const texto = normalizar(`${ruta ?? ""} ${empresa}`);
+  const origen = partes.length === 2 ? normalizar(partes[0]) : texto;
+  const destino = partes.length === 2 ? normalizar(partes[1]) : texto;
+  const conRuta = matriz.filter((m) => m.origen || m.destino);
+  const coincide = (m: ComisionCliente) => (!m.origen || origen.includes(normalizar(m.origen))) && (!m.destino || destino.includes(normalizar(m.destino)));
+  return (
+    buscarEnMatriz(conRuta.filter(coincide), empresa, urbano) ??
+    buscarEnMatriz(
+      matriz.filter((m) => !m.origen && !m.destino),
+      empresa,
+      urbano,
+    )
+  );
 }
 
 /** Lo escrito a mano en el viaje para la rentabilidad (null = el de siempre). */
@@ -510,8 +548,9 @@ interface FilaComision extends ComisionCliente, FilaVigente {}
 /** Una fila guardada de la Matriz Retenciones, con su vigencia. */
 interface FilaRetencionCliente extends RetencionCliente, FilaVigente {}
 
-/** Clave de una comision: el cliente. */
-const claveComision = (c: { cliente: string }) => c.cliente.trim().toUpperCase();
+/** Clave de una comision: el cliente y, si tiene, su origen y destino (Porcelatino). */
+const claveComision = (c: { cliente: string; origen?: string | null; destino?: string | null }) =>
+  `${c.cliente.trim().toUpperCase()}|${(c.origen ?? "").trim().toUpperCase()}|${(c.destino ?? "").trim().toUpperCase()}`;
 /** Clave de una retencion: el cliente y su ciudad (un cliente puede tener varias). */
 const claveRetencion = (r: { cliente: string; ciudad: string | null }) => `${r.cliente.trim().toUpperCase()}|${(r.ciudad ?? "").trim().toUpperCase()}`;
 
@@ -703,7 +742,7 @@ export const rentabilidad = {
         transferencia: b.transferencia,
         valorTercero: t?.valorTercero ?? null,
         icaTerceroPorMil: t?.icaPorMil ?? 0,
-        comisionMatriz: buscarEnMatriz(matricesEn(f.fecha).comisiones, f.empresa, f.urbano),
+        comisionMatriz: buscarComision(matricesEn(f.fecha).comisiones, f.empresa, f.urbano, f.ruta),
         icaMatriz: buscarEnMatriz(matricesEn(f.fecha).retenciones, f.empresa)?.reteicaPorMil ?? null,
         // Cada uno desde su fecha (el % empresa desde noviembre de 2026; los despachos desde febrero de 2026).
         pctEmpresa: empresaDe(f) === "LOPEZ" && f.fecha >= parametrosRent.pctEmpresaDesde ? pctEmpresaLopez : 0,
@@ -746,13 +785,26 @@ export const rentabilidad = {
   /** Todas las filas de las dos matrices, con su vigencia (la historia de cada cliente). */
   async historialMatrices(): Promise<{ comisiones: FilaComision[]; retenciones: FilaRetencionCliente[] }> {
     const [[c], [rt]] = await Promise.all([
-      pool.query<RowDataPacket[]>("SELECT id, cliente, comision, tLopez, vigenteDesde, eliminado FROM rentabilidad_comisiones ORDER BY id"),
-      pool.query<RowDataPacket[]>("SELECT id, cliente, reteicaPorMil, ciudad, vigenteDesde, eliminado FROM rentabilidad_retenciones ORDER BY id"),
+      pool.query<RowDataPacket[]>("SELECT id, cliente, comision, tLopez, origen, destino, vigenteDesde, eliminado FROM rentabilidad_comisiones ORDER BY id"),
+      pool.query<RowDataPacket[]>("SELECT id, cliente, reteicaPorMil, ciudad, descuenta, vigenteDesde, eliminado FROM rentabilidad_retenciones ORDER BY id"),
     ]);
     const vigencia = (x: RowDataPacket): FilaVigente => ({ id: Number(x.id), vigenteDesde: dia(x.vigenteDesde) ?? null, eliminado: !!x.eliminado });
     return {
-      comisiones: c.map((x) => ({ ...vigencia(x), cliente: String(x.cliente), comision: Number(x.comision), tLopez: Number(x.tLopez) })),
-      retenciones: rt.map((x) => ({ ...vigencia(x), cliente: String(x.cliente), reteicaPorMil: Number(x.reteicaPorMil), ciudad: x.ciudad ?? null })),
+      comisiones: c.map((x) => ({
+        ...vigencia(x),
+        cliente: String(x.cliente),
+        comision: Number(x.comision),
+        tLopez: Number(x.tLopez),
+        origen: x.origen ?? null,
+        destino: x.destino ?? null,
+      })),
+      retenciones: rt.map((x) => ({
+        ...vigencia(x),
+        cliente: String(x.cliente),
+        reteicaPorMil: Number(x.reteicaPorMil),
+        ciudad: x.ciudad ?? null,
+        descuenta: x.descuenta === undefined || x.descuenta === null ? true : !!x.descuenta,
+      })),
     };
   },
 
@@ -760,8 +812,19 @@ export const rentabilidad = {
   async matrices(fecha = hoyColombia()): Promise<{ comisiones: ComisionCliente[]; retenciones: RetencionCliente[] }> {
     const h = await this.historialMatrices();
     return {
-      comisiones: vigentesEn(h.comisiones, claveComision, fecha).map((x) => ({ cliente: x.cliente, comision: x.comision, tLopez: x.tLopez })),
-      retenciones: vigentesEn(h.retenciones, claveRetencion, fecha).map((x) => ({ cliente: x.cliente, reteicaPorMil: x.reteicaPorMil, ciudad: x.ciudad })),
+      comisiones: vigentesEn(h.comisiones, claveComision, fecha).map((x) => ({
+        cliente: x.cliente,
+        comision: x.comision,
+        tLopez: x.tLopez,
+        origen: x.origen ?? null,
+        destino: x.destino ?? null,
+      })),
+      retenciones: vigentesEn(h.retenciones, claveRetencion, fecha).map((x) => ({
+        cliente: x.cliente,
+        reteicaPorMil: x.reteicaPorMil,
+        ciudad: x.ciudad,
+        descuenta: x.descuenta ?? true,
+      })),
     };
   },
 
@@ -795,12 +858,28 @@ export const rentabilidad = {
     const nuevasC: ComisionCliente[] | null = comisiones
       ? comisiones
           .filter((x) => texto(x.cliente))
-          .map((c) => ({ cliente: texto(c.cliente), comision: numero(c.comision, "comision"), tLopez: numero(c.tLopez, "T. Lopez") }))
+          .map((c) => {
+            const cliente = texto(c.cliente);
+            // Origen y destino solo para los clientes por ruta (Porcelatino).
+            const porRuta = CLIENTES_POR_RUTA.test(cliente);
+            return {
+              cliente,
+              comision: numero(c.comision, "comision"),
+              tLopez: numero(c.tLopez, "T. Lopez"),
+              origen: porRuta ? texto(c.origen).slice(0, 80) || null : null,
+              destino: porRuta ? texto(c.destino).slice(0, 80) || null : null,
+            };
+          })
       : null;
     const nuevasR: RetencionCliente[] | null = retenciones
       ? retenciones
           .filter((x) => texto(x.cliente))
-          .map((r) => ({ cliente: texto(r.cliente), reteicaPorMil: numero(r.reteicaPorMil, "ReteICA"), ciudad: texto(r.ciudad) || null }))
+          .map((r) => ({
+            cliente: texto(r.cliente),
+            reteicaPorMil: numero(r.reteicaPorMil, "ReteICA"),
+            ciudad: texto(r.ciudad) || null,
+            descuenta: r.descuenta !== false,
+          }))
       : null;
     const historial = await this.historialMatrices();
     const con = await pool.getConnection();
@@ -813,24 +892,31 @@ export const rentabilidad = {
           nuevasC,
           claveComision,
           claveComision,
-          (a, n) => a.comision === n.comision && a.tLopez === n.tLopez,
+          (a, n) =>
+            a.comision === n.comision && a.tLopez === n.tLopez && (a.origen ?? null) === (n.origen ?? null) && (a.destino ?? null) === (n.destino ?? null),
         );
         const quitados = actuales.filter((a) => quitar.includes(claveComision(a))).map((a) => ({ ...a, eliminado: true }));
         for (const c of [...guardar.map((g) => ({ ...g, eliminado: false })), ...quitados]) {
           // Un segundo cambio el mismo dia reemplaza al primero.
-          await con.query("DELETE FROM rentabilidad_comisiones WHERE cliente = ? AND vigenteDesde = ?", [c.cliente, desde]);
-          await con.query<ResultSetHeader>("INSERT INTO rentabilidad_comisiones (cliente, comision, tLopez, vigenteDesde, eliminado) VALUES (?, ?, ?, ?, ?)", [
-            c.cliente,
-            c.comision,
-            c.tLopez,
-            desde,
-            c.eliminado,
-          ]);
+          await con.query(
+            "DELETE FROM rentabilidad_comisiones WHERE cliente = ? AND COALESCE(origen, '') = ? AND COALESCE(destino, '') = ? AND vigenteDesde = ?",
+            [c.cliente, c.origen ?? "", c.destino ?? "", desde],
+          );
+          await con.query<ResultSetHeader>(
+            "INSERT INTO rentabilidad_comisiones (cliente, comision, tLopez, origen, destino, vigenteDesde, eliminado) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [c.cliente, c.comision, c.tLopez, c.origen ?? null, c.destino ?? null, desde, c.eliminado],
+          );
         }
       }
       if (nuevasR) {
         const actuales = vigentesEn(historial.retenciones, claveRetencion, desde);
-        const { guardar, quitar } = cambiosDeMatriz(actuales, nuevasR, claveRetencion, claveRetencion, (a, n) => a.reteicaPorMil === n.reteicaPorMil);
+        const { guardar, quitar } = cambiosDeMatriz(
+          actuales,
+          nuevasR,
+          claveRetencion,
+          claveRetencion,
+          (a, n) => a.reteicaPorMil === n.reteicaPorMil && (a.descuenta ?? true) === (n.descuenta ?? true),
+        );
         const quitados = actuales.filter((a) => quitar.includes(claveRetencion(a))).map((a) => ({ ...a, eliminado: true }));
         for (const rt of [...guardar.map((g) => ({ ...g, eliminado: false })), ...quitados]) {
           await con.query("DELETE FROM rentabilidad_retenciones WHERE cliente = ? AND COALESCE(ciudad, '') = ? AND vigenteDesde = ?", [
@@ -839,8 +925,8 @@ export const rentabilidad = {
             desde,
           ]);
           await con.query<ResultSetHeader>(
-            "INSERT INTO rentabilidad_retenciones (cliente, reteicaPorMil, ciudad, vigenteDesde, eliminado) VALUES (?, ?, ?, ?, ?)",
-            [rt.cliente, rt.reteicaPorMil, rt.ciudad, desde, rt.eliminado],
+            "INSERT INTO rentabilidad_retenciones (cliente, reteicaPorMil, ciudad, descuenta, vigenteDesde, eliminado) VALUES (?, ?, ?, ?, ?, ?)",
+            [rt.cliente, rt.reteicaPorMil, rt.ciudad, rt.descuenta === false ? 0 : 1, desde, rt.eliminado],
           );
         }
       }
