@@ -21,7 +21,6 @@
  */
 
 import { pagoProducido } from "./calculoNomina";
-import { DIA_CIERRE_REPARTO, mesDelReparto, periodoReparto } from "./calculoUtilidades";
 
 /**
  * Dia de cierre de las cuentas de los conductores: el "mes" de un conductor
@@ -29,10 +28,7 @@ import { DIA_CIERRE_REPARTO, mesDelReparto, periodoReparto } from "./calculoUtil
  * 26: noviembre = del 27 de octubre al 26 de noviembre). Asi los viajes de los
  * ultimos dias del mes no quedan por fuera de ninguna liquidacion.
  */
-export const DIA_CORTE = DIA_CIERRE_REPARTO;
-
-/** Cierres movidos a mano ({ "AAAA-MM": "AAAA-MM-DD" }, ver cierres.ts); vacio = todos el dia de cierre. */
-export type Cierres = ReadonlyMap<string, string>;
+export const DIA_CORTE = 26;
 
 /** El mes anterior ("AAAA-MM"). */
 const mesAnterior = (mes: string) => {
@@ -41,9 +37,8 @@ const mesAnterior = (mes: string) => {
 };
 
 /** Fechas del periodo de las cuentas de los conductores de un mes ("AAAA-MM"). */
-export function periodoConductores(mes: string, cierres: Cierres = new Map()): { desde: string; hasta: string } {
-  // El cierre general: el mismo de la rentabilidad y el reparto a socios.
-  return periodoReparto(mes, cierres);
+export function periodoConductores(mes: string): { desde: string; hasta: string } {
+  return { desde: `${mesAnterior(mes)}-${DIA_CORTE + 1}`, hasta: `${mes}-${DIA_CORTE}` };
 }
 
 /**
@@ -56,14 +51,16 @@ export function periodoConductores(mes: string, cierres: Cierres = new Map()): {
  * otra vez un viaje ya pagado el mes anterior, y los del 27 en adelante
  * entraban a la nomina de este mes y a la liquidacion del siguiente.
  */
-export function entraAlProducido(fecha: string, mesMovido: string | null, desde: string, hasta: string, mes: string, cierres: Cierres = new Map()): boolean {
+export function entraAlProducido(fecha: string, mesMovido: string | null, desde: string, hasta: string, mes: string): boolean {
   if (mesMovido) return mesMovido === mes;
-  return fecha >= desde && fecha <= hasta && mesConductores(fecha, cierres) === mes;
+  return fecha >= desde && fecha <= hasta && mesConductores(fecha) === mes;
 }
 
 /** El mes de las cuentas de los conductores al que pertenece un viaje (despues del cierre, el siguiente). */
-export function mesConductores(fecha: string, cierres: Cierres = new Map()): string {
-  return mesDelReparto(fecha.slice(0, 10), cierres);
+export function mesConductores(fecha: string): string {
+  const [a, m, d] = fecha.slice(0, 10).split("-").map(Number);
+  if (d <= DIA_CORTE) return fecha.slice(0, 7);
+  return m === 12 ? `${a + 1}-01` : `${a}-${String(m + 1).padStart(2, "0")}`;
 }
 
 /** El mes siguiente ("AAAA-MM"). */
@@ -78,8 +75,8 @@ const mesSiguiente = (mes: string) => {
  * se liquido el mes anterior (antes del corte del 27 al 26) o el que se quiere
  * pagar en el mes siguiente.
  */
-export function mesesDelViaje(fecha: string, cierres: Cierres = new Map()): { anterior: string; suyo: string; siguiente: string } {
-  const suyo = mesConductores(fecha, cierres);
+export function mesesDelViaje(fecha: string): { anterior: string; suyo: string; siguiente: string } {
+  const suyo = mesConductores(fecha);
   return { anterior: mesAnterior(suyo), suyo, siguiente: mesSiguiente(suyo) };
 }
 

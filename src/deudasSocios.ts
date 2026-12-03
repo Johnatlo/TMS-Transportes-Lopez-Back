@@ -94,8 +94,11 @@ function montoDe(v: unknown, campo: string): number {
   return aPesos(aCentavos(n));
 }
 
-import { cierresReparto } from "./cierres";
-export { cierresReparto };
+/** Fechas de cierre del reparto escritas a mano ({ "AAAA-MM": "AAAA-MM-DD" }). */
+export async function cierresReparto(): Promise<Map<string, string>> {
+  const [filas] = await pool.query<RowDataPacket[]>("SELECT mes, hasta FROM cortes_reparto");
+  return new Map(filas.map((f) => [String(f.mes), dia(f.hasta)!]));
+}
 
 /** Meses aprobados en Reparto a socios. */
 async function mesesAprobados(con: PoolConnection | typeof pool = pool): Promise<Set<string>> {

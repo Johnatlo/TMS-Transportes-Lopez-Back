@@ -51,7 +51,6 @@ import { finDeMes } from "./calculoUtilidades";
 import { conductorDelViaje, nombreNormal, reconocerConductor } from "./calculoNomina";
 import type { EmpleadoIdentidad } from "./calculoNomina";
 import { gastos } from "./gastos";
-import { cierresReparto } from "./cierres";
 import { mesesCerrados } from "./proteccion";
 import { viajesBloqueados } from "./proteccionMeses";
 import type { EmpresaVehiculo } from "./roles";
@@ -267,7 +266,6 @@ async function viajesEntre(desde: string, hasta: string, empresa: EmpresaVehicul
     empresa ? [desde, hasta, empresa] : [desde, hasta],
   );
   const fletes = await fletesConductor();
-  const cierres = await cierresReparto();
   // Los viajes sin tarifa en el Cuadro: la tarifa que se deduce para su flete conductor.
   const deducidas = await tarifasDeducidas(
     filas.filter((f) => !f.tarifaFleteId).map((f) => f.id),
@@ -362,8 +360,8 @@ async function viajesEntre(desde: string, hasta: string, empresa: EmpresaVehicul
       tarifaFleteId: f.tarifaFleteId ?? deducida?.id ?? null,
       tarifa: f.tarifa ?? deducida?.nombre ?? null,
       tarifaDeducida: !!deducida,
-      mesConductor: f.mesMovido ?? mesConductores(fecha, cierres),
-      mesMovido: f.mesMovido && f.mesMovido !== mesConductores(fecha, cierres) ? f.mesMovido : null,
+      mesConductor: f.mesMovido ?? mesConductores(fecha),
+      mesMovido: f.mesMovido && f.mesMovido !== mesConductores(fecha) ? f.mesMovido : null,
       notaMovido: f.mesMovido ? (f.notaMovido ?? null) : null,
       empleadoId: r.empleadoId,
       conductor: r.empleadoId ? (nombreEmpleado.get(r.empleadoId) ?? null) : null,
@@ -674,7 +672,7 @@ export const conductores = {
   async viajes(mes: unknown, empresa: EmpresaVehiculo | null, porCorte = true): Promise<ViajeConductor[]> {
     const m = mesDe(mes);
     if (!porCorte) return viajesEntre(`${m}-01`, finDeMes(m), empresa);
-    const p = periodoConductores(m, await cierresReparto());
+    const p = periodoConductores(m);
     // Los del periodo y los que se pasaron a este mes desde los vecinos; sin los que se pasaron a otro.
     const [[r]] = await pool.query<RowDataPacket[]>(
       "SELECT MIN(c.fecha) AS desde, MAX(c.fecha) AS hasta FROM viajes_mes_conductor vm JOIN cuadro_viajes c ON c.id = vm.cuadroViajeId WHERE vm.mes = ?",
@@ -693,7 +691,7 @@ export const conductores = {
    */
   async viajesCercanos(mes: unknown, empresa: EmpresaVehiculo | null): Promise<ViajeConductor[]> {
     const m = mesDe(mes);
-    const p = periodoConductores(m, await cierresReparto());
+    const p = periodoConductores(m);
     const correr = (f: string, dias: number) => new Date(Date.parse(f) + dias * 86_400_000).toISOString().slice(0, 10);
     const todos = await viajesEntre(correr(p.desde, -7), correr(p.hasta, 7), empresa);
     return todos.filter((v) => v.mesConductor !== m && (v.fecha < correr(p.desde, 0) || v.fecha > p.hasta || v.mesMovido !== null));
@@ -707,7 +705,7 @@ export const conductores = {
    */
   async moverDeMes(cuadroViajeId: number, d: Record<string, unknown>, usuarioId: number | null, empresa: EmpresaVehiculo | null): Promise<ViajeConductor> {
     const viaje = await viajeDeFlota(cuadroViajeId, empresa);
-    const meses = mesesDelViaje(viaje.fecha, await cierresReparto());
+    const meses = mesesDelViaje(viaje.fecha);
     const hasta = d.mes ? String(d.mes) : meses.suyo;
     if (![meses.anterior, meses.suyo, meses.siguiente].includes(hasta))
       throw new ErrorCuadro(`Este viaje solo puede contar en ${meses.anterior}, ${meses.suyo} o ${meses.siguiente}.`);
@@ -723,8 +721,6 @@ export const conductores = {
         "INSERT INTO viajes_mes_conductor (cuadroViajeId, mes, nota, creadoPorId) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE mes = VALUES(mes), nota = VALUES(nota), creadoPorId = VALUES(creadoPorId)",
         [cuadroViajeId, hasta, nota, usuarioId],
       );
-    // Su cuenta de viaje va con el viaje: el gasto pasa al periodo del mes al que se movio.
-    if (viaje.cuenta) await this.sincronizarGasto(cuadroViajeId, usuarioId);
     return viajeDeFlota(cuadroViajeId, empresa);
   },
 
@@ -801,9 +797,6 @@ export const conductores = {
     let gastoId: number | null = null;
     const enNomina = viaje.cuenta.rojoLiquidado ?? 0;
     const monto = c2(viaje.cuenta.total - enNomina);
-    // En la fecha del viaje; si se paso a otro mes, dentro del periodo de ese mes (asi cuenta en su rentabilidad).
-    const p = periodoConductores(viaje.mesConductor, await cierresReparto());
-    const causa = fecha < p.desde ? p.desde : fecha > p.hasta ? p.hasta : fecha;
     if (monto > 0 && viaje.vehiculoId) {
       const doc = viaje.remision ? `rem. ${viaje.remision}` : viaje.manifiesto ? `manif. ${viaje.manifiesto}` : `viaje ${viaje.cuadroViajeId}`;
       gastoId = await gastos.crear(
@@ -816,8 +809,8 @@ export const conductores = {
             (enNomina ? ` (lo recibido por el conductor; su rojo de ${Math.round(enNomina).toLocaleString("es-CO")} va en su nomina)` : ""),
           monto,
           forma: "UNICO",
-          fechaPago: causa,
-          causaDesde: causa,
+          fechaPago: fecha,
+          causaDesde: fecha,
           destinos: [{ tipo: "VEHICULO", id: viaje.vehiculoId, modo: "PARTE", valor: 1 }],
         },
         usuarioId,
@@ -879,7 +872,7 @@ export const conductores = {
     if (!c) return;
     if (empresa && c.empresa !== empresa && !c.visibleTodos) throw new ErrorCuadro("Ese viaje es de la otra empresa.");
     const [viaje] = (await viajesEntre(dia(c.fecha)!, dia(c.fecha)!, null)).filter((v) => v.cuadroViajeId === cuadroViajeId);
-    await exigirSinPagar(viaje?.empleadoId ?? null, viaje?.mesConductor ?? mesConductores(dia(c.fecha)!, await cierresReparto()), "la cuenta de este viaje");
+    await exigirSinPagar(viaje?.empleadoId ?? null, viaje?.mesConductor ?? mesConductores(dia(c.fecha)!), "la cuenta de este viaje");
     await gastos.borrarDeCuenta(c.id);
     await pool.query("DELETE FROM cuentas_viaje WHERE id = ?", [c.id]);
   },
@@ -1053,7 +1046,6 @@ export const conductores = {
   }> {
     const m = mesDe(mes);
     const viajes = await this.viajes(m, empresa);
-    const cierres = await cierresReparto();
     const { nomina } = await import("./nomina");
     // M&C: sus conductores y los que manejaron un vehiculo visible para todos en el mes (su nomina y prestamos completos).
     const nominaDelMes = (await nomina.nominas({})).find((n) => mesProducido(n) === m) ?? null;
@@ -1120,8 +1112,8 @@ export const conductores = {
               nominaId: linea && nominaDelMes ? nominaDelMes.id : null,
               provisional: !(linea && nominaDelMes),
               estado: linea && nominaDelMes ? nominaDelMes.estado : "PROVISIONAL",
-              desde: linea && nominaDelMes ? nominaDelMes.desde : periodoConductores(m, cierres).desde,
-              hasta: linea && nominaDelMes ? nominaDelMes.hasta : periodoConductores(m, cierres).hasta,
+              desde: linea && nominaDelMes ? nominaDelMes.desde : periodoConductores(m).desde,
+              hasta: linea && nominaDelMes ? nominaDelMes.hasta : periodoConductores(m).hasta,
               devengado: calculo.devengado,
               deducciones: c2(calculo.saludEmpleado + calculo.pensionEmpleado),
               neto: calculo.neto,
