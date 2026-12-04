@@ -3,7 +3,7 @@
  * puede cambiar hacia atras (las reglas, sin base de datos, en proteccionMeses.ts).
  *
  * - Cerrados en Gastos (periodos_cierre) o con el reparto de utilidades
- *   aprobado (repartos_utilidades): congelan las matrices de Rentabilidad
+ *   aprobado (repartos_utilidades, o el de algun carro: repartos_vehiculos): congelan las matrices de Rentabilidad
  *   (comisiones y ReteICA por cliente).
  * - La matriz de fletes conductor se protege por viaje (viajesBloqueados):
  *   mes cerrado, nomina aprobada o su conductor ya liquidado en ese mes.
@@ -18,7 +18,9 @@ import { primerDiaLibre } from "./proteccionMeses";
 
 /** Meses ("AAAA-MM") cerrados en Gastos o con el reparto de utilidades aprobado. */
 export async function mesesCerrados(): Promise<Set<string>> {
-  const [cierres] = await pool.query<RowDataPacket[]>("SELECT mes FROM periodos_cierre UNION SELECT mes FROM repartos_utilidades");
+  const [cierres] = await pool.query<RowDataPacket[]>(
+    "SELECT mes FROM periodos_cierre UNION SELECT mes FROM repartos_utilidades UNION SELECT mes FROM repartos_vehiculos",
+  );
   return new Set(cierres.map((c) => String(c.mes)));
 }
 

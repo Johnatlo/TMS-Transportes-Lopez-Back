@@ -1740,6 +1740,22 @@ export async function initSchema(): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
 
+  // Reparto aprobado carro por carro: lo que se repartio de cada vehiculo en el mes, la foto de su
+  // fondo y lo que le toco a cada socio de ese carro. Cuando todos los carros del mes estan
+  // aprobados se guarda tambien la foto del mes (repartos_utilidades).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS repartos_vehiculos (
+      mes CHAR(7) NOT NULL,
+      vehiculoId INT NOT NULL,
+      repartimos DECIMAL(15,2) NOT NULL,
+      fondo TEXT NOT NULL,
+      socios TEXT NOT NULL,
+      aprobadoPorId INT,
+      aprobadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (mes, vehiculoId)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
   // ---------- Empleados y nomina (ver src/nomina.ts) ----------
   await pool.query(`
     CREATE TABLE IF NOT EXISTS empleados (

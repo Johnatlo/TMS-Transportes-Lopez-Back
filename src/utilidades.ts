@@ -12,16 +12,19 @@
  *   dueno, ya calculados) de los vehiculos de la flota propia, por su fecha.
  * - Libro de gastos: lo que le toco a cada vehiculo, socio o a la empresa
  *   (gastos_reparto) en el mes, por fecha de causacion; los ingresos restan.
- * - Fondo de cada vehiculo: arranca en el mes de inicio de los gastos con su
- *   saldo inicial; cada mes suma la utilidad, resta lo que se le pago al dueno
+ * - Fondo de cada vehiculo: arranca en el mes de inicio (el primer periodo
+ *   completo desde la fecha de inicio de los gastos) con su saldo inicial;
+ *   cada mes suma la utilidad, resta lo que se le pago al dueno
  *   (los carros en sociedad de MAURICIO: solo las liquidaciones a duenos
  *   registradas a mano, por su fecha; los demas: los viajes pagados al dueno,
  *   por la fecha de pago) y lo que se reparte. La base
  *   (10.000.000 por defecto) no se reparte. Todo editable (fondos_vehiculo).
- * - Aprobar un mes: el mes debe estar cerrado en Gastos y el anterior
- *   aprobado (el saldo de cada fondo sale de ahi). Se guarda la foto
- *   (repartos_utilidades) con lo que se decidio repartir de cada vehiculo.
- *   Solo se anula el ultimo mes aprobado.
+ * - Aprobar: carro por carro (repartos_vehiculos) con lo que de verdad se le
+ *   repartio (puede ser 0); el mes debe estar cerrado en Gastos y ese carro
+ *   aprobado en el mes anterior. Un carro sin aprobar no repartio nada: todo
+ *   lo que tenia antes de repartir pasa al mes siguiente. Con todos los carros
+ *   aprobados se guarda tambien la foto del mes (repartos_utilidades). Solo se
+ *   anula el ultimo mes aprobado de cada carro.
  * - Empresa (estado de resultados, ver estadoEmpresa): la rentabilidad de los
  *   viajes de terceros + los reconocidos (de todos los carros) + T. Lopez
  *   cobrado en los viajes - los gastos que asume la empresa. El anticipo de
@@ -30,6 +33,8 @@
  * - Socios: los de la empresa y los externos. La cuenta de cada socio arranca
  *   en su saldo inicial, suma el neto de cada mes aprobado y resta los pagos
  *   (pagos_socios); lo que no le alcanza se acumula para el mes siguiente.
+ *   Solo cuenta lo de los carros aprobados (y sus gastos propios del mes, si
+ *   tiene algun carro aprobado en el).
  */
 import type { RowDataPacket } from "mysql2/promise";
 import { pool } from "./db";
@@ -45,6 +50,8 @@ import {
   cuentaSocio,
   estadoEmpresa,
   liquidadoPorVehiculo,
+  mesDelReparto,
+  mesInicioReparto,
   participacionPonderada,
   pasoDe,
   periodoReparto,
@@ -102,7 +109,7 @@ export interface UtilidadesMes {
   cerrado: boolean;
   /** Si esta aprobado: quien y cuando (y entonces los datos son la foto guardada). */
   aprobado: { por: string | null; en: string } | null;
-  /** Meses anteriores sin aprobar (el saldo anterior de los fondos no los incluye). */
+  /** Meses anteriores sin todos los carros aprobados (en los carros sin aprobar no se repartio nada). */
   pendientes: string[];
   gmfPorMil: number;
   vehiculos: Array<{
@@ -115,6 +122,8 @@ export interface UtilidadesMes {
     cascada: Cascada;
     detalleViajes: ViajeCascada[];
     fondo: FondoVehiculo | null;
+    /** Reparto de este carro aprobado en el mes: quien y cuando (su fondo es la foto de ese dia). */
+    aprobado?: { por: string | null; en: string } | null;
     /** La nomina cargada al vehiculo (paso 4) concepto por concepto: sueldo, %, rojo, aportes y prestaciones. */
     nomina?: NominaEnVehiculo[];
   }>;
@@ -210,11 +219,39 @@ const mesAnterior = (m: string) => {
 /** Fecha (Date o texto) a ISO. */
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v));
 
-/** Mes de inicio de los fondos (el de la fecha de inicio de los gastos) y el 4 x 1000. */
+/** El mes siguiente a "AAAA-MM". */
+const mesSiguiente = (m: string) => {
+  const [a, n] = m.split("-").map(Number);
+  return n === 12 ? `${a + 1}-01` : `${a}-${String(n + 1).padStart(2, "0")}`;
+};
+
+/** Lo aprobado de un carro en un mes. */
+interface AprobacionVehiculo {
+  repartimos: number;
+  fondo: FondoVehiculo;
+  por: string | null;
+  en: string;
+}
+
+/** Los carros aprobados de un mes (vehiculoId -> lo aprobado). */
+async function aprobadosDelMes(mes: string): Promise<Map<number, AprobacionVehiculo>> {
+  const [filas] = await pool.query<RowDataPacket[]>(
+    "SELECT r.vehiculoId, r.repartimos, r.fondo, r.aprobadoEn, u.nombre AS por FROM repartos_vehiculos r LEFT JOIN usuarios u ON u.id = r.aprobadoPorId WHERE r.mes = ?",
+    [mes],
+  );
+  return new Map(
+    filas.map((f) => [
+      f.vehiculoId as number,
+      { repartimos: Number(f.repartimos), fondo: json<FondoVehiculo>(f.fondo, null as unknown as FondoVehiculo), por: f.por ?? null, en: iso(f.aprobadoEn) },
+    ]),
+  );
+}
+
+/** Mes de inicio de los fondos (el primer periodo completo desde la fecha de inicio de los gastos) y el 4 x 1000. */
 async function parametros(): Promise<{ inicio: string; gmfPorMil: number }> {
   const [[p]] = await pool.query<RowDataPacket[]>("SELECT gastosDesde, gmfPorMil FROM parametros_empresa WHERE id = 1");
   return {
-    inicio: (dia(p?.gastosDesde) ?? "2026-10-01").slice(0, 7),
+    inicio: mesInicioReparto(dia(p?.gastosDesde) ?? "2026-10-01", await cierresReparto()),
     gmfPorMil: p?.gmfPorMil === undefined || p?.gmfPorMil === null ? 4 : Number(p.gmfPorMil),
   };
 }
@@ -346,7 +383,8 @@ export const utilidades = {
     const filasRent = await rentabilidad.listar();
     const resultado: MesTendencia[] = [];
     for (const mes of meses) {
-      const u = await this.mes(mes, vista, undefined, filasRent);
+      // Sin los fondos (la tendencia solo usa la utilidad): no recalcula los saldos de cada mes.
+      const u = await this.mes(mes, vista, undefined, filasRent, true);
       const carrosLopez = grupoCarros(u, "LOPEZ");
       const carrosMyc = grupoCarros(u, "MYC");
       const empresa = { ingresos: u.empresa.ingresos, costos: u.empresa.totalGastos, utilidad: u.empresa.utilidad };
@@ -355,8 +393,8 @@ export const utilidades = {
     return resultado;
   },
 
-  /** Cascada, fondo y reparto del mes, segun lo que ve el rol. Con `repartimos`, simula (aunque este aprobado). */
-  async mes(mesTexto: unknown, vista: VistaUtilidades, repartimos?: unknown, filasRent?: FilaRentabilidad[]): Promise<UtilidadesMes> {
+  /** Cascada, fondo y reparto del mes, segun lo que ve el rol. Con `repartimos`, simula (aunque este aprobado). sinSaldos: sin calcular el saldo de los fondos (la tendencia). */
+  async mes(mesTexto: unknown, vista: VistaUtilidades, repartimos?: unknown, filasRent?: FilaRentabilidad[], sinSaldos = false): Promise<UtilidadesMes> {
     const mes = mesDe(mesTexto);
     const [[aprob]] = await pool.query<RowDataPacket[]>(
       "SELECT r.datos, r.aprobadoEn, u.nombre AS por FROM repartos_utilidades r LEFT JOIN usuarios u ON u.id = r.aprobadoPorId WHERE r.mes = ?",
@@ -364,7 +402,9 @@ export const utilidades = {
     );
     const [[cierre]] = await pool.query<RowDataPacket[]>("SELECT 1 AS si FROM periodos_cierre WHERE mes = ?", [mes]);
     const datos: Omit<UtilidadesMes, "cerrado" | "aprobado"> =
-      aprob && repartimos === undefined ? json(aprob.datos, null)! : await this.calcular(mes, repartimosDe(repartimos), filasRent);
+      aprob && repartimos === undefined
+        ? json(aprob.datos, null)!
+        : await this.calcular(mes, repartimosDe(repartimos), filasRent, sinSaldos ? { saldos: new Map() } : {});
     // El periodo siempre al dia (los meses aprobados antes de esto no lo traen en su foto).
     const cierres = await cierresReparto();
     const resultado: UtilidadesMes = {
@@ -374,6 +414,12 @@ export const utilidades = {
       cerrado: !!cierre,
       aprobado: aprob ? { por: aprob.por ?? null, en: iso(aprob.aprobadoEn) } : null,
     };
+    // Cual carro esta aprobado (en la foto del mes completo tambien).
+    const aprobadosCarros = await aprobadosDelMes(mes);
+    resultado.vehiculos = resultado.vehiculos.map((v) => {
+      const a = aprobadosCarros.get(v.vehiculoId);
+      return { ...v, aprobado: a ? { por: a.por, en: a.en } : null };
+    });
     // La nomina de cada carro desglosada (tambien en los meses aprobados: sale de los mismos gastos).
     const nomina = await nominaDeVehiculos(resultado.vehiculos.map((v) => v.cascada));
     resultado.vehiculos = resultado.vehiculos.map((v) => ({ ...v, nomina: nomina.get(v.vehiculoId) ?? [] }));
@@ -409,8 +455,19 @@ export const utilidades = {
     return r;
   },
 
-  /** Calcula el mes con los datos actuales y lo que se reparte de cada vehiculo (lo que falte: el sugerido). */
-  async calcular(mes: string, repartimos: Map<number, number>, filasRentDadas?: FilaRentabilidad[]): Promise<Omit<UtilidadesMes, "cerrado" | "aprobado">> {
+  /**
+   * Calcula el mes con los datos actuales y lo que se reparte de cada vehiculo
+   * (lo que falte: el sugerido, o nada con sinRepartir). Los carros aprobados
+   * en el mes reparten lo aprobado y su fondo es la foto. `saldos`: el saldo
+   * con que arranca cada carro (si no, se calcula mes a mes desde el inicio).
+   */
+  async calcular(
+    mes: string,
+    repartimosDados: Map<number, number>,
+    filasRentDadas?: FilaRentabilidad[],
+    opciones: { saldos?: Map<number, number>; sinRepartir?: boolean } = {},
+  ): Promise<Omit<UtilidadesMes, "cerrado" | "aprobado">> {
+    const repartimos = new Map(repartimosDados);
     const { inicio, gmfPorMil } = await parametros();
     // El periodo del cierre (como las cuentas de los conductores), no el mes calendario.
     const cierres = await cierresReparto();
@@ -576,26 +633,23 @@ export const utilidades = {
       viajes,
       partidas,
     );
-    // Fondos: saldo anterior = saldo final del mes anterior aprobado (o el inicial en el mes de inicio).
+    // Fondos: el saldo anterior de cada carro es lo que le quedo el mes anterior: lo aprobado, o, si ese
+    // carro no se aprobo, todo lo que tenia antes de repartir (no se repartio nada).
     const config = new Map((await this.fondos()).map((f) => [f.vehiculoId, f]));
+    const saldos = opciones.saldos ?? (await this.saldosAl(mes, inicio, filasRent));
     const pendientes: string[] = [];
-    let anterior = null as FotoMes | null;
     if (mes > inicio) {
-      const [aprobados] = await pool.query<RowDataPacket[]>("SELECT mes, datos FROM repartos_utilidades WHERE mes >= ? AND mes < ? ORDER BY mes", [
-        inicio,
-        mes,
-      ]);
-      const hechos = new Set(aprobados.map((a) => String(a.mes)));
-      for (let m = mesAnterior(mes); m >= inicio; m = mesAnterior(m)) if (!hechos.has(m)) pendientes.unshift(m);
-      const ultimo = aprobados.at(-1);
-      anterior = ultimo ? json<FotoMes | null>(ultimo.datos, null) : null;
+      const [completos] = await pool.query<RowDataPacket[]>("SELECT mes FROM repartos_utilidades WHERE mes >= ? AND mes < ?", [inicio, mes]);
+      const hechos = new Set(completos.map((a) => String(a.mes)));
+      for (let m = inicio; m < mes; m = mesSiguiente(m)) if (!hechos.has(m)) pendientes.push(m);
     }
-    const fondosPrevios = (anterior?.vehiculos ?? []).map((v) => v.fondo).filter((f): f is FondoVehiculo => !!f);
+    // Los carros aprobados en el mes reparten lo aprobado.
+    const aprobadosMes = await aprobadosDelMes(mes);
+    for (const [id, a] of aprobadosMes) repartimos.set(id, a.repartimos);
     const fondos = new Map<number, { base: number; saldoAnterior: number }>();
     for (const v of flota) {
       const cfg = config.get(v.id);
-      const previo = fondosPrevios.find((f) => f.vehiculoId === v.id);
-      fondos.set(v.id, { base: cfg?.base ?? BASE_POR_DEFECTO, saldoAnterior: previo ? previo.saldoFinal : (cfg?.saldoInicial ?? 0) });
+      fondos.set(v.id, { base: cfg?.base ?? BASE_POR_DEFECTO, saldoAnterior: saldos.get(v.id) ?? cfg?.saldoInicial ?? 0 });
     }
     const participaciones = await this.participacionesTodas();
     const [socios] = await pool.query<RowDataPacket[]>("SELECT id, nombre, externo FROM socios");
@@ -610,7 +664,20 @@ export const utilidades = {
     }
     // Deudas de los socios: gastos aplazados (vuelven al fondo) y lo descontado de las deudas en este reparto (sale).
     const deudas = await deudasSocios.delMes(mes);
-    const reparto = repartoMes({ lista, fondos, liquidado, repartimos, participaciones, partidas, desde, hasta, receptor, gmfPorMil, deudas });
+    const reparto = repartoMes({
+      lista,
+      fondos,
+      liquidado,
+      repartimos,
+      participaciones,
+      partidas,
+      desde,
+      hasta,
+      receptor,
+      gmfPorMil,
+      deudas,
+      sinRepartir: opciones.sinRepartir,
+    });
     const gastosEmpresa = partidas.filter((p) => p.paso === "EMPRESA");
     const totalGastosEmpresa = c2(gastosEmpresa.reduce((t, p) => t + p.monto, 0));
     const conFondo = mes >= inicio;
@@ -630,7 +697,8 @@ export const utilidades = {
         participaciones: participacionPonderada(participaciones, v.id, desde, hasta).map((p) => ({ ...p, socio: nombre.get(p.socioId) ?? "?" })),
         cascada: lista[i],
         detalleViajes: viajes.filter((x) => x.vehiculoId === v.id),
-        fondo: conFondo ? reparto.fondos[i] : null,
+        // Aprobado: la foto de su fondo.
+        fondo: conFondo ? (aprobadosMes.get(v.id)?.fondo ?? reparto.fondos[i]) : null,
       })),
       socios: conFondo
         ? reparto.socios
@@ -652,31 +720,125 @@ export const utilidades = {
   },
 
   /**
-   * Aprueba el mes con lo que se decidio repartir de cada vehiculo: guarda la
-   * foto. El mes debe estar cerrado en Gastos, ser desde el inicio y tener el
-   * anterior aprobado.
+   * Saldo con que arranca cada carro en `mes`: desde el saldo inicial, mes a
+   * mes. Un carro aprobado deja su saldo final aprobado; uno sin aprobar no
+   * repartio nada (pasa todo lo que tenia antes de repartir).
    */
-  async aprobar(mesTexto: unknown, repartimos: unknown, usuarioId: number | null): Promise<void> {
-    const mes = mesDe(mesTexto);
-    const { inicio } = await parametros();
-    if (mes < inicio) throw new ErrorCuadro(`Los repartos empiezan en ${inicio} (la fecha de inicio de los gastos).`);
-    const [[cierre]] = await pool.query<RowDataPacket[]>("SELECT 1 AS si FROM periodos_cierre WHERE mes = ?", [mes]);
-    if (!cierre) throw new ErrorCuadro(`Primero cierra el mes ${mes} en Gastos (Mas > Cierre de meses): asi sus gastos ya no cambian.`);
-    const datos = await this.calcular(mes, repartimosDe(repartimos));
-    if (datos.pendientes.length) throw new ErrorCuadro(`Primero aprueba ${datos.pendientes.join(", ")}: el saldo de los fondos sale del mes anterior.`);
-    if (datos.sinParticipacion.length) throw new ErrorCuadro(`Falta la participacion de ${datos.sinParticipacion.join(", ")}: registrala en Participaciones.`);
-    await pool.query("REPLACE INTO repartos_utilidades (mes, datos, aprobadoPorId) VALUES (?, ?, ?)", [mes, JSON.stringify(datos), usuarioId]);
+  async saldosAl(mes: string, inicio: string, filasRent?: FilaRentabilidad[]): Promise<Map<number, number>> {
+    let saldos = new Map((await this.fondos()).map((f) => [f.vehiculoId, f.saldoInicial]));
+    if (mes <= inicio) return saldos;
+    const filas = filasRent ?? (await rentabilidad.listar());
+    for (let m = inicio; m < mes; m = mesSiguiente(m)) {
+      const siguientes = new Map(saldos);
+      // Mes completo aprobado (o de antes de aprobar por carro): su foto.
+      const [[foto]] = await pool.query<RowDataPacket[]>("SELECT datos FROM repartos_utilidades WHERE mes = ?", [m]);
+      const deFoto = foto ? (json<FotoMes | null>(foto.datos, null)?.vehiculos ?? []) : null;
+      if (deFoto) {
+        for (const v of deFoto) if (v.fondo) siguientes.set(v.fondo.vehiculoId, v.fondo.saldoFinal);
+      } else {
+        const datos = await this.calcular(m, new Map(), filas, { saldos, sinRepartir: true });
+        for (const v of datos.vehiculos) if (v.fondo) siguientes.set(v.vehiculoId, v.fondo.saldoFinal);
+      }
+      saldos = siguientes;
+    }
+    return saldos;
   },
 
-  /** Anula la aprobacion del ultimo mes aprobado (los siguientes dependen de el). */
-  async anular(mesTexto: unknown): Promise<void> {
+  /** Revisa que un mes se pueda aprobar: desde el inicio y cerrado en Gastos. */
+  async exigirAprobable(mes: string): Promise<void> {
+    const { inicio } = await parametros();
+    if (mes < inicio) throw new ErrorCuadro(`Los repartos empiezan en ${inicio} (el primer periodo desde la fecha de inicio de los gastos).`);
+    const [[cierre]] = await pool.query<RowDataPacket[]>("SELECT 1 AS si FROM periodos_cierre WHERE mes = ?", [mes]);
+    if (!cierre) throw new ErrorCuadro(`Primero cierra el mes ${mes} en Gastos (Mas > Cierre de meses): asi sus gastos ya no cambian.`);
+  },
+
+  /** Guarda la aprobacion de unos carros del mes con lo que reparte cada uno (y la foto del mes si ya estan todos). */
+  async guardarAprobados(mes: string, ids: number[], repartimos: Map<number, number>, usuarioId: number | null): Promise<void> {
+    const { inicio } = await parametros();
+    const datos = await this.calcular(mes, repartimos);
+    const ya = await aprobadosDelMes(mes);
+    // Cada carro debe estar aprobado el mes anterior: su saldo sale de ahi.
+    if (mes > inicio) {
+      const anterior = mesAnterior(mes);
+      const [[completo]] = await pool.query<RowDataPacket[]>("SELECT 1 AS si FROM repartos_utilidades WHERE mes = ?", [anterior]);
+      const previos = await aprobadosDelMes(anterior);
+      const faltan = completo ? [] : ids.filter((id) => !previos.has(id));
+      if (faltan.length) {
+        const placas = faltan.map((id) => datos.vehiculos.find((v) => v.vehiculoId === id)?.placa ?? "?");
+        throw new ErrorCuadro(`Primero aprueba ${placas.join(", ")} en ${anterior}: su saldo sale de ese mes (si no se repartio nada, apruebalo con 0).`);
+      }
+    }
+    const filas = [];
+    for (const id of ids) {
+      if (ya.has(id)) continue;
+      const v = datos.vehiculos.find((x) => x.vehiculoId === id);
+      if (!v?.fondo) throw new ErrorCuadro("Ese vehiculo no tiene fondo en el mes.");
+      if (datos.sinParticipacion.includes(v.placa)) throw new ErrorCuadro(`Falta la participacion de ${v.placa}: registrala en Participaciones.`);
+      // Lo que le toco a cada socio de este carro (con el 4 x 1000 de su parte).
+      const socios = datos.socios.flatMap((s) =>
+        s.porVehiculo
+          .filter((p) => p.vehiculoId === id)
+          .map((p) => ({ socioId: s.socioId, ...p, gmf: Math.round((Math.max(0, p.repartido) * datos.gmfPorMil) / 1000) })),
+      );
+      filas.push([mes, id, v.fondo.repartimos.toFixed(2), JSON.stringify(v.fondo), JSON.stringify(socios), usuarioId]);
+    }
+    if (filas.length) await pool.query("INSERT INTO repartos_vehiculos (mes, vehiculoId, repartimos, fondo, socios, aprobadoPorId) VALUES ?", [filas]);
+    // Todos los carros aprobados: la foto del mes completo.
+    const aprobados = await aprobadosDelMes(mes);
+    if (datos.vehiculos.every((v) => !v.fondo || aprobados.has(v.vehiculoId))) {
+      const completo = await this.calcular(mes, new Map());
+      await pool.query("REPLACE INTO repartos_utilidades (mes, datos, aprobadoPorId) VALUES (?, ?, ?)", [mes, JSON.stringify(completo), usuarioId]);
+    }
+  },
+
+  /** Aprueba el reparto de un carro en el mes con lo que de verdad se le repartio (puede ser 0). */
+  async aprobarVehiculo(mesTexto: unknown, vehiculoId: number, monto: unknown, usuarioId: number | null): Promise<void> {
     const mes = mesDe(mesTexto);
-    const [[despues]] = await pool.query<RowDataPacket[]>("SELECT MIN(mes) AS mes FROM repartos_utilidades WHERE mes > ?", [mes]);
-    if (despues?.mes) throw new ErrorCuadro(`Primero anula ${despues.mes}: su fondo sale de este mes.`);
+    await this.exigirAprobable(mes);
+    if ((await aprobadosDelMes(mes)).has(vehiculoId)) throw new ErrorCuadro("Ese vehiculo ya esta aprobado en el mes.");
+    const repartimos = repartimosDe({ [vehiculoId]: monto ?? 0 });
+    await this.guardarAprobados(mes, [vehiculoId], repartimos, usuarioId);
+  },
+
+  /** Anula la aprobacion de un carro (solo su ultimo mes aprobado: los siguientes salen de el). */
+  async anularVehiculo(mesTexto: unknown, vehiculoId: number): Promise<void> {
+    const mes = mesDe(mesTexto);
+    const [[despues]] = await pool.query<RowDataPacket[]>("SELECT MIN(mes) AS mes FROM repartos_vehiculos WHERE vehiculoId = ? AND mes > ?", [vehiculoId, mes]);
+    if (despues?.mes) throw new ErrorCuadro(`Primero anula ${despues.mes} de este vehiculo: su fondo sale de este mes.`);
+    await pool.query("DELETE FROM repartos_vehiculos WHERE mes = ? AND vehiculoId = ?", [mes, vehiculoId]);
     await pool.query("DELETE FROM repartos_utilidades WHERE mes = ?", [mes]);
   },
 
-  /** Meses con reparto aprobado. */
+  /** Aprueba todos los carros que falten del mes con lo que se reparte de cada uno (lo que no venga: el sugerido). */
+  async aprobar(mesTexto: unknown, repartimos: unknown, usuarioId: number | null): Promise<void> {
+    const mes = mesDe(mesTexto);
+    await this.exigirAprobable(mes);
+    const montos = repartimosDe(repartimos);
+    const datos = await this.calcular(mes, montos);
+    const ya = await aprobadosDelMes(mes);
+    const faltan = datos.vehiculos.filter((v) => v.fondo && !ya.has(v.vehiculoId));
+    for (const v of faltan) if (!montos.has(v.vehiculoId)) montos.set(v.vehiculoId, v.fondo!.repartimos);
+    await this.guardarAprobados(
+      mes,
+      faltan.map((v) => v.vehiculoId),
+      montos,
+      usuarioId,
+    );
+  },
+
+  /** Anula la aprobacion de todo el mes (si ningun carro esta aprobado en un mes posterior). */
+  async anular(mesTexto: unknown): Promise<void> {
+    const mes = mesDe(mesTexto);
+    const [[despues]] = await pool.query<RowDataPacket[]>(
+      "SELECT MIN(mes) AS mes FROM (SELECT mes FROM repartos_utilidades WHERE mes > ? UNION SELECT mes FROM repartos_vehiculos WHERE mes > ?) x",
+      [mes, mes],
+    );
+    if (despues?.mes) throw new ErrorCuadro(`Primero anula ${despues.mes}: su fondo sale de este mes.`);
+    await pool.query("DELETE FROM repartos_vehiculos WHERE mes = ?", [mes]);
+    await pool.query("DELETE FROM repartos_utilidades WHERE mes = ?", [mes]);
+  },
+
+  /** Meses con el reparto aprobado completo (todos los carros). */
   async aprobados(): Promise<string[]> {
     const [filas] = await pool.query<RowDataPacket[]>("SELECT mes FROM repartos_utilidades ORDER BY mes");
     return filas.map((f) => String(f.mes));
@@ -850,15 +1012,46 @@ export const utilidades = {
   async cuentas(): Promise<CuentaSocio[]> {
     const socios = await this.socios();
     const [repartos] = await pool.query<RowDataPacket[]>("SELECT mes, datos FROM repartos_utilidades ORDER BY mes");
+    // Lo aprobado carro por carro: cada socio con su parte de cada carro.
+    const [porCarro] = await pool.query<RowDataPacket[]>("SELECT mes, socios FROM repartos_vehiculos ORDER BY mes");
+    type ParteCarro = RepartoSocio["porVehiculo"][number] & { socioId: number; gmf: number };
+    const partesMes = new Map<string, ParteCarro[]>();
+    for (const r of porCarro) partesMes.set(String(r.mes), [...(partesMes.get(String(r.mes)) ?? []), ...json<ParteCarro[]>(r.socios, [])]);
+    // Gastos propios de cada socio por mes del reparto (cuentan en los meses con algun carro suyo aprobado).
+    const cierres = await cierresReparto();
+    const [propios] = await pool.query<RowDataPacket[]>(
+      `SELECT r.socioId, r.fecha, SUM(CASE WHEN g.tipo = 'INGRESO' THEN -r.monto ELSE r.monto END) AS monto
+         FROM gastos_reparto r JOIN gastos g ON g.id = r.gastoId
+        WHERE g.anulado = 0 AND r.socioId IS NOT NULL GROUP BY r.socioId, r.fecha`,
+    );
+    const gastosDe = new Map<string, number>();
+    for (const p of propios) {
+      const k = `${p.socioId}|${mesDelReparto(dia(p.fecha)!, cierres)}`;
+      gastosDe.set(k, c2((gastosDe.get(k) ?? 0) + Number(p.monto)));
+    }
     const [pagos] = await pool.query<RowDataPacket[]>(
       "SELECT p.id, p.socioId, p.fecha, p.monto, p.nota, p.soporteUrl, u.nombre AS registradoPor FROM pagos_socios p LEFT JOIN usuarios u ON u.id = p.creadoPorId ORDER BY p.fecha, p.id",
     );
     const fotos = repartos.map((r) => ({ mes: String(r.mes), socios: json<{ socios?: RepartoSocio[] } | null>(r.datos, null)?.socios ?? [] }));
     return socios.map((s) => {
-      const detalle = new Map<string, RepartoSocio>();
+      const detalle = new Map<string, Pick<RepartoSocio, "repartido" | "gmf" | "liquidado" | "recibido" | "totalGastosPropios" | "neto">>();
+      // Meses aprobados antes de aprobar por carro: la foto del mes.
       for (const f of fotos) {
+        if (partesMes.has(f.mes)) continue;
         const suyo = f.socios.find((x) => x.socioId === s.id);
         if (suyo) detalle.set(f.mes, suyo);
+      }
+      // Carro por carro: lo suyo de los carros aprobados y sus gastos propios del mes.
+      for (const [mes, partes] of partesMes) {
+        const suyas = partes.filter((p) => p.socioId === s.id);
+        if (!suyas.length) continue;
+        const sumar = (f: (p: ParteCarro) => number) => c2(suyas.reduce((t, p) => t + f(p), 0));
+        const repartido = sumar((p) => p.repartido);
+        const gmf = sumar((p) => p.gmf);
+        const liquidado = sumar((p) => p.liquidado);
+        const recibido = sumar((p) => p.recibido);
+        const totalGastosPropios = gastosDe.get(`${s.id}|${mes}`) ?? 0;
+        detalle.set(mes, { repartido, gmf, liquidado, recibido, totalGastosPropios, neto: c2(repartido - gmf + liquidado - recibido - totalGastosPropios) });
       }
       const suyos = pagos
         .filter((p) => p.socioId === s.id)

@@ -1,5 +1,15 @@
 import { describe, expect, test } from "vitest";
-import { cascadas, cuentaSocio, estadoEmpresa, finDeMes, participacionesEn, participacionPonderada, pasoDe, repartoMes } from "./calculoUtilidades";
+import {
+  cascadas,
+  cuentaSocio,
+  estadoEmpresa,
+  finDeMes,
+  mesInicioReparto,
+  participacionesEn,
+  participacionPonderada,
+  pasoDe,
+  repartoMes,
+} from "./calculoUtilidades";
 import type { Participacion, PartidaGasto, ViajeCascada } from "./calculoUtilidades";
 
 const SZX880 = 1;
@@ -119,6 +129,10 @@ describe("fondo por vehiculo (hoja de la SWK-973)", () => {
     });
   });
 
+  test("mes sin aprobar (sinRepartir): no se reparte nada y todo pasa al mes siguiente", () => {
+    expect(repartoMes(base({ sinRepartir: true })).fondos[0]).toMatchObject({ sugerido: 8_392_295, repartimos: 0, saldoFinal: 18_392_295.16 });
+  });
+
   test("sin decir cuanto, se sugiere el disponible; con saldo negativo (motor Cummins) no se sugiere nada", () => {
     expect(repartoMes(base()).fondos[0]).toMatchObject({ repartimos: 8_392_295, saldoFinal: 10_000_000.16 });
     const abril = repartoMes(base({ lista: [cascada(SWK973, -41_994_983.46)], fondos: new Map([[SWK973, { base: 10_000_000, saldoAnterior: 12_097_282 }]]) }));
@@ -219,5 +233,19 @@ describe("estado de resultados de la empresa", () => {
     expect(e.utilidad).toBe(1_600_000);
     expect(e.anticipoRenta).toEqual({ asumido: 63_000, descontadoSocios: 200_000, total: 263_000 });
     expect(e.despuesDeAnticipo).toBe(1_537_000);
+  });
+});
+
+describe("mes de inicio del reparto", () => {
+  test("los gastos desde el 27/07 con julio cerrando el 30/07: arranca en agosto (julio no queda completo)", () => {
+    const cierres = new Map([
+      ["2026-07", "2026-07-30"],
+      ["2026-08", "2026-08-30"],
+    ]);
+    expect(mesInicioReparto("2026-07-27", cierres)).toBe("2026-08");
+  });
+  test("si los gastos empiezan el primer dia de un periodo, arranca en ese mes", () => {
+    expect(mesInicioReparto("2026-07-31", new Map([["2026-07", "2026-07-30"]]))).toBe("2026-08");
+    expect(mesInicioReparto("2026-10-01", new Map([["2026-09", "2026-09-30"]]))).toBe("2026-10");
   });
 });

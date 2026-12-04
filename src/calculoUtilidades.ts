@@ -274,7 +274,7 @@ export interface RepartoSocio {
 /**
  * El fondo de cada vehiculo y el reparto por socio del mes. `repartimos`
  * trae lo que se decidio repartir de cada vehiculo; si falta uno, se usa el
- * sugerido. Los vehiculos que reparten o liquidan algo sin participacion que
+ * sugerido (o nada, con sinRepartir). Los vehiculos que reparten o liquidan algo sin participacion que
  * sume 100 % quedan en `sinParticipacion`.
  */
 export function repartoMes(e: {
@@ -292,6 +292,8 @@ export function repartoMes(e: {
   gmfPorMil: number;
   /** Deudas de los socios: aplazados (vuelven al fondo) y descuentos (salen) de cada vehiculo en el mes. */
   deudas?: Map<number, { aplazado: number; descontado: number }>;
+  /** Los vehiculos sin monto en `repartimos` no reparten nada (meses sin aprobar: todo pasa al siguiente). */
+  sinRepartir?: boolean;
 }): { fondos: FondoVehiculo[]; socios: RepartoSocio[]; sinParticipacion: number[] } {
   const socios = new Map<number, RepartoSocio>();
   const de = (socioId: number) => {
@@ -312,7 +314,7 @@ export function repartoMes(e: {
     const antesDeRepartir = c2(f.saldoAnterior + c.utilidad - liquidado + aplazado - descontado);
     const disponible = c2(antesDeRepartir - f.base);
     const sugerido = Math.max(0, Math.floor(disponible));
-    const repartimos = c2(e.repartimos.get(c.vehiculoId) ?? sugerido);
+    const repartimos = c2(e.repartimos.get(c.vehiculoId) ?? (e.sinRepartir ? 0 : sugerido));
     return {
       vehiculoId: c.vehiculoId,
       base: f.base,
@@ -431,6 +433,17 @@ export const cierreDe = (mes: string, cierres: ReadonlyMap<string, string>) => c
 /** Periodo del reparto de un mes: del dia siguiente al cierre del mes anterior hasta el cierre de este. */
 export function periodoReparto(mes: string, cierres: ReadonlyMap<string, string> = new Map()): { desde: string; hasta: string } {
   return { desde: diaSiguiente(cierreDe(mesVecino(mes, -1), cierres)), hasta: cierreDe(mes, cierres) };
+}
+
+/**
+ * Mes en que arranca el reparto: el primero cuyo periodo empieza en la fecha de
+ * inicio de los gastos o despues (si los gastos empiezan a mitad de un periodo,
+ * ese periodo queda por fuera: con inicio el 27/07 y julio cerrando el 30/07,
+ * el reparto arranca en agosto).
+ */
+export function mesInicioReparto(gastosDesde: string, cierres: ReadonlyMap<string, string> = new Map()): string {
+  const mes = mesDelReparto(gastosDesde, cierres);
+  return periodoReparto(mes, cierres).desde < gastosDesde ? mesVecino(mes, 1) : mes;
 }
 
 /** El mes del reparto al que pertenece una fecha (despues del cierre, el siguiente). */

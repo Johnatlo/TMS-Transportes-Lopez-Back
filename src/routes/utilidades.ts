@@ -215,6 +215,24 @@ utilidadesRouter.post("/:mes/aprobar", async (req, res) => {
   });
 });
 
+/** POST /api/utilidades/:mes/vehiculos/:id/aprobar: aprueba el reparto de un carro ({ repartimos: monto }). Solo total. */
+utilidadesRouter.post("/:mes/vehiculos/:id(\\d+)/aprobar", async (req, res) => {
+  await responder(res, async () => {
+    exigirTotal(req);
+    await utilidades.aprobarVehiculo(req.params.mes, Number(req.params.id), req.body?.repartimos ?? 0, req.usuario?.id ?? null);
+    return utilidades.mes(req.params.mes, await vistaDe(req));
+  });
+});
+
+/** DELETE /api/utilidades/:mes/vehiculos/:id/aprobar: anula la aprobacion de un carro (su ultimo mes aprobado). Solo total. */
+utilidadesRouter.delete("/:mes/vehiculos/:id(\\d+)/aprobar", async (req, res) => {
+  await responder(res, async () => {
+    exigirTotal(req);
+    await utilidades.anularVehiculo(req.params.mes, Number(req.params.id));
+    return utilidades.mes(req.params.mes, await vistaDe(req));
+  });
+});
+
 /** DELETE /api/utilidades/:mes/aprobar: anula la aprobacion (solo el ultimo mes aprobado). Solo total. */
 utilidadesRouter.delete("/:mes/aprobar", async (req, res) => {
   await responder(res, async () => {

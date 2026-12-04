@@ -86,6 +86,7 @@ export const TABLAS_BITACORA: Record<string, { nombre: string; restaurable?: boo
   fondos_vehiculo: { nombre: "Fondo del vehiculo" },
   pagos_socios: { nombre: "Pago a socio", restaurable: true, describe: ["fecha", "monto"] },
   repartos_utilidades: { nombre: "Reparto aprobado", describe: ["mes"] },
+  repartos_vehiculos: { nombre: "Reparto aprobado de un vehiculo", describe: ["mes", "repartimos"] },
   usuarios: { nombre: "Usuario", describe: ["nombre", "email", "rol"] },
   vehiculos: { nombre: "Vehiculo", describe: ["placa"] },
   documentos_empresa: { nombre: "Documento de la empresa", restaurable: true, describe: ["empresa", "nombre"] },
@@ -96,6 +97,8 @@ const OCULTA = /clave|password|contrasena|hash|token|secreto/i;
 /** Columnas muy grandes que no se guardan (fotos completas de un mes). */
 const PESADAS = new Set([
   "repartos_utilidades.datos",
+  "repartos_vehiculos.fondo",
+  "repartos_vehiculos.socios",
   "liquidaciones_conductor.detalle",
   "nomina_lineas.detalleProducido",
   "liquidaciones_duenos.filas",

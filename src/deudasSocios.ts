@@ -27,7 +27,7 @@ import { dia, ErrorCuadro, hoyColombia } from "./cuadro";
 import { dividirAbono, dividirDeuda, movimientosDelMes } from "./calculoDeudas";
 import type { ParteVehiculo, RepartoDeuda } from "./calculoDeudas";
 import { aCentavos, aPesos } from "./prorrateo";
-import { mesDelReparto, participacionesEn, periodoReparto } from "./calculoUtilidades";
+import { mesDelReparto, mesInicioReparto, participacionesEn, periodoReparto } from "./calculoUtilidades";
 import type { Participacion } from "./calculoUtilidades";
 import type { EmpresaVehiculo } from "./roles";
 
@@ -100,16 +100,16 @@ export async function cierresReparto(): Promise<Map<string, string>> {
   return new Map(filas.map((f) => [String(f.mes), dia(f.hasta)!]));
 }
 
-/** Meses aprobados en Reparto a socios. */
+/** Meses aprobados en Reparto a socios (completos o con algun carro aprobado). */
 async function mesesAprobados(con: PoolConnection | typeof pool = pool): Promise<Set<string>> {
-  const [filas] = await con.query<RowDataPacket[]>("SELECT mes FROM repartos_utilidades");
+  const [filas] = await con.query<RowDataPacket[]>("SELECT mes FROM repartos_utilidades UNION SELECT mes FROM repartos_vehiculos");
   return new Set(filas.map((f) => String(f.mes)));
 }
 
-/** Mes en que arrancan los fondos (el de la fecha desde la que se registran gastos). */
+/** Mes en que arrancan los fondos (el primer periodo completo desde la fecha de inicio de los gastos). */
 async function mesInicio(): Promise<string> {
   const [[p]] = await pool.query<RowDataPacket[]>("SELECT gastosDesde FROM parametros_empresa WHERE id = 1");
-  return (dia(p?.gastosDesde) ?? "2026-08-01").slice(0, 7);
+  return mesInicioReparto(dia(p?.gastosDesde) ?? "2026-08-01", await cierresReparto());
 }
 
 /** Un mes que mueve los fondos: desde el inicio y sin aprobar. */

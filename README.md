@@ -559,7 +559,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1373 funciones, componentes, métodos y rutas en 87 archivos._
+_1383 funciones, componentes, métodos y rutas en 87 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -569,7 +569,7 @@ _1373 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/calculoConductores.ts`](#srccalculoconductorests) (23)
 - [`src/calculoDeudas.ts`](#srccalculodeudasts) (3)
 - [`src/calculoNomina.ts`](#srccalculonominats) (18)
-- [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (16)
+- [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (17)
 - [`src/cifrado.ts`](#srccifradots) (4)
 - [`src/clientesCobro.ts`](#srcclientescobrots) (3)
 - [`src/conductores.ts`](#srcconductorests) (44)
@@ -633,7 +633,7 @@ _1373 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
 - [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (30)
 - [`src/routes/usuarios.ts`](#srcroutesusuariosts) (5)
-- [`src/routes/utilidades.ts`](#srcroutesutilidadests) (25)
+- [`src/routes/utilidades.ts`](#srcroutesutilidadests) (27)
 - [`src/scripts/borrar-viaje.ts`](#srcscriptsborrarviajets) (6)
 - [`src/scripts/cargar-datos.ts`](#srcscriptscargardatosts) (3)
 - [`src/scripts/crear-usuario.ts`](#srcscriptscrearusuariots) (1)
@@ -646,7 +646,7 @@ _1373 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/seguimiento.ts`](#srcseguimientots) (51)
 - [`src/tarifasFlete.ts`](#srctarifasfletets) (16)
 - [`src/terceros.ts`](#srctercerosts) (13)
-- [`src/utilidades.ts`](#srcutilidadests) (35)
+- [`src/utilidades.ts`](#srcutilidadests) (42)
 - [`src/vigencias.ts`](#srcvigenciasts) (3)
 
 ### `src/accesos.ts`
@@ -1495,7 +1495,7 @@ _1373 funciones, componentes, métodos y rutas en 87 archivos._
 - **`repartoMes(e)`** · _función_
   El fondo de cada vehiculo y el reparto por socio del mes. `repartimos`
   trae lo que se decidio repartir de cada vehiculo; si falta uno, se usa el
-  sugerido. Los vehiculos que reparten o liquidan algo sin participacion que
+  sugerido (o nada, con sinRepartir). Los vehiculos que reparten o liquidan algo sin participacion que
   sume 100 % quedan en `sinParticipacion`.
 
 - **`cuentaSocio(saldoInicial, netos, pagos)`** · _función_
@@ -1519,6 +1519,12 @@ _1373 funciones, componentes, métodos y rutas en 87 archivos._
 
 - **`periodoReparto(mes, cierres)`** · _función_
   Periodo del reparto de un mes: del dia siguiente al cierre del mes anterior hasta el cierre de este.
+
+- **`mesInicioReparto(gastosDesde, cierres)`** · _función_
+  Mes en que arranca el reparto: el primero cuyo periodo empieza en la fecha de
+  inicio de los gastos o despues (si los gastos empiezan a mitad de un periodo,
+  ese periodo queda por fuera: con inicio el 27/07 y julio cerrando el 30/07,
+  el reparto arranca en agosto).
 
 - **`mesDelReparto(fecha, cierres)`** · _función_
   El mes del reparto al que pertenece una fecha (despues del cierre, el siguiente).
@@ -2469,10 +2475,10 @@ _1373 funciones, componentes, métodos y rutas en 87 archivos._
   Fechas de cierre del reparto escritas a mano ({ "AAAA-MM": "AAAA-MM-DD" }).
 
 - **`mesesAprobados(con)`** · _función_
-  Meses aprobados en Reparto a socios.
+  Meses aprobados en Reparto a socios (completos o con algun carro aprobado).
 
 - **`mesInicio()`** · _función_
-  Mes en que arrancan los fondos (el de la fecha desde la que se registran gastos).
+  Mes en que arrancan los fondos (el primer periodo completo desde la fecha de inicio de los gastos).
 
 - **`exigirMesAbierto(mes, que)`** · _función_
   Un mes que mueve los fondos: desde el inicio y sin aprobar.
@@ -3202,9 +3208,10 @@ _1373 funciones, componentes, métodos y rutas en 87 archivos._
     habia pagado no se registra.
 
   - **`liquidacionDuenos.anular(id)`** · _método_
-    Anula la ultima liquidacion de su grupo y devuelve sus viajes a sin pagar
-    (solo los que siguen con esa fecha). Las anteriores no: de ellas sale el
-    saldo pendiente que arrastra la siguiente.
+    Anula la ultima liquidacion de sus carros (no hay una posterior del grupo
+    con alguno de sus carros: se liquida carro por carro) y devuelve sus viajes
+    a sin pagar (solo los que siguen con esa fecha). Las anteriores no: de ellas
+    sale el saldo pendiente que arrastra la siguiente.
 
 ### `src/nomina.ts`
 
@@ -3599,7 +3606,7 @@ _1373 funciones, componentes, métodos y rutas en 87 archivos._
 > puede cambiar hacia atras (las reglas, sin base de datos, en proteccionMeses.ts).
 >
 > - Cerrados en Gastos (periodos_cierre) o con el reparto de utilidades
->   aprobado (repartos_utilidades): congelan las matrices de Rentabilidad
+>   aprobado (repartos_utilidades, o el de algun carro: repartos_vehiculos): congelan las matrices de Rentabilidad
 >   (comisiones y ReteICA por cliente).
 > - La matriz de fletes conductor se protege por viaje (viajesBloqueados):
 >   mes cerrado, nomina aprobada o su conductor ya liquidado en ese mes.
@@ -6751,6 +6758,12 @@ _1373 funciones, componentes, métodos y rutas en 87 archivos._
 - **`POST /:mes/aprobar`** · _ruta HTTP_
   POST /api/utilidades/:mes/aprobar: guarda la foto con lo que se reparte ({ repartimos }). Solo total.
 
+- **`POST /:mes/vehiculos/:id(\d+)/aprobar`** · _ruta HTTP_
+  POST /api/utilidades/:mes/vehiculos/:id/aprobar: aprueba el reparto de un carro ({ repartimos: monto }). Solo total.
+
+- **`DELETE /:mes/vehiculos/:id(\d+)/aprobar`** · _ruta HTTP_
+  DELETE /api/utilidades/:mes/vehiculos/:id/aprobar: anula la aprobacion de un carro (su ultimo mes aprobado). Solo total.
+
 - **`DELETE /:mes/aprobar`** · _ruta HTTP_
   DELETE /api/utilidades/:mes/aprobar: anula la aprobacion (solo el ultimo mes aprobado). Solo total.
 
@@ -7432,16 +7445,19 @@ _1373 funciones, componentes, métodos y rutas en 87 archivos._
 >   dueno, ya calculados) de los vehiculos de la flota propia, por su fecha.
 > - Libro de gastos: lo que le toco a cada vehiculo, socio o a la empresa
 >   (gastos_reparto) en el mes, por fecha de causacion; los ingresos restan.
-> - Fondo de cada vehiculo: arranca en el mes de inicio de los gastos con su
->   saldo inicial; cada mes suma la utilidad, resta lo que se le pago al dueno
+> - Fondo de cada vehiculo: arranca en el mes de inicio (el primer periodo
+>   completo desde la fecha de inicio de los gastos) con su saldo inicial;
+>   cada mes suma la utilidad, resta lo que se le pago al dueno
 >   (los carros en sociedad de MAURICIO: solo las liquidaciones a duenos
 >   registradas a mano, por su fecha; los demas: los viajes pagados al dueno,
 >   por la fecha de pago) y lo que se reparte. La base
 >   (10.000.000 por defecto) no se reparte. Todo editable (fondos_vehiculo).
-> - Aprobar un mes: el mes debe estar cerrado en Gastos y el anterior
->   aprobado (el saldo de cada fondo sale de ahi). Se guarda la foto
->   (repartos_utilidades) con lo que se decidio repartir de cada vehiculo.
->   Solo se anula el ultimo mes aprobado.
+> - Aprobar: carro por carro (repartos_vehiculos) con lo que de verdad se le
+>   repartio (puede ser 0); el mes debe estar cerrado en Gastos y ese carro
+>   aprobado en el mes anterior. Un carro sin aprobar no repartio nada: todo
+>   lo que tenia antes de repartir pasa al mes siguiente. Con todos los carros
+>   aprobados se guarda tambien la foto del mes (repartos_utilidades). Solo se
+>   anula el ultimo mes aprobado de cada carro.
 > - Empresa (estado de resultados, ver estadoEmpresa): la rentabilidad de los
 >   viajes de terceros + los reconocidos (de todos los carros) + T. Lopez
 >   cobrado en los viajes - los gastos que asume la empresa. El anticipo de
@@ -7450,6 +7466,8 @@ _1373 funciones, componentes, métodos y rutas en 87 archivos._
 > - Socios: los de la empresa y los externos. La cuenta de cada socio arranca
 >   en su saldo inicial, suma el neto de cada mes aprobado y resta los pagos
 >   (pagos_socios); lo que no le alcanza se acumula para el mes siguiente.
+>   Solo cuenta lo de los carros aprobados (y sus gastos propios del mes, si
+>   tiene algun carro aprobado en el).
 
 - **`placaClave(p)`** · _función_
   Normaliza una placa ("SZX-880" -> "SZX880").
@@ -7472,8 +7490,14 @@ _1373 funciones, componentes, métodos y rutas en 87 archivos._
 - **`iso(v)`** · _función_
   Fecha (Date o texto) a ISO.
 
+- **`mesSiguiente(m)`** · _función_
+  El mes siguiente a "AAAA-MM".
+
+- **`aprobadosDelMes(mes)`** · _función_
+  Los carros aprobados de un mes (vehiculoId -> lo aprobado).
+
 - **`parametros()`** · _función_
-  Mes de inicio de los fondos (el de la fecha de inicio de los gastos) y el 4 x 1000.
+  Mes de inicio de los fondos (el primer periodo completo desde la fecha de inicio de los gastos) y el 4 x 1000.
 
 - **`repartimosDe(x)`** · _función_
   Lo que se decidio repartir de cada vehiculo ({ vehiculoId: monto }), validado.
@@ -7502,25 +7526,43 @@ _1373 funciones, componentes, métodos y rutas en 87 archivos._
     los carros de cada empresa y la empresa, y el total. Los meses aprobados
     son su foto; los demas se calculan (los viajes, una sola vez).
 
-  - **`utilidades.mes(mesTexto, vista, repartimos, filasRent)`** · _método_
-    Cascada, fondo y reparto del mes, segun lo que ve el rol. Con `repartimos`, simula (aunque este aprobado).
+  - **`utilidades.mes(mesTexto, vista, repartimos, filasRent, sinSaldos)`** · _método_
+    Cascada, fondo y reparto del mes, segun lo que ve el rol. Con `repartimos`, simula (aunque este aprobado). sinSaldos: sin calcular el saldo de los fondos (la tendencia).
 
   - **`utilidades.recortar(u, vista)`** · _método_
     Quita lo que el rol no ve: el reparto (administrativas), los terceros y la empresa, o los carros que no son suyos (M&C).
 
-  - **`utilidades.calcular(mes, repartimos, filasRentDadas)`** · _método_
-    Calcula el mes con los datos actuales y lo que se reparte de cada vehiculo (lo que falte: el sugerido).
+  - **`utilidades.calcular(mes, repartimosDados, filasRentDadas, opciones)`** · _método_
+    Calcula el mes con los datos actuales y lo que se reparte de cada vehiculo
+    (lo que falte: el sugerido, o nada con sinRepartir). Los carros aprobados
+    en el mes reparten lo aprobado y su fondo es la foto. `saldos`: el saldo
+    con que arranca cada carro (si no, se calcula mes a mes desde el inicio).
+
+  - **`utilidades.saldosAl(mes, inicio, filasRent)`** · _método_
+    Saldo con que arranca cada carro en `mes`: desde el saldo inicial, mes a
+    mes. Un carro aprobado deja su saldo final aprobado; uno sin aprobar no
+    repartio nada (pasa todo lo que tenia antes de repartir).
+
+  - **`utilidades.exigirAprobable(mes)`** · _método_
+    Revisa que un mes se pueda aprobar: desde el inicio y cerrado en Gastos.
+
+  - **`utilidades.guardarAprobados(mes, ids, repartimos, usuarioId)`** · _método_
+    Guarda la aprobacion de unos carros del mes con lo que reparte cada uno (y la foto del mes si ya estan todos).
+
+  - **`utilidades.aprobarVehiculo(mesTexto, vehiculoId, monto, usuarioId)`** · _método_
+    Aprueba el reparto de un carro en el mes con lo que de verdad se le repartio (puede ser 0).
+
+  - **`utilidades.anularVehiculo(mesTexto, vehiculoId)`** · _método_
+    Anula la aprobacion de un carro (solo su ultimo mes aprobado: los siguientes salen de el).
 
   - **`utilidades.aprobar(mesTexto, repartimos, usuarioId)`** · _método_
-    Aprueba el mes con lo que se decidio repartir de cada vehiculo: guarda la
-    foto. El mes debe estar cerrado en Gastos, ser desde el inicio y tener el
-    anterior aprobado.
+    Aprueba todos los carros que falten del mes con lo que se reparte de cada uno (lo que no venga: el sugerido).
 
   - **`utilidades.anular(mesTexto)`** · _método_
-    Anula la aprobacion del ultimo mes aprobado (los siguientes dependen de el).
+    Anula la aprobacion de todo el mes (si ningun carro esta aprobado en un mes posterior).
 
   - **`utilidades.aprobados()`** · _método_
-    Meses con reparto aprobado.
+    Meses con el reparto aprobado completo (todos los carros).
 
   - **`utilidades.fijarCierre(mesTexto, hastaTexto)`** · _método_
     Cambia el dia de cierre del reparto de un mes ({ hasta: "AAAA-MM-DD" }, o

@@ -214,16 +214,19 @@ export const liquidacionDuenos = {
   },
 
   /**
-   * Anula la ultima liquidacion de su grupo y devuelve sus viajes a sin pagar
-   * (solo los que siguen con esa fecha). Las anteriores no: de ellas sale el
-   * saldo pendiente que arrastra la siguiente.
+   * Anula la ultima liquidacion de sus carros (no hay una posterior del grupo
+   * con alguno de sus carros: se liquida carro por carro) y devuelve sus viajes
+   * a sin pagar (solo los que siguen con esa fecha). Las anteriores no: de ellas
+   * sale el saldo pendiente que arrastra la siguiente.
    */
   async anular(id: number): Promise<void> {
     const [filas] = await pool.query<RowDataPacket[]>("SELECT * FROM liquidaciones_duenos WHERE id = ?", [id]);
     if (!filas[0]) throw new ErrorCuadro("Esa liquidacion no existe.");
     const l = aLiquidacion(filas[0]);
-    const [[ultima]] = await pool.query<RowDataPacket[]>("SELECT MAX(id) AS id FROM liquidaciones_duenos WHERE grupo = ?", [l.grupo]);
-    if (Number(ultima.id) !== id) throw new ErrorCuadro("Solo se puede anular la ultima liquidacion del grupo.");
+    const placas = new Set(l.filas.map((f) => f.placa));
+    const [posteriores] = await pool.query<RowDataPacket[]>("SELECT * FROM liquidaciones_duenos WHERE grupo = ? AND id > ?", [l.grupo, id]);
+    if (posteriores.map(aLiquidacion).some((p) => p.filas.some((f) => placas.has(f.placa))))
+      throw new ErrorCuadro("Solo se puede anular la ultima liquidacion de esos carros: hay una posterior con alguno de ellos.");
     const con = await pool.getConnection();
     try {
       await con.beginTransaction();
