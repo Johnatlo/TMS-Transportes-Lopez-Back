@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   calcularLinea,
+  pesosPorEmpresa,
   validarUpcs,
   CONCEPTOS_GASTO,
   diasPeriodo,
@@ -425,5 +426,50 @@ describe("sueldo del mes escrito a mano", () => {
     expect(otro.baseSalarial).toBe(P2026.smmlv + normal.variable);
     expect(otro.aportesAsumidos).toBe(0);
     expect(otro.neto).toBe(Math.round((otro.devengado - otro.saludEmpleado - otro.pensionEmpleado) * 100) / 100);
+  });
+});
+
+describe("pesosPorEmpresa (conductor que maneja un carro de la otra empresa)", () => {
+  const empresas = new Map([
+    [45, "LOPEZ"],
+    [88, "MYC"],
+    [90, "MYC"],
+  ]);
+  test("el carro ajeno paga solo lo que gano en el; lo demas, los de su empresa por dias", () => {
+    // Ferney (M&C): gano 1.363.590 en la SZX-880 (Lopez); costo total 5.658.868; 18 dias en la SOR-429.
+    const p = pesosPorEmpresa(
+      5658868,
+      new Map([
+        [45, 1363590],
+        [88, 1305410],
+      ]),
+      new Map([
+        [45, 12],
+        [88, 18],
+      ]),
+      empresas,
+      "MYC",
+    )!;
+    expect(p.get(45)! * 5658868).toBeCloseTo(1363590, 2);
+    expect(p.get(88)! * 5658868).toBeCloseTo(5658868 - 1363590, 2);
+  });
+  test("lo fijo entre sus carros por dias", () => {
+    const p = pesosPorEmpresa(
+      1000,
+      new Map([[45, 100]]),
+      new Map([
+        [88, 10],
+        [90, 30],
+      ]),
+      empresas,
+      "MYC",
+    )!;
+    expect(p.get(45)).toBeCloseTo(0.1);
+    expect(p.get(88)).toBeCloseTo(0.225);
+    expect(p.get(90)).toBeCloseTo(0.675);
+  });
+  test("no aplica sin carros de otra empresa o sin dias en los suyos", () => {
+    expect(pesosPorEmpresa(1000, new Map([[88, 100]]), new Map([[88, 30]]), empresas, "MYC")).toBeNull();
+    expect(pesosPorEmpresa(1000, new Map([[45, 100]]), new Map([[45, 30]]), empresas, "MYC")).toBeNull();
   });
 });

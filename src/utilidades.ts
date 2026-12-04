@@ -163,6 +163,8 @@ export interface ConfigFondo {
   base: number;
   saldoInicial: number;
   nota: string | null;
+  /** Mes desde el que se lleva su cuenta en el reparto (null: desde el inicio); antes no acumula nada y su saldo inicial arranca ese mes. */
+  desde: string | null;
 }
 
 /** Un socio: de la empresa o externo (solo esta en una sociedad). */
@@ -646,6 +648,12 @@ export const utilidades = {
     // Los carros aprobados en el mes reparten lo aprobado.
     const aprobadosMes = await aprobadosDelMes(mes);
     for (const [id, a] of aprobadosMes) repartimos.set(id, a.repartimos);
+    // Carros cuya cuenta empieza despues (Cuentas desde): no acumulan ni reparten antes de ese mes.
+    const activo = (id: number) => {
+      const d = config.get(id)?.desde;
+      return !d || mes >= d;
+    };
+    for (const v of flota) if (!activo(v.id)) repartimos.set(v.id, 0);
     const fondos = new Map<number, { base: number; saldoAnterior: number }>();
     for (const v of flota) {
       const cfg = config.get(v.id);
@@ -665,9 +673,9 @@ export const utilidades = {
     // Deudas de los socios: gastos aplazados (vuelven al fondo) y lo descontado de las deudas en este reparto (sale).
     const deudas = await deudasSocios.delMes(mes);
     const reparto = repartoMes({
-      lista,
+      lista: lista.map((c) => (activo(c.vehiculoId) ? c : { ...c, utilidad: 0 })),
       fondos,
-      liquidado,
+      liquidado: new Map([...liquidado].filter(([id]) => activo(id))),
       repartimos,
       participaciones,
       partidas,
@@ -698,14 +706,14 @@ export const utilidades = {
         cascada: lista[i],
         detalleViajes: viajes.filter((x) => x.vehiculoId === v.id),
         // Aprobado: la foto de su fondo.
-        fondo: conFondo ? (aprobadosMes.get(v.id)?.fondo ?? reparto.fondos[i]) : null,
+        fondo: conFondo && activo(v.id) ? (aprobadosMes.get(v.id)?.fondo ?? reparto.fondos[i]) : null,
       })),
       socios: conFondo
         ? reparto.socios
             .map((s) => ({ ...s, nombre: nombre.get(s.socioId) ?? "?", externo: externo.get(s.socioId) ?? false }))
             .sort((a, b) => a.nombre.localeCompare(b.nombre))
         : [],
-      sinParticipacion: conFondo ? reparto.sinParticipacion.map((id) => flota.find((v) => v.id === id)?.placa ?? "?") : [],
+      sinParticipacion: conFondo ? reparto.sinParticipacion.filter(activo).map((id) => flota.find((v) => v.id === id)?.placa ?? "?") : [],
       deudasPendientes: conFondo ? await deudasSocios.pendientesPorSocio() : [],
       empresa: armarEmpresa({
         detalleTerceros,
@@ -762,7 +770,9 @@ export const utilidades = {
       const anterior = mesAnterior(mes);
       const [[completo]] = await pool.query<RowDataPacket[]>("SELECT 1 AS si FROM repartos_utilidades WHERE mes = ?", [anterior]);
       const previos = await aprobadosDelMes(anterior);
-      const faltan = completo ? [] : ids.filter((id) => !previos.has(id));
+      // Un carro cuya cuenta empieza este mes no necesita el anterior.
+      const desdeDe = new Map((await this.fondos()).map((f) => [f.vehiculoId, f.desde]));
+      const faltan = completo ? [] : ids.filter((id) => !previos.has(id) && !((desdeDe.get(id) ?? "") >= mes));
       if (faltan.length) {
         const placas = faltan.map((id) => datos.vehiculos.find((v) => v.vehiculoId === id)?.placa ?? "?");
         throw new ErrorCuadro(`Primero aprueba ${placas.join(", ")} en ${anterior}: su saldo sale de ese mes (si no se repartio nada, apruebalo con 0).`);
@@ -873,7 +883,7 @@ export const utilidades = {
   /** Configuracion del fondo de cada vehiculo de la flota propia (base y saldo inicial). */
   async fondos(): Promise<ConfigFondo[]> {
     const [filas] = await pool.query<RowDataPacket[]>(
-      `SELECT v.id, v.placa, v.empresa, f.base, f.saldoInicial, f.nota FROM vehiculos v LEFT JOIN fondos_vehiculo f ON f.vehiculoId = v.id
+      `SELECT v.id, v.placa, v.empresa, f.base, f.saldoInicial, f.nota, f.desdeMes FROM vehiculos v LEFT JOIN fondos_vehiculo f ON f.vehiculoId = v.id
         WHERE v.eliminado = 0 AND v.empresa IS NOT NULL ORDER BY v.empresa, v.placa`,
     );
     return filas.map((f) => ({
@@ -883,10 +893,11 @@ export const utilidades = {
       base: f.base === null || f.base === undefined ? BASE_POR_DEFECTO : Number(f.base),
       saldoInicial: f.saldoInicial === null || f.saldoInicial === undefined ? 0 : Number(f.saldoInicial),
       nota: f.nota ?? null,
+      desde: f.desdeMes ?? null,
     }));
   },
 
-  /** Cambia la base y el saldo inicial del fondo de un vehiculo ({ base, saldoInicial, nota? }). */
+  /** Cambia la base, el saldo inicial y el mes desde el que se lleva la cuenta del fondo de un vehiculo ({ base, saldoInicial, nota?, desde? }). */
   async guardarFondo(vehiculoId: number, d: Record<string, unknown>): Promise<void> {
     const base = Number(d.base);
     if (!Number.isFinite(base) || base < 0) throw new ErrorCuadro("La base debe ser un valor de cero o mas.");
@@ -896,14 +907,23 @@ export const utilidades = {
     const [[actual]] = await pool.query<RowDataPacket[]>("SELECT saldoInicial FROM fondos_vehiculo WHERE vehiculoId = ?", [vehiculoId]);
     if (aprob.n > 0 && Number(actual?.saldoInicial ?? 0) !== saldoInicial)
       throw new ErrorCuadro("Ya hay meses aprobados: el saldo inicial no se cambia (anula las aprobaciones primero).");
+    const desde = d.desde ? String(d.desde).slice(0, 7) : null;
+    if (desde && !/^\d{4}-\d{2}$/.test(desde)) throw new ErrorCuadro("Revisa el mes desde el que se lleva la cuenta.");
+    if (desde) {
+      const [[antes]] = await pool.query<RowDataPacket[]>("SELECT MIN(mes) AS mes FROM repartos_vehiculos WHERE vehiculoId = ? AND mes < ?", [
+        vehiculoId,
+        desde,
+      ]);
+      if (antes?.mes) throw new ErrorCuadro(`Ese carro ya tiene reparto aprobado en ${antes.mes}: anulalo antes de mover su inicio.`);
+    }
     const nota =
       String(d.nota ?? "")
         .trim()
         .slice(0, 300) || null;
     await pool.query(
-      `INSERT INTO fondos_vehiculo (vehiculoId, base, saldoInicial, nota) VALUES (?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE base = VALUES(base), saldoInicial = VALUES(saldoInicial), nota = VALUES(nota)`,
-      [vehiculoId, base.toFixed(2), saldoInicial.toFixed(2), nota],
+      `INSERT INTO fondos_vehiculo (vehiculoId, base, saldoInicial, nota, desdeMes) VALUES (?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE base = VALUES(base), saldoInicial = VALUES(saldoInicial), nota = VALUES(nota), desdeMes = VALUES(desdeMes)`,
+      [vehiculoId, base.toFixed(2), saldoInicial.toFixed(2), nota, desde],
     );
   },
 

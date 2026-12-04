@@ -49,8 +49,8 @@ import {
 } from "./calculoConductores";
 import type { Concepto, FleteConductor, TipoFleteConductor, GastosCuenta, LiquidacionConductor, NominaConductor } from "./calculoConductores";
 import { finDeMes } from "./calculoUtilidades";
-import { conductorDelViaje, nombreNormal, reconocerConductor } from "./calculoNomina";
-import type { EmpleadoIdentidad } from "./calculoNomina";
+import { conductorDelViaje, diasPorVehiculo, nombreNormal, reconocerConductor } from "./calculoNomina";
+import type { CalculoLinea, EmpleadoIdentidad } from "./calculoNomina";
 import { gastos } from "./gastos";
 import { mesesCerrados } from "./proteccion";
 import { viajesBloqueados } from "./proteccionMeses";
@@ -248,13 +248,29 @@ export interface LiquidacionMesConductor extends LiquidacionConductor {
   parcial?: { liquidadas: number; de: number } | null;
 }
 
+/** Lo fijo de la nomina del conductor (no depende de los viajes): se reparte entre sus carros por dias. */
+export interface FijosNomina {
+  basico: number;
+  auxilio: number;
+  salud: number;
+  pension: number;
+  /** Lo demas del neto (ajustes): neto - variable - viaticos - basico - auxilio + salud + pension. */
+  otros: number;
+}
+
 /** La liquidacion de un conductor en uno de sus carros del mes. */
 export interface ParteLiquidacion extends Omit<LiquidacionMesConductor, "partes" | "prestamosEn" | "parcial"> {
   vehiculoId: number;
   placa: string;
-  /** Su parte de la nomina del conductor (% del reparto de su costo). */
+  /** Dias que tuvo el carro en el periodo y su % del total de dias: asi se reparte lo fijo. */
+  dias: number;
   porcentaje: number;
+  /** Los viajes que se liquidan: los del carro con cuenta de viaje. */
   viajesIds: number[];
+  /** Lo fijo del mes que le toca al carro (basico, auxilio, salud, pension y otros ajustes de la nomina). */
+  fijos: FijosNomina;
+  /** Carro de la otra empresa: solo paga los viajes que el conductor hizo en el. */
+  otraEmpresa?: boolean;
 }
 
 /**
@@ -1113,6 +1129,8 @@ export const conductores = {
       [m],
     );
     const conductores: LiquidacionMesConductor[] = [];
+    // Los carros de cada empleado con fechas (para los dias de cada carro), si hacen falta.
+    let asignaciones: Map<number, Array<{ vehiculoId: number; desde: string; hasta: string | null }>> | null = null;
     for (const e of empleados) {
       const suyos = viajes.filter((v) => v.empleadoId === e.id);
       const linea = nominaDelMes?.lineas.find((l) => l.empleadoId === e.id) ?? null;
@@ -1194,15 +1212,14 @@ export const conductores = {
         })),
         pagada: pagada ? { fechaPago: dia(pagada.fechaPago)!, total: Number(pagada.total) } : null,
       };
-      // Varios carros en el mes: su liquidacion por carro (el reparto de su costo como en la nomina).
+      // Varios carros en el mes: su liquidacion por carro (cada carro sus viajes; lo fijo por dias).
       const filasCarro = pagadas.filter((p) => p.empleadoId === e.id && Number(p.vehiculoId));
-      if (fila.nomina) {
-        const carrosViajes = new Set(suyos.map((v) => v.vehiculoId).filter((x): x is number => !!x));
-        let reparto: Array<{ vehiculoId: number; porcentaje: number }> = linea?.reparto ?? [];
-        if (!linea && (carrosViajes.size > 1 || filasCarro.length))
-          reparto =
-            (await nomina.costoLiquidacion(e.id, m, { producido: liq.producido, integro: liq.integro }, suyos, nominaDelMes).catch(() => null))?.reparto ?? [];
-        const partes = await partesDe(fila, suyos, reparto, filasCarro);
+      if (fila.nomina && calculo) {
+        asignaciones ??= new Map((await nomina.empleados()).map((x) => [x.id, x.vehiculos]));
+        const desde = nominaDelMes?.desde ?? `${m}-01`;
+        const hasta = nominaDelMes?.hasta ?? new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10);
+        const dias = diasPorVehiculo(asignaciones.get(e.id) ?? [], desde, hasta);
+        const partes = await partesDe(fila, calculo, suyos, dias, filasCarro);
         if (partes) {
           const liquidadas = partes.filter((p) => p.pagada);
           fila.partes = partes;
@@ -1280,14 +1297,16 @@ export const conductores = {
       const ultima = sinPagar.length === 1;
       const carros = l.partes!.map((p) => p.vehiculoId);
       viajesLiq = suyos.filter((v) => parte!.viajesIds.includes(v.cuadroViajeId));
-      // Lo que falta del costo de su nomina, partido como la nomina entre los carros sin liquidar.
-      const restante = Math.max(0, c2(costo.general - hechas.reduce((s, h) => s + (h.generalVehiculo ?? 0), 0)));
-      general = costo.yaEnGastos
-        ? 0
-        : partirValor(
-            restante,
-            sinPagar.map((p) => p.porcentaje),
-          )[sinPagar.indexOf(parte)];
+      // Su costo: lo que gano en sus viajes (% y viaticos) + lo fijo de la nomina (basico, aportes y
+      // prestaciones) por los dias que tuvo el carro; lo fijo que falta se parte entre los sin liquidar.
+      const fijoCosto = Math.max(0, c2(costo.general - costo.calculo.variable - costo.calculo.viaticos));
+      const restante = Math.max(0, c2(fijoCosto - hechas.reduce((s, h) => s + ((h as { fijoVehiculo?: number }).fijoVehiculo ?? 0), 0)));
+      const fijoVehiculo = partirValor(
+        restante,
+        sinPagar.map((p) => p.porcentaje),
+      )[sinPagar.indexOf(parte)];
+      general = costo.yaEnGastos ? 0 : c2(parte.salarial + parte.viaticos + fijoVehiculo);
+      extra.fijoVehiculo = fijoVehiculo;
       // La UPC adicional va con el carro al que se carga (la de otro carro, con el de mayor parte; en el ultimo, la que falte).
       const cargadas = new Set(hechas.flatMap((h) => h.upcsCedulas ?? []));
       upcs = costo.upcs.filter(
@@ -1302,6 +1321,7 @@ export const conductores = {
         totalAPagar: c2((parte.totalAPagar ?? 0) - (conPrestamos ? l.prestamos : 0)),
       };
       extra = {
+        ...extra,
         generalVehiculo: general,
         fraccion: costo.general > 0 ? general / costo.general : 0,
         upcsCedulas: upcs.map((u) => u.cedula),
@@ -1371,6 +1391,8 @@ export const conductores = {
       await pool.query("DELETE FROM liquidaciones_conductor WHERE id = ?", [liquidacionConductorId]);
       throw exc;
     }
+    // El gasto provisional de su nomina queda solo con lo que falta.
+    await nomina.sincronizarBorradores(usuarioId).catch((exc) => console.error(`Provisionales de nomina: ${(exc as Error).message}`));
   },
 
   /**
@@ -1394,6 +1416,28 @@ export const conductores = {
     await gastos.borrarDeLiquidacion(liq.id);
     await this.devolverRojo(liq.id, null);
     await pool.query("DELETE FROM liquidaciones_conductor WHERE id = ?", [liq.id]);
+    await nomina.sincronizarBorradores(null).catch((exc) => console.error(`Provisionales de nomina: ${(exc as Error).message}`));
+  },
+
+  /**
+   * El costo de los conductores va completo al mes de sus viajes
+   * (causacionConductores): pone asi las fechas de los gastos de las
+   * liquidaciones que quedaron causados por los dias del periodo de nomina. Los
+   * de meses cerrados se dejan como estan.
+   */
+  async recausarLiquidaciones(): Promise<void> {
+    const { causacionConductores } = await import("./nomina");
+    const [gs] = await pool.query<RowDataPacket[]>(
+      "SELECT g.id, l.mes FROM gastos g JOIN liquidaciones_conductor l ON l.id = g.liquidacionConductorId WHERE g.anulado = 0",
+    );
+    for (const g of gs) {
+      try {
+        const causa = await causacionConductores(String(g.mes));
+        if (await gastos.recausar(Number(g.id), causa.causaDesde, causa.causaHasta)) console.log(`Gasto ${g.id} (liquidacion de ${g.mes}) causado en su mes`);
+      } catch (exc) {
+        console.warn(`No se pudo pasar el gasto ${g.id} a su mes:`, (exc as Error).message);
+      }
+    }
   },
 
   /**
@@ -1493,18 +1537,20 @@ export const conductores = {
 
 /**
  * La liquidacion por carro de un conductor que manejo varios en el mes (null
- * si fue uno solo). Cada carro: sus viajes (con su rojo) y su parte de la
- * nomina segun el reparto de su costo. Las ya liquidadas quedan como se
- * liquidaron y lo que falta de la nomina se parte entre las demas, asi entre
- * todas suman lo del mes.
+ * si fue uno solo). Cada carro liquida solo sus viajes con cuenta de viaje:
+ * su % salarial y viaticos sobre ellos y su rojo (los sin cuenta no entran:
+ * no todos los duenos hacen las cuentas al tiempo). Lo fijo de la nomina
+ * (basico, auxilio, salud y pension) lo pagan los carros de la empresa del
+ * conductor, por los dias que tuvo cada uno; los de la otra empresa no. Las ya liquidadas quedan como se liquidaron y lo fijo que falta se
+ * parte entre las demas.
  */
 async function partesDe(
   c: LiquidacionMesConductor,
+  calculo: CalculoLinea,
   suyos: ViajeConductor[],
-  reparto: Array<{ vehiculoId: number; porcentaje: number }>,
+  dias: Map<number, number>,
   filas: RowDataPacket[],
 ): Promise<ParteLiquidacion[] | null> {
-  const pct = new Map(reparto.filter((r) => r.porcentaje > 0).map((r) => [r.vehiculoId, r.porcentaje]));
   const hechas = new Map<number, ParteLiquidacion>();
   for (const f of filas) {
     const foto = leerFoto(f.detalle) as ParteLiquidacion | null;
@@ -1512,60 +1558,75 @@ async function partesDe(
   }
   const viajesPor = new Map<number, number>();
   for (const v of suyos) if (v.vehiculoId) viajesPor.set(v.vehiculoId, (viajesPor.get(v.vehiculoId) ?? 0) + 1);
-  // El de mayor parte primero (se lleva los viajes sin carro y el redondeo).
-  const ids = [...new Set([...pct.keys(), ...viajesPor.keys(), ...hechas.keys()])].sort(
-    (a, b) => (pct.get(b) ?? 0) - (pct.get(a) ?? 0) || (viajesPor.get(b) ?? 0) - (viajesPor.get(a) ?? 0) || a - b,
+  const conDias = [...dias].filter(([, d]) => d > 0).map(([v]) => v);
+  // El de mas dias primero (se lleva los viajes sin carro y el redondeo).
+  const ids = [...new Set([...conDias, ...viajesPor.keys(), ...hechas.keys()])].sort(
+    (a, b) => (dias.get(b) ?? 0) - (dias.get(a) ?? 0) || (viajesPor.get(b) ?? 0) - (viajesPor.get(a) ?? 0) || a - b,
   );
   if (ids.length < 2 && !hechas.size) return null;
-  const placas = new Map(suyos.filter((v) => v.vehiculoId).map((v) => [v.vehiculoId!, v.placa]));
-  const faltan = ids.filter((id) => !placas.has(id));
-  if (faltan.length) {
-    const [vs] = await pool.query<RowDataPacket[]>("SELECT id, placa FROM vehiculos WHERE id IN (?)", [faltan]);
-    for (const v of vs) placas.set(Number(v.id), String(v.placa));
-  }
+  const [vs] = await pool.query<RowDataPacket[]>("SELECT id, placa, empresa FROM vehiculos WHERE id IN (?)", [ids]);
+  const placas = new Map(vs.map((v) => [Number(v.id), String(v.placa)]));
+  const empresaDe = new Map(vs.map((v) => [Number(v.id), String(v.empresa ?? "")]));
+  // Lo fijo lo pagan los carros de la empresa del conductor (por dias); los de la otra empresa solo sus viajes.
+  const propios = ids.filter((id) => empresaDe.get(id) === c.empresa && (dias.get(id) ?? 0) > 0);
+  const pesoFijo = (id: number) => (propios.length ? (propios.includes(id) ? (dias.get(id) ?? 0) : 0) : (dias.get(id) ?? 0));
   const n = c.nomina!;
+  const totalPeso = ids.reduce((s, id) => s + pesoFijo(id), 0);
+  // Lo fijo del mes, partido por dias entre los carros sin liquidar (menos lo que ya llevaron los liquidados).
+  const fijos: FijosNomina = {
+    basico: n.basico,
+    auxilio: n.auxilio,
+    salud: n.salud,
+    pension: n.pension,
+    otros: c2(n.neto - (calculo.variable + calculo.viaticos + n.basico + n.auxilio - n.salud - n.pension)),
+  };
   const sinLiquidar = ids.filter((id) => !hechas.has(id));
-  // Lo de la nomina que falta por liquidar, partido entre los carros sin liquidar.
-  const campos = ["devengado", "deducciones", "neto", "basico", "auxilio", "salud", "pension"] as const;
+  const claves = Object.keys(fijos) as Array<keyof FijosNomina>;
   const partidos = new Map(
-    campos.map((k) => {
-      const resta = c2(n[k] - [...hechas.values()].reduce((s, h) => s + (h.nomina?.[k] ?? 0), 0));
-      return [
-        k,
-        partirValor(
-          resta,
-          sinLiquidar.map((id) => pct.get(id) ?? 0),
-        ),
-      ];
+    claves.map((k) => {
+      const resta = c2(fijos[k] - [...hechas.values()].reduce((s, h) => s + (h.fijos?.[k] ?? 0), 0));
+      return [k, partirValor(resta, sinLiquidar.map(pesoFijo))];
     }),
   );
   return ids.map((id): ParteLiquidacion => {
     const hecha = hechas.get(id);
     if (hecha) return hecha;
     const i = sinLiquidar.indexOf(id);
-    const viajes = suyos.filter((v) => v.vehiculoId === id || (!v.vehiculoId && id === ids[0]));
-    const nominaParte = { ...n, ...Object.fromEntries(campos.map((k) => [k, partidos.get(k)![i]])) } as typeof n;
-    const lp = liquidarConductor({
-      viajes: viajes.map((v) => ({ producido: v.producido, saldo: v.cuenta?.saldo ?? null, integro: v.integro })),
+    const delCarro = suyos.filter((v) => v.vehiculoId === id || (!v.vehiculoId && id === ids[0]));
+    const conCuenta = delCarro.filter((v) => v.cuenta);
+    const f = Object.fromEntries(claves.map((k) => [k, partidos.get(k)![i]])) as unknown as FijosNomina;
+    // Lo suyo: el % sobre los viajes del carro con cuenta.
+    const base = liquidarConductor({
+      viajes: conCuenta.map((v) => ({ producido: v.producido, saldo: v.cuenta!.saldo, integro: v.integro })),
       pctSalarial: c.pctSalarial,
       pctViaticos: c.pctViaticos,
-      nomina: { devengado: nominaParte.devengado, deducciones: nominaParte.deducciones, neto: nominaParte.neto },
+      nomina: null,
       prestamos: 0,
     });
+    const devengado = c2(f.basico + f.auxilio + base.salarial + base.viaticos + f.otros);
+    const deducciones = c2(f.salud + f.pension);
+    const neto = c2(devengado - deducciones);
     return {
-      ...lp,
+      ...base,
+      viajes: delCarro.length,
+      viajesSinCuenta: delCarro.length - conCuenta.length,
+      netoNomina: neto,
+      totalAPagar: c2(neto + base.saldoCuentas),
       empleadoId: c.empleadoId,
       nombre: c.nombre,
       empresa: c.empresa,
       pctSalarial: c.pctSalarial,
       pctViaticos: c.pctViaticos,
-      nomina: nominaParte,
+      nomina: { ...n, devengado, deducciones, neto, basico: f.basico, auxilio: f.auxilio, salud: f.salud, pension: f.pension },
       prestamosDetalle: [],
       pagada: null,
       vehiculoId: id,
       placa: placas.get(id) ?? "?",
-      porcentaje: pct.get(id) ?? 0,
-      viajesIds: viajes.map((v) => v.cuadroViajeId),
+      dias: dias.get(id) ?? 0,
+      porcentaje: totalPeso > 0 ? c2((pesoFijo(id) * 100) / totalPeso) : 0,
+      otraEmpresa: !!empresaDe.get(id) && empresaDe.get(id) !== c.empresa,
+      viajesIds: conCuenta.map((v) => v.cuadroViajeId),
+      fijos: f,
     };
   });
 }

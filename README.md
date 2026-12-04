@@ -559,7 +559,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1386 funciones, componentes, métodos y rutas en 87 archivos._
+_1391 funciones, componentes, métodos y rutas en 87 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -568,11 +568,11 @@ _1386 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/bitacora.ts`](#srcbitacorats) (13)
 - [`src/calculoConductores.ts`](#srccalculoconductorests) (24)
 - [`src/calculoDeudas.ts`](#srccalculodeudasts) (3)
-- [`src/calculoNomina.ts`](#srccalculonominats) (18)
+- [`src/calculoNomina.ts`](#srccalculonominats) (19)
 - [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (17)
 - [`src/cifrado.ts`](#srccifradots) (4)
 - [`src/clientesCobro.ts`](#srcclientescobrots) (3)
-- [`src/conductores.ts`](#srcconductorests) (46)
+- [`src/conductores.ts`](#srcconductorests) (47)
 - [`src/config.ts`](#srcconfigts) (3)
 - [`src/consecutivos.ts`](#srcconsecutivosts) (5)
 - [`src/contexto.ts`](#srccontextots) (1)
@@ -588,14 +588,14 @@ _1386 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/facturacion.ts`](#srcfacturacionts) (13)
 - [`src/fechas.ts`](#srcfechasts) (1)
 - [`src/flota.ts`](#srcflotats) (1)
-- [`src/gastos.ts`](#srcgastosts) (51)
+- [`src/gastos.ts`](#srcgastosts) (52)
 - [`src/importaciones.ts`](#srcimportacionests) (14)
 - [`src/importarPagos.ts`](#srcimportarpagosts) (14)
 - [`src/index.ts`](#srcindexts) (1)
 - [`src/inicioResumen.ts`](#srcinicioresuments) (20)
 - [`src/inicioUsuario.ts`](#srciniciousuariots) (6)
 - [`src/liquidacionDuenos.ts`](#srcliquidacionduenosts) (8)
-- [`src/nomina.ts`](#srcnominats) (46)
+- [`src/nomina.ts`](#srcnominats) (48)
 - [`src/nominaVehiculos.ts`](#srcnominavehiculosts) (4)
 - [`src/perfilVehiculos.ts`](#srcperfilvehiculosts) (3)
 - [`src/preoperacional.ts`](#srcpreoperacionalts) (13)
@@ -1418,6 +1418,13 @@ _1386 funciones, componentes, métodos y rutas en 87 archivos._
   segun los dias que manejo cada uno. Si no produjo nada, todo por dias; si no
   hay dias, todo por producido. Los pesos suman 1.
 
+- **`pesosPorEmpresa(total, ganado, dias, empresaDe, empresa)`** · _función_
+  Pesos (fracciones que suman 1) del costo de un conductor que manejo carros
+  de la otra empresa: cada carro ajeno paga solo lo que el conductor gano en
+  el (su % y viaticos) y lo demas (basico, auxilio, aportes y prestaciones)
+  lo pagan los carros de su empresa por los dias que tuvo cada uno. null si no
+  aplica: no manejo carros de la otra empresa o no tuvo ninguno de la suya.
+
 - **`diasPorVehiculo(asignaciones, desde, hasta)`** · _función_
   Dias que el conductor tuvo cada vehiculo dentro del periodo (por su asignacion con fechas).
 
@@ -1800,6 +1807,12 @@ _1386 funciones, componentes, métodos y rutas en 87 archivos._
     Quita la liquidacion (la de un carro, con vehiculoId) y el costo que cargo
     a los vehiculos (no si la nomina del mes ya se aprobo con ella).
 
+  - **`conductores.recausarLiquidaciones()`** · _método_
+    El costo de los conductores va completo al mes de sus viajes
+    (causacionConductores): pone asi las fechas de los gastos de las
+    liquidaciones que quedaron causados por los dias del periodo de nomina. Los
+    de meses cerrados se dejan como estan.
+
   - **`conductores.devolverRojo(liquidacionConductorId, usuarioId, viajes)`** · _método_
     Devuelve a sus viajes el rojo que una liquidacion paso a la nomina: las
     cuentas vuelven a cargar todos sus gastos (como antes de liquidar).
@@ -1820,12 +1833,14 @@ _1386 funciones, componentes, métodos y rutas en 87 archivos._
     como estaba y se avisa en el registro. Las liquidaciones sin costo
     cargado toman el rojo al aprobar la nomina.
 
-- **`partesDe(c, suyos, reparto, filas)`** · _función_
+- **`partesDe(c, calculo, suyos, dias, filas)`** · _función_
   La liquidacion por carro de un conductor que manejo varios en el mes (null
-  si fue uno solo). Cada carro: sus viajes (con su rojo) y su parte de la
-  nomina segun el reparto de su costo. Las ya liquidadas quedan como se
-  liquidaron y lo que falta de la nomina se parte entre las demas, asi entre
-  todas suman lo del mes.
+  si fue uno solo). Cada carro liquida solo sus viajes con cuenta de viaje:
+  su % salarial y viaticos sobre ellos y su rojo (los sin cuenta no entran:
+  no todos los duenos hacen las cuentas al tiempo). Lo fijo de la nomina
+  (basico, auxilio, salud y pension) lo pagan los carros de la empresa del
+  conductor, por los dias que tuvo cada uno; los de la otra empresa no. Las ya liquidadas quedan como se liquidaron y lo fijo que falta se
+  parte entre las demas.
 
 - **`rojoDeViajes(viajes)`** · _función_
   Viajes con cuenta de viaje cuyo rojo aun no paso a una nomina (y con
@@ -2827,6 +2842,11 @@ _1386 funciones, componentes, métodos y rutas en 87 archivos._
   - **`gastos.revisarCausaciones(g)`** · _método_
     Revisa que se puedan crear gastos con estas causaciones (desde la fecha de inicio y en meses abiertos).
 
+  - **`gastos.recausar(gastoId, causaDesde, causaHasta)`** · _método_
+    Cambia las fechas de causacion de un gasto generado (nomina o liquidacion)
+    y rehace sus causaciones. Los meses, los de antes y los nuevos, deben estar
+    abiertos. false si no habia que cambiar nada.
+
   - **`gastos.borrarDeNomina(nominaId)`** · _método_
     Borra los gastos que genero una nomina (al reabrirla). Sus meses deben estar abiertos.
 
@@ -3418,11 +3438,22 @@ _1386 funciones, componentes, métodos y rutas en 87 archivos._
   en la Liquidacion de conductores van con el mes al que se movieron
   (entraAlProducido): la nomina y la liquidacion cuentan los mismos viajes.
 
-- **`repartoAutomatico(calculo, sistema, e, desde, hasta, vehiculoId)`** · _función_
-  A quien va el costo de un conductor: si manejo varios carros en el periodo,
-  la parte del producido segun lo que produjo en cada uno y el resto segun
-  los dias que tuvo cada uno (ver pesosConductor); si no hay datos, el
-  vehiculo de la linea.
+- **`empresasDeCarros()`** · _función_
+  La empresa de cada carro de la flota propia.
+
+- **`repartoAutomatico(calculo, sistema, e, desde, hasta, vehiculoId, empresas)`** · _función_
+  A quien va el costo de un conductor: si manejo carros de la otra empresa,
+  esos pagan solo lo que gano en ellos y lo demas (basico, aportes y
+  prestaciones) los de su empresa por dias (pesosPorEmpresa). Si no, la parte
+  del producido segun lo que produjo en cada carro y el resto segun los dias
+  que tuvo cada uno (pesosConductor); sin datos, el vehiculo de la linea.
+
+- **`causacionConductores(mes)`** · _función_
+  Fechas en que se causa el costo de los conductores de un mes (su nomina y
+  su liquidacion): completo dentro del periodo de reparto de ese mes y de su
+  mes calendario (del 1 o del inicio del periodo hasta el cierre), no por los
+  dias del periodo de la nomina. Asi Rentabilidad, Reparto, la liquidacion y
+  la nomina hablan del mismo mes.
 
 - **`mesDeNomina(n)`** · _función_
   El mes de la nomina para Cuentas conductores: el del fin de su periodo de producido.
@@ -7597,7 +7628,7 @@ _1386 funciones, componentes, métodos y rutas en 87 archivos._
     Configuracion del fondo de cada vehiculo de la flota propia (base y saldo inicial).
 
   - **`utilidades.guardarFondo(vehiculoId, d)`** · _método_
-    Cambia la base y el saldo inicial del fondo de un vehiculo ({ base, saldoInicial, nota? }).
+    Cambia la base, el saldo inicial y el mes desde el que se lleva la cuenta del fondo de un vehiculo ({ base, saldoInicial, nota?, desde? }).
 
   - **`utilidades.guardarGmf(d)`** · _método_
     Cambia el 4 x 1000 que se descuenta al repartir ({ gmfPorMil }).

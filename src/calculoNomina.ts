@@ -483,6 +483,37 @@ export function pesosConductor(
   return pesos;
 }
 
+/**
+ * Pesos (fracciones que suman 1) del costo de un conductor que manejo carros
+ * de la otra empresa: cada carro ajeno paga solo lo que el conductor gano en
+ * el (su % y viaticos) y lo demas (basico, auxilio, aportes y prestaciones)
+ * lo pagan los carros de su empresa por los dias que tuvo cada uno. null si no
+ * aplica: no manejo carros de la otra empresa o no tuvo ninguno de la suya.
+ */
+export function pesosPorEmpresa(
+  total: number,
+  ganado: Map<number, number>,
+  dias: Map<number, number>,
+  empresaDe: ReadonlyMap<number, string>,
+  empresa: string,
+): Map<number, number> | null {
+  const carros = new Set([...ganado.keys(), ...dias.keys()]);
+  const ajenos = [...carros].filter((v) => empresaDe.has(v) && empresaDe.get(v) !== empresa);
+  if (!ajenos.length || total <= 0) return null;
+  const propios = [...dias].filter(([v, d]) => d > 0 && empresaDe.get(v) === empresa);
+  const totalDias = propios.reduce((s, [, d]) => s + d, 0);
+  if (!totalDias) return null;
+  const pesos = new Map<number, number>();
+  let resto = total;
+  for (const v of ajenos) {
+    const w = Math.max(0, Math.min(ganado.get(v) ?? 0, resto));
+    if (w > 0) pesos.set(v, w / total);
+    resto -= w;
+  }
+  for (const [v, d] of propios) pesos.set(v, (pesos.get(v) ?? 0) + (resto * d) / totalDias / total);
+  return pesos;
+}
+
 /** Dias que el conductor tuvo cada vehiculo dentro del periodo (por su asignacion con fechas). */
 export function diasPorVehiculo(
   asignaciones: Array<{ vehiculoId: number; desde: string; hasta: string | null }>,

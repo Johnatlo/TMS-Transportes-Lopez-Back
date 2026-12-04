@@ -43,12 +43,14 @@ import {
   gastoDeLinea,
   mesDe,
   pesosConductor,
+  pesosPorEmpresa,
   porcentajesDe,
   producidoPorConductor,
   validarUpcs,
 } from "./calculoNomina";
 import { entraAlProducido, nominaConRojo, periodoConductores } from "./calculoConductores";
 import type { CalculoLinea, EntradaLinea, ParametrosNomina, ProducidoConductor, UpcBeneficiario, ViajeProducido } from "./calculoNomina";
+import { periodoReparto } from "./calculoUtilidades";
 import { gastos, EMPRESAS } from "./gastos";
 import { conductores, rojoDeViajes } from "./conductores";
 import type { Destino } from "./prorrateo";
@@ -492,6 +494,7 @@ export const nomina = {
     const empleados = new Map((await this.empleados()).map((e) => [e.id, e]));
     const parametros = new Map((await this.parametros()).map((p) => [p.anio, p]));
     const placas = new Map((await pool.query<RowDataPacket[]>("SELECT id, placa FROM vehiculos"))[0].map((v) => [v.id as number, v.placa as string]));
+    const empresasCarros = await empresasDeCarros();
     // Conductores ya liquidados en Cuentas conductores: su linea queda como se liquido.
     const liquidadas = await liquidacionesDe(filas.map((n) => mesDeNomina(n)));
     // Producido del sistema de cada nomina en borrador (las aprobadas lo tienen guardado).
@@ -561,7 +564,7 @@ export const nomina = {
         const reparto =
           e.tipo !== "CONDUCTOR"
             ? []
-            : (repartoGuardado ?? repartoAutomatico(calculoFinal, sistema, e, dia(n.desde)!, hasta, l.vehiculoId ?? null)).map((r) => ({
+            : (repartoGuardado ?? repartoAutomatico(calculoFinal, sistema, e, dia(n.desde)!, hasta, l.vehiculoId ?? null, empresasCarros)).map((r) => ({
                 ...r,
                 placa: placas.get(r.vehiculoId) ?? "?",
               }));
@@ -738,18 +741,18 @@ export const nomina = {
   }> {
     // nominaDada: la nomina del mes ya cargada (undefined: se busca).
     const n = nominaDada !== undefined ? nominaDada : ((await this.nominas({})).find((x) => x.producidoHasta.slice(0, 7) === mes) ?? null);
+    // Su costo va completo al mes de sus viajes.
+    const causa = await causacionConductores(mes);
     const l = n?.lineas.find((x) => x.empleadoId === empleadoId) ?? null;
     if (n && l) {
-      if (n.estado === "APROBADA" && l.gastoId)
-        return { calculo: l.calculo, general: 0, upcs: [], reparto: [], causaDesde: n.desde, causaHasta: n.hasta, yaEnGastos: true };
+      if (n.estado === "APROBADA" && l.gastoId) return { calculo: l.calculo, general: 0, upcs: [], reparto: [], ...causa, yaEnGastos: true };
       if (l.problema && l.gasto.total > 0) throw new ErrorCuadro(`Nomina de ${l.nombre}: ${l.problema}`);
       return {
         calculo: l.calculo,
         general: l.gasto.general,
         upcs: l.gasto.upc > 0 ? l.upcs.map(({ cedula, nombre, valor, vehiculoId }) => ({ cedula, nombre, valor, vehiculoId })) : [],
         reparto: l.reparto.map(({ vehiculoId, porcentaje }) => ({ vehiculoId, porcentaje })),
-        causaDesde: n.desde,
-        causaHasta: n.hasta,
+        ...causa,
         yaEnGastos: false,
       };
     }
@@ -778,12 +781,12 @@ export const nomina = {
       viajes: viajes.map((v) => v.cuadroViajeId),
     };
     const gasto = gastoDeLinea(calculo, excluidos);
-    const reparto = repartoAutomatico(calculo, sistema, e, periodo.desde, periodo.hasta, e.vehiculos[0]?.vehiculoId ?? null);
+    const reparto = repartoAutomatico(calculo, sistema, e, periodo.desde, periodo.hasta, e.vehiculos[0]?.vehiculoId ?? null, await empresasDeCarros());
     if (gasto.general > 0 && !reparto.length)
       throw new ErrorCuadro(
         `${e.nombre} no tiene viajes ni vehiculo asignado: no se sabe a que vehiculo cargar su nomina. Asignale el vehiculo en Nomina > Empleados.`,
       );
-    return { calculo, general: gasto.general, upcs: [], reparto, causaDesde: periodo.desde, causaHasta: periodo.hasta, yaEnGastos: false };
+    return { calculo, general: gasto.general, upcs: [], reparto, ...causa, yaEnGastos: false };
   },
 
   /** Cambia dias, producido, vehiculo, sueldo del mes (null = el normal) o ajuste de una linea. */
@@ -990,7 +993,10 @@ export const nomina = {
             porVehiculo: l.porVehiculo.map(({ placa: _placa, ...v }) => v),
             viajes: viajesPor.get(l.empleadoId)?.viajes ?? [],
           };
-    for (const l of conCosto) await gastos.revisarCausaciones({ monto: l.gasto.total, causaDesde: n.desde, causaHasta: n.hasta });
+    // Los conductores: su costo va completo al mes de sus viajes; los de oficina, por los dias del periodo.
+    const causaConductores = await causacionConductores(n.producidoHasta.slice(0, 7));
+    const causaDe = (l: LineaNomina) => (l.tipo === "CONDUCTOR" ? causaConductores : { causaDesde: n.desde, causaHasta: n.hasta });
+    for (const l of conCosto) await gastos.revisarCausaciones({ monto: l.gasto.total, ...causaDe(l) });
     // Los gastos provisionales (nomina sin cerrar) se reemplazan por los definitivos.
     await pool.query("DELETE FROM gastos WHERE nominaId = ? AND origen = 'NOMINA_PROV'", [nominaId]);
     await pool.query("UPDATE nomina_lineas SET gastoProvisionalId = NULL WHERE nominaId = ?", [nominaId]);
@@ -1020,8 +1026,7 @@ export const nomina = {
               descripcion:
                 `Nomina ${periodo}: ${e.nombre}` + (conRojoNomina ? `; incluye el rojo de sus viajes: ${Math.round(rojo).toLocaleString("es-CO")}` : ""),
               monto: general,
-              causaDesde: n.desde,
-              causaHasta: n.hasta,
+              ...causaDe(l),
               destinos: conRojoNomina
                 ? conRojoNomina.vehiculos.map((v) => ({ tipo: "VEHICULO", id: v.vehiculoId, modo: "FIJO", valor: v.valor }))
                 : e.tipo === "CONDUCTOR"
@@ -1042,8 +1047,7 @@ export const nomina = {
                 categoria: "NOMINA",
                 descripcion: `UPC adicional ${periodo}: ${u.nombre} (CC ${u.cedula}), cotizante ${e.nombre}${e.cedula ? ` (CC ${e.cedula})` : ""}`,
                 monto: u.valor,
-                causaDesde: n.desde,
-                causaHasta: n.hasta,
+                ...causaDe(l),
                 destinos: [{ tipo: "VEHICULO", id: u.vehiculoId, modo: "PARTE", valor: 1 }],
               },
               usuarioId,
@@ -1118,8 +1122,10 @@ export const nomina = {
     if (!n || n.estado !== "BORRADOR") return;
     const empleados = new Map((await this.empleados()).map((e) => [e.id, e]));
     const periodo = `${fechaTexto(n.desde)} - ${fechaTexto(n.hasta)}`;
+    const causaConductores = await causacionConductores(n.producidoHasta.slice(0, 7));
     for (const l of n.lineas) {
       const e = empleados.get(l.empleadoId);
+      const causa = e?.tipo === "CONDUCTOR" ? causaConductores : { causaDesde: n.desde, causaHasta: n.hasta };
       // Liquidado en algunos carros: lo que falta de su nomina, a los carros sin liquidar.
       const parcial = l.liquidada && !l.liquidada.completa ? l.liquidada : null;
       const reparto = parcial ? l.reparto.filter((r) => !(parcial.vehiculoIds ?? []).includes(r.vehiculoId)) : l.reparto;
@@ -1142,8 +1148,8 @@ export const nomina = {
           g &&
           !g.anulado &&
           Math.abs(Number(g.monto) - monto) < 0.01 &&
-          dia(g.causaDesde) === n.desde &&
-          dia(g.causaHasta) === n.hasta &&
+          dia(g.causaDesde) === causa.causaDesde &&
+          dia(g.causaHasta) === causa.causaHasta &&
           JSON.stringify(typeof g.destinos === "string" ? JSON.parse(g.destinos) : g.destinos) === JSON.stringify(destinos);
         if (igual && destinos.length) continue;
         try {
@@ -1162,8 +1168,7 @@ export const nomina = {
             categoria: "NOMINA",
             descripcion: `Nomina sin cerrar ${periodo}: ${e.nombre}`,
             monto,
-            causaDesde: n.desde,
-            causaHasta: n.hasta,
+            ...causa,
             destinos,
           },
           usuarioId,
@@ -1249,11 +1254,18 @@ async function viajesDelCuadro(desde: string, hasta: string): Promise<ViajeProdu
     }));
 }
 
+/** La empresa de cada carro de la flota propia. */
+async function empresasDeCarros(): Promise<Map<number, string>> {
+  const [vs] = await pool.query<RowDataPacket[]>("SELECT id, empresa FROM vehiculos WHERE empresa IS NOT NULL");
+  return new Map(vs.map((v) => [v.id as number, String(v.empresa)]));
+}
+
 /**
- * A quien va el costo de un conductor: si manejo varios carros en el periodo,
- * la parte del producido segun lo que produjo en cada uno y el resto segun
- * los dias que tuvo cada uno (ver pesosConductor); si no hay datos, el
- * vehiculo de la linea.
+ * A quien va el costo de un conductor: si manejo carros de la otra empresa,
+ * esos pagan solo lo que gano en ellos y lo demas (basico, aportes y
+ * prestaciones) los de su empresa por dias (pesosPorEmpresa). Si no, la parte
+ * del producido segun lo que produjo en cada carro y el resto segun los dias
+ * que tuvo cada uno (pesosConductor); sin datos, el vehiculo de la linea.
  */
 function repartoAutomatico(
   calculo: CalculoLinea,
@@ -1262,6 +1274,7 @@ function repartoAutomatico(
   desde: string,
   hasta: string,
   vehiculoId: number | null,
+  empresas: ReadonlyMap<number, string> = new Map(),
 ): Array<{ vehiculoId: number; porcentaje: number }> {
   // Lo que gano en cada carro: el % de lo que va al % y los integros completos.
   const pctTotal = (e.pctSalarial + e.pctViaticos) / 100;
@@ -1269,8 +1282,25 @@ function repartoAutomatico(
   // Los carros que tuvo en el periodo (aunque no haya hecho viajes en alguno) pagan su parte por dias.
   const dias = diasPorVehiculo(e.vehiculos, desde, hasta);
   if (!dias.size && vehiculoId) dias.set(vehiculoId, 1);
-  const reparto = porcentajesDe(pesosConductor(calculo, producido, dias));
+  const porEmpresa = pesosPorEmpresa(gastoDeLinea(calculo).general, producido, dias, empresas, e.empresa);
+  const reparto = porcentajesDe(porEmpresa ?? pesosConductor(calculo, producido, dias));
   return reparto.length ? reparto : vehiculoId ? [{ vehiculoId, porcentaje: 100 }] : [];
+}
+
+/**
+ * Fechas en que se causa el costo de los conductores de un mes (su nomina y
+ * su liquidacion): completo dentro del periodo de reparto de ese mes y de su
+ * mes calendario (del 1 o del inicio del periodo hasta el cierre), no por los
+ * dias del periodo de la nomina. Asi Rentabilidad, Reparto, la liquidacion y
+ * la nomina hablan del mismo mes.
+ */
+export async function causacionConductores(mes: string): Promise<{ causaDesde: string; causaHasta: string }> {
+  const { cierresReparto } = await import("./deudasSocios");
+  const p = periodoReparto(mes, await cierresReparto());
+  const fin = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  const causaHasta = p.hasta < fin ? p.hasta : fin;
+  const desde = p.desde > `${mes}-01` ? p.desde : `${mes}-01`;
+  return { causaDesde: desde <= causaHasta ? desde : causaHasta, causaHasta };
 }
 
 /** El mes de la nomina para Cuentas conductores: el del fin de su periodo de producido. */

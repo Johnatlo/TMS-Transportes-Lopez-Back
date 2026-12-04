@@ -842,6 +842,8 @@ export async function initSchema(): Promise<void> {
     ["vehiculos", "codTipoIdTenedor", "VARCHAR(2) NOT NULL DEFAULT 'N'"],
     // Liquidacion del conductor por carro (0: todos sus carros del mes).
     ["liquidaciones_conductor", "vehiculoId", "INT NOT NULL DEFAULT 0"],
+    // Mes desde el que se lleva la cuenta del carro en el reparto (null: desde el inicio).
+    ["fondos_vehiculo", "desdeMes", "CHAR(7) NULL"],
     ["vehiculos", "numIdTenedor", "VARCHAR(20)"],
     ["vehiculos", "codTipoCarroceria", "VARCHAR(5) NOT NULL DEFAULT '0'"],
     ["vehiculos", "pesoVehiculoVacio", "DOUBLE"],

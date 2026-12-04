@@ -944,6 +944,25 @@ export const gastos = {
     await exigirAbierto(causacionesDe({ monto: aCentavos(g.monto), causaDesde: g.causaDesde, causaCuotas: 1, causaHasta: g.causaHasta }).map((c) => c.fecha));
   },
 
+  /**
+   * Cambia las fechas de causacion de un gasto generado (nomina o liquidacion)
+   * y rehace sus causaciones. Los meses, los de antes y los nuevos, deben estar
+   * abiertos. false si no habia que cambiar nada.
+   */
+  async recausar(gastoId: number, causaDesde: string, causaHasta: string): Promise<boolean> {
+    const [[g]] = await pool.query<RowDataPacket[]>("SELECT monto, causaDesde, causaHasta, destinos, anulado FROM gastos WHERE id = ?", [gastoId]);
+    if (!g || g.anulado || (dia(g.causaDesde) === causaDesde && dia(g.causaHasta) === causaHasta)) return false;
+    const [caus] = await pool.query<RowDataPacket[]>("SELECT fecha FROM gastos_causaciones WHERE gastoId = ?", [gastoId]);
+    const nuevo = { monto: aCentavos(Number(g.monto)), causaDesde, causaCuotas: 1, causaHasta, destinos: destinosDe(g.destinos) };
+    const fechas = causacionesDe(nuevo);
+    await exigirAbierto([...caus.map((c) => dia(c.fecha)!), ...fechas.map((c) => c.fecha)]);
+    await enTransaccion(async (con) => {
+      await con.query("UPDATE gastos SET causaDesde = ?, causaHasta = ?, causaCuotas = ? WHERE id = ?", [causaDesde, causaHasta, fechas.length, gastoId]);
+      await escribirReparto(con, gastoId, nuevo);
+    });
+    return true;
+  },
+
   /** Borra los gastos que genero una nomina (al reabrirla). Sus meses deben estar abiertos. */
   async borrarDeNomina(nominaId: number): Promise<void> {
     const [caus] = await pool.query<RowDataPacket[]>("SELECT c.fecha FROM gastos_causaciones c JOIN gastos g ON g.id = c.gastoId WHERE g.nominaId = ?", [

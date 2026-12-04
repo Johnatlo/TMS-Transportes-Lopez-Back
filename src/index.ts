@@ -50,6 +50,8 @@ async function main() {
   await instalarBitacora();
   // El rojo de las liquidaciones hechas antes de que pasara a la nomina (una sola vez por liquidacion).
   await conductores.aplicarRojoPendiente().catch((exc) => console.warn("No se pudo revisar el rojo de las liquidaciones:", (exc as Error).message));
+  // El costo de los conductores va completo al mes de sus viajes.
+  await conductores.recausarLiquidaciones().catch((exc) => console.warn("No se pudo pasar las liquidaciones a su mes:", (exc as Error).message));
 
   const app = express();
 
