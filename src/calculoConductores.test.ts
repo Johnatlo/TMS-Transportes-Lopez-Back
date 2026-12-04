@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  partirValor,
   entraAlProducido,
   errorFleteConductor,
   filasConsolidadas,
@@ -274,5 +275,18 @@ describe("nomina del conductor con el rojo de sus viajes", () => {
   test("si un carro quedaria en cero o negativo, no se pasa el rojo (los viajes siguen con sus gastos)", () => {
     expect(nominaConRojo(1_000_000, [{ vehiculoId: 1, porcentaje: 100 }], new Map([[1, -1_000_000]]))).toBeNull();
     expect(nominaConRojo(0, [{ vehiculoId: 1, porcentaje: 100 }], new Map())).toBeNull();
+  });
+});
+
+describe("partirValor (liquidacion del conductor por carro)", () => {
+  test("parte segun los pesos y el redondeo va al de mayor peso", () => {
+    expect(partirValor(100, [2, 1])).toEqual([66.67, 33.33]);
+    expect(partirValor(1000.01, [1, 1, 1])).toEqual([333.33, 333.34, 333.34]);
+    const r = partirValor(4705705, [61.3, 38.7]);
+    expect(r[0] + r[1]).toBe(4705705);
+  });
+  test("sin pesos positivos todo va al primero", () => {
+    expect(partirValor(50, [0, 0])).toEqual([50, 0]);
+    expect(partirValor(50, [])).toEqual([]);
   });
 });

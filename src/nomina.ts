@@ -162,6 +162,13 @@ export interface LineaLiquidada {
   costo: number | null;
   /** El rojo de sus viajes que paso a su nomina al liquidarlo (negativo: adelanto del sueldo). */
   rojoViajes: number;
+  /** false: liquidado solo en algunos de sus carros (falta liquidarlo en los demas). */
+  completa: boolean;
+  /** Liquidado por carro: los carros ya liquidados (null: todos de una vez). */
+  vehiculoIds: number[] | null;
+  placas: string[] | null;
+  /** Lo de su nomina (sin rojo ni UPC) ya cargado a los carros liquidados. */
+  general: number;
 }
 
 /** Una nomina con sus lineas y totales. */
@@ -520,7 +527,9 @@ export const nomina = {
             : aprobada
               ? json<ProducidoConductor>(l.detalleProducido, { total: 0, porVehiculo: [], viajes: [] })
               : (producidos.get(n.id)?.get(e.id) ?? { total: 0, porVehiculo: [], viajes: [] });
-        const liq = e.tipo === "CONDUCTOR" ? (liquidadas.get(`${mesDeNomina(n)}|${e.id}`) ?? null) : null;
+        const liqHecha = e.tipo === "CONDUCTOR" ? (liquidadas.get(`${mesDeNomina(n)}|${e.id}`) ?? null) : null;
+        // Liquidado solo en algunos carros: la linea sigue viva (lo que falta se liquida con ella).
+        const liq = liqHecha?.completa ? liqHecha : null;
         const manual = !liq && !!l.producidoManual;
         // Los viajes integros se pagan completos: no van al producido del % (el escrito a mano tampoco los incluye).
         // Liquidado: el producido y los integros con que se liquido.
@@ -606,16 +615,20 @@ export const nomina = {
           repartoManual: !!repartoGuardado,
           gasto: gastoDeLinea(calculoFinal, excluidos),
           rojoGasto,
-          liquidada: liq
+          liquidada: liqHecha
             ? {
-                fechaPago: liq.fechaPago,
-                totalPagado: liq.totalPagado,
+                fechaPago: liqHecha.fechaPago,
+                totalPagado: liqHecha.totalPagado,
                 neto: calculoFinal.neto,
-                producido: liq.producido,
-                integro: liq.integro,
-                viajes: liq.viajes,
-                costo: liq.costo,
-                rojoViajes: liq.rojoViajes,
+                producido: liqHecha.producido,
+                integro: liqHecha.integro,
+                viajes: liqHecha.viajes,
+                costo: liqHecha.costo,
+                rojoViajes: liqHecha.rojoViajes,
+                completa: liqHecha.completa,
+                vehiculoIds: liqHecha.vehiculos,
+                placas: liqHecha.vehiculos ? liqHecha.vehiculos.map((v) => placas.get(v) ?? "?") : null,
+                general: liqHecha.general,
               }
             : null,
         });
@@ -713,6 +726,7 @@ export const nomina = {
     mes: string,
     liquidacion: { producido: number; integro: number },
     viajes: Array<{ cuadroViajeId: number; vehiculoId: number | null; producido: number | null; integro: boolean }>,
+    nominaDada?: Nomina | null,
   ): Promise<{
     calculo: CalculoLinea;
     general: number;
@@ -722,7 +736,8 @@ export const nomina = {
     causaHasta: string;
     yaEnGastos: boolean;
   }> {
-    const n = (await this.nominas({})).find((x) => x.producidoHasta.slice(0, 7) === mes) ?? null;
+    // nominaDada: la nomina del mes ya cargada (undefined: se busca).
+    const n = nominaDada !== undefined ? nominaDada : ((await this.nominas({})).find((x) => x.producidoHasta.slice(0, 7) === mes) ?? null);
     const l = n?.lineas.find((x) => x.empleadoId === empleadoId) ?? null;
     if (n && l) {
       if (n.estado === "APROBADA" && l.gastoId)
@@ -953,6 +968,11 @@ export const nomina = {
     if (!n.lineas.length) throw new ErrorCuadro("La nomina no tiene empleados.");
     const conProblema = n.lineas.find((l) => l.problema);
     if (conProblema) throw new ErrorCuadro(`${conProblema.nombre}: ${conProblema.problema}`);
+    const aMedias = n.lineas.find((l) => l.liquidada && !l.liquidada.completa);
+    if (aMedias)
+      throw new ErrorCuadro(
+        `${aMedias.nombre} esta liquidado solo en ${(aMedias.liquidada!.placas ?? []).join(", ")}: liquidalo en sus otros carros (Cuentas conductores) antes de aprobar la nomina.`,
+      );
     const p = await parametrosDelAnio(n.anioParametros);
     const empleados = new Map((await this.empleados()).map((e) => [e.id, e]));
     const conCosto = n.lineas.filter((l) => l.gasto.total > 0 && !(l.liquidada && l.liquidada.costo !== null));
@@ -1100,13 +1120,19 @@ export const nomina = {
     const periodo = `${fechaTexto(n.desde)} - ${fechaTexto(n.hasta)}`;
     for (const l of n.lineas) {
       const e = empleados.get(l.empleadoId);
+      // Liquidado en algunos carros: lo que falta de su nomina, a los carros sin liquidar.
+      const parcial = l.liquidada && !l.liquidada.completa ? l.liquidada : null;
+      const reparto = parcial ? l.reparto.filter((r) => !(parcial.vehiculoIds ?? []).includes(r.vehiculoId)) : l.reparto;
       const destinos =
-        !e || l.gasto.total <= 0 || (l.liquidada && l.liquidada.costo !== null)
+        !e || l.gasto.total <= 0 || (l.liquidada && l.liquidada.completa && l.liquidada.costo !== null)
           ? []
           : e.tipo === "CONDUCTOR"
-            ? l.reparto.map((r) => ({ tipo: "VEHICULO", id: r.vehiculoId, modo: "PARTE", valor: r.porcentaje }))
+            ? reparto.map((r) => ({ tipo: "VEHICULO", id: r.vehiculoId, modo: "PARTE", valor: r.porcentaje }))
             : e.destinos;
-      const monto = Math.round(l.gasto.total * 100) / 100;
+      // (la UPC adicional que ya se cargo = su costo - lo de la nomina - el rojo).
+      const monto = parcial
+        ? c2(Math.max(0, l.gasto.general - parcial.general) + Math.max(0, l.gasto.upc - ((parcial.costo ?? 0) - parcial.general - parcial.rojoViajes)))
+        : Math.round(l.gasto.total * 100) / 100;
       // Lo que ya esta: si es igual, no se toca (asi no se llena la bitacora cada vez que se abre Gastos).
       if (l.gastoProvisionalId) {
         const [[g]] = await pool.query<RowDataPacket[]>("SELECT monto, causaDesde, causaHasta, destinos, anulado FROM gastos WHERE id = ?", [
@@ -1268,6 +1294,12 @@ interface LiquidacionHecha {
   viajesIds: number[];
   /** Lo que se le pago al liquidarlo: el rojo de sus cuentas de viaje y los prestamos descontados (null en las viejas). */
   pago: Pick<LineaNomina, "cuentasViaje" | "prestamos"> | null;
+  /** Por carro: los carros liquidados (null: de una vez). */
+  vehiculos: number[] | null;
+  /** false: faltan carros por liquidar. */
+  completa: boolean;
+  /** Lo de su nomina (sin rojo ni UPC) cargado a los carros liquidados. */
+  general: number;
 }
 
 /** Las liquidaciones de conductores de unos meses, por "mes|empleadoId". */
@@ -1275,12 +1307,13 @@ async function liquidacionesDe(meses: string[]): Promise<Map<string, Liquidacion
   const r = new Map<string, LiquidacionHecha>();
   if (!meses.length) return r;
   const [filas] = await pool.query<RowDataPacket[]>(
-    `SELECT l.id, l.empleadoId, l.mes, l.fechaPago, l.total, l.detalle,
+    `SELECT l.id, l.empleadoId, l.vehiculoId, l.mes, l.fechaPago, l.total, l.detalle,
             (SELECT SUM(g.monto) FROM gastos g WHERE g.liquidacionConductorId = l.id AND g.anulado = 0) AS costo
        FROM liquidaciones_conductor l WHERE l.mes IN (?)`,
     [[...new Set(meses)]],
   );
-  for (const f of filas) {
+  const porConductor = new Map<string, LiquidacionHecha[]>();
+  for (const f of filas.sort((a, b) => a.id - b.id)) {
     const foto = json<{
       producido?: number;
       integro?: number;
@@ -1291,32 +1324,90 @@ async function liquidacionesDe(meses: string[]): Promise<Map<string, Liquidacion
       saldoCuentas?: number;
       viajesSinCuenta?: number;
       prestamosDetalle?: LineaNomina["prestamos"];
+      generalVehiculo?: number;
+      vehiculosConductor?: number[];
+      producidoConductor?: number;
+      integroConductor?: number;
+      viajesConductor?: number;
     } | null>(f.detalle, null);
-    r.set(`${f.mes}|${f.empleadoId}`, {
-      id: f.id,
-      fechaPago: dia(f.fechaPago)!,
-      totalPagado: Number(f.total),
-      producido: Number(foto?.producido ?? 0),
-      integro: Number(foto?.integro ?? 0),
-      viajes: Number(foto?.viajes ?? 0),
-      calculo: foto?.calculoNomina ?? null,
-      costo: f.costo === null ? null : Number(f.costo),
-      rojoViajes: Number(foto?.rojoViajes ?? 0),
-      viajesIds: foto?.viajesIds ?? [],
-      pago:
-        foto?.saldoCuentas !== undefined
+    const porCarro = !!Number(f.vehiculoId);
+    const clave = `${f.mes}|${f.empleadoId}`;
+    porConductor.set(clave, [
+      ...(porConductor.get(clave) ?? []),
+      {
+        id: f.id,
+        fechaPago: dia(f.fechaPago)!,
+        totalPagado: Number(f.total),
+        producido: Number(foto?.producido ?? 0),
+        integro: Number(foto?.integro ?? 0),
+        viajes: Number(foto?.viajes ?? 0),
+        calculo: foto?.calculoNomina ?? null,
+        costo: f.costo === null ? null : Number(f.costo),
+        rojoViajes: Number(foto?.rojoViajes ?? 0),
+        viajesIds: foto?.viajesIds ?? [],
+        pago:
+          foto?.saldoCuentas !== undefined
+            ? {
+                cuentasViaje: { saldo: Number(foto.saldoCuentas), sinCuenta: Number(foto.viajesSinCuenta ?? 0) },
+                prestamos: (foto.prestamosDetalle ?? []).map((x) => ({
+                  prestamoId: x.prestamoId,
+                  fecha: x.fecha,
+                  monto: x.monto,
+                  saldo: x.saldo,
+                  cuota: x.cuota,
+                  descuento: x.descuento,
+                })),
+              }
+            : null,
+        vehiculos: porCarro ? [Number(f.vehiculoId)] : null,
+        // Por carro: completa cuando estan todos los carros que tenia al liquidar.
+        completa: !porCarro || (foto?.vehiculosConductor ?? []).length === 0,
+        general: Number(foto?.generalVehiculo ?? 0),
+        ...(porCarro
           ? {
-              cuentasViaje: { saldo: Number(foto.saldoCuentas), sinCuenta: Number(foto.viajesSinCuenta ?? 0) },
-              prestamos: (foto.prestamosDetalle ?? []).map((x) => ({
-                prestamoId: x.prestamoId,
-                fecha: x.fecha,
-                monto: x.monto,
-                saldo: x.saldo,
-                cuota: x.cuota,
-                descuento: x.descuento,
-              })),
+              producido: Number(foto?.producidoConductor ?? foto?.producido ?? 0),
+              integro: Number(foto?.integroConductor ?? foto?.integro ?? 0),
+              viajes: Number(foto?.viajesConductor ?? foto?.viajes ?? 0),
+              todos: foto?.vehiculosConductor ?? [],
             }
-          : null,
+          : {}),
+      } as LiquidacionHecha,
+    ]);
+  }
+  for (const [clave, hechas] of porConductor) {
+    const entera = hechas.find((h) => !h.vehiculos);
+    if (entera || hechas.length === 1) {
+      const h = entera ?? hechas[0];
+      if (h.vehiculos) h.completa = ((h as LiquidacionHecha & { todos?: number[] }).todos ?? []).every((v) => h.vehiculos!.includes(v));
+      r.set(clave, h);
+      continue;
+    }
+    // Por carro: una sola con la suma; el calculo y el producido, los de la ultima (la que cierra el mes).
+    const ultima = hechas[hechas.length - 1];
+    const vehiculos = hechas.flatMap((h) => h.vehiculos ?? []);
+    const todos = (ultima as LiquidacionHecha & { todos?: number[] }).todos ?? [];
+    const costos = hechas.map((h) => h.costo).filter((x): x is number => x !== null);
+    const pagos = hechas.map((h) => h.pago).filter((x): x is NonNullable<LiquidacionHecha["pago"]> => !!x);
+    r.set(clave, {
+      ...ultima,
+      fechaPago: hechas.map((h) => h.fechaPago).sort()[hechas.length - 1],
+      totalPagado: c2(hechas.reduce((s, h) => s + h.totalPagado, 0)),
+      calculo: [...hechas].reverse().find((h) => h.calculo)?.calculo ?? null,
+      costo: costos.length ? c2(costos.reduce((s, x) => s + x, 0)) : null,
+      rojoViajes: c2(hechas.reduce((s, h) => s + h.rojoViajes, 0)),
+      viajesIds: hechas.flatMap((h) => h.viajesIds),
+      pago: pagos.length
+        ? {
+            cuentasViaje: {
+              saldo: c2(pagos.reduce((s, p) => s + (p.cuentasViaje?.saldo ?? 0), 0)),
+              sinCuenta: pagos.reduce((s, p) => s + (p.cuentasViaje?.sinCuenta ?? 0), 0),
+            },
+            prestamos: pagos.flatMap((p) => p.prestamos ?? []),
+          }
+        : null,
+      vehiculos,
+      completa: todos.every((v) => vehiculos.includes(v)),
+      general: c2(hechas.reduce((s, h) => s + h.general, 0)),
     });
   }
   return r;
@@ -1324,10 +1415,10 @@ async function liquidacionesDe(meses: string[]): Promise<Map<string, Liquidacion
 
 /** Los viajes con que se liquido a un conductor en un mes (los guardados al liquidar o, en las viejas, los de su liquidacion de hoy). */
 async function viajesLiquidados(empleadoId: number, mes: string): Promise<number[] | null> {
-  const [[f]] = await pool.query<RowDataPacket[]>("SELECT detalle FROM liquidaciones_conductor WHERE empleadoId = ? AND mes = ?", [empleadoId, mes]);
-  if (!f) return null;
-  const guardados = json<{ viajesIds?: number[] } | null>(f.detalle, null)?.viajesIds;
-  if (guardados) return guardados;
+  const hecha = (await liquidacionesDe([mes])).get(`${mes}|${empleadoId}`);
+  // Liquidado solo en algunos carros: sus viajes son los del mes.
+  if (!hecha || !hecha.completa) return null;
+  if (hecha.viajesIds.length) return hecha.viajesIds;
   return (await conductores.viajes(mes, null)).filter((v) => v.empleadoId === empleadoId).map((v) => v.cuadroViajeId);
 }
 

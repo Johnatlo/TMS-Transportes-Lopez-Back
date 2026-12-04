@@ -27,7 +27,7 @@ export function primerDiaLibre(congelados: Set<string>, desde: string): string |
  * pagada solo protege los viajes de ese conductor (antes congelaba el mes
  * entero para todas las tarifas y no dejaba corregir valores mal puestos).
  */
-export function viajesBloqueados<V extends { fecha: string; empleadoId: number | null; mesConductor: string }>(
+export function viajesBloqueados<V extends { fecha: string; empleadoId: number | null; mesConductor: string; vehiculoId?: number | null }>(
   viajes: V[],
   c: { mesesCerrados: Set<string>; nominasAprobadas: Array<{ desde: string; hasta: string }>; liquidados: Set<string> },
 ): Array<{ viaje: V; motivo: string }> {
@@ -35,7 +35,8 @@ export function viajesBloqueados<V extends { fecha: string; empleadoId: number |
   for (const v of viajes) {
     if (c.mesesCerrados.has(v.fecha.slice(0, 7))) r.push({ viaje: v, motivo: "mes cerrado en Gastos" });
     else if (c.nominasAprobadas.some((n) => v.fecha >= n.desde && v.fecha <= n.hasta)) r.push({ viaje: v, motivo: "nomina aprobada" });
-    else if (v.empleadoId && c.liquidados.has(`${v.empleadoId}|${v.mesConductor}`)) r.push({ viaje: v, motivo: "su conductor ya se liquido" });
+    else if (v.empleadoId && (c.liquidados.has(`${v.empleadoId}|${v.mesConductor}`) || c.liquidados.has(`${v.empleadoId}|${v.mesConductor}|${v.vehiculoId}`)))
+      r.push({ viaje: v, motivo: "su conductor ya se liquido" });
   }
   return r;
 }

@@ -92,12 +92,17 @@ export async function nominaDeVehiculos(cascadas: Cascada[]): Promise<Map<number
       [ids],
     );
     for (const g of gs) {
-      const foto = leer<{ calculoNomina?: CalculoLinea; rojoViajes?: number }>(g.detalle);
+      const foto = leer<{ calculoNomina?: CalculoLinea; rojoViajes?: number; fraccion?: number }>(g.detalle);
+      // Liquidado por carro: el gasto es solo la parte de ese carro (fraccion del costo del conductor).
+      const calculoFoto =
+        foto?.calculoNomina && foto.fraccion
+          ? (Object.fromEntries(Object.entries(foto.calculoNomina).map(([k, v]) => [k, typeof v === "number" ? v * foto.fraccion! : v])) as CalculoLinea)
+          : foto?.calculoNomina;
       // La UPC adicional va en su propio gasto: no se desglosa.
       const esUpc = /^UPC adicional/i.test(String(g.descripcion ?? ""));
       fuente.set(g.id, {
         total: Number(g.monto),
-        calculo: esUpc ? null : (foto?.calculoNomina ?? leer<CalculoLinea>(g.calculo)),
+        calculo: esUpc ? null : (calculoFoto ?? leer<CalculoLinea>(g.calculo)),
         rojo: esUpc ? 0 : Number(foto?.rojoViajes ?? g.rojoViajes ?? 0),
       });
     }

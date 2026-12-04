@@ -24,3 +24,14 @@ describe("meses congelados (cerrados, reparto aprobado, nomina aprobada, liquida
     expect(viajesBloqueados([v("2026-10-27", 7, "2026-11")], c).length).toBe(1);
   });
 });
+
+describe("viajesBloqueados con liquidacion por carro", () => {
+  test("solo bloquea los viajes del carro liquidado", () => {
+    const viajes = [
+      { fecha: "2026-11-05", empleadoId: 22, mesConductor: "2026-11", vehiculoId: 45 },
+      { fecha: "2026-11-20", empleadoId: 22, mesConductor: "2026-11", vehiculoId: 88 },
+    ];
+    const r = viajesBloqueados(viajes, { mesesCerrados: new Set(), nominasAprobadas: [], liquidados: new Set(["22|2026-11|45"]) });
+    expect(r.map((x) => x.viaje.vehiculoId)).toEqual([45]);
+  });
+});

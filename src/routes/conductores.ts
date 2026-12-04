@@ -149,17 +149,17 @@ conductoresRouter.put("/prestamos/:id/descuento", async (req, res) => {
 conductoresRouter.get("/liquidacion", async (req, res) => {
   await responder(res, () => conductores.liquidacion(req.query.mes, empresaDe(req)));
 });
-/** PUT /api/conductores/liquidacion/:empleadoId/:mes/pago: marca pagada la liquidacion ({ fechaPago }). */
+/** PUT /api/conductores/liquidacion/:empleadoId/:mes/pago: liquida al conductor ({ fechaPago }; por carro: { vehiculoId, conPrestamos }). */
 conductoresRouter.put("/liquidacion/:empleadoId/:mes/pago", async (req, res) => {
   await responder(res, async () => {
     await conductores.pagar(Number(req.params.empleadoId), req.params.mes, req.body ?? {}, usuario(req), empresaDe(req));
     return conductores.liquidacion(req.params.mes, empresaDe(req));
   });
 });
-/** DELETE /api/conductores/liquidacion/:empleadoId/:mes/pago: quita la marca de pagada. */
+/** DELETE /api/conductores/liquidacion/:empleadoId/:mes/pago: quita la liquidacion (?vehiculoId= la de ese carro). */
 conductoresRouter.delete("/liquidacion/:empleadoId/:mes/pago", async (req, res) => {
   await responder(res, async () => {
-    await conductores.quitarPago(Number(req.params.empleadoId), req.params.mes, empresaDe(req));
+    await conductores.quitarPago(Number(req.params.empleadoId), req.params.mes, empresaDe(req), Number(req.query.vehiculoId ?? 0) || 0);
     return conductores.liquidacion(req.params.mes, empresaDe(req));
   });
 });

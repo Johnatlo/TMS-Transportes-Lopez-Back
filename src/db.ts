@@ -840,6 +840,8 @@ export async function initSchema(): Promise<void> {
   // la columna falta: funciona igual en MariaDB y en MySQL.
   const columnas: Array<[tabla: string, columna: string, definicion: string]> = [
     ["vehiculos", "codTipoIdTenedor", "VARCHAR(2) NOT NULL DEFAULT 'N'"],
+    // Liquidacion del conductor por carro (0: todos sus carros del mes).
+    ["liquidaciones_conductor", "vehiculoId", "INT NOT NULL DEFAULT 0"],
     ["vehiculos", "numIdTenedor", "VARCHAR(20)"],
     ["vehiculos", "codTipoCarroceria", "VARCHAR(5) NOT NULL DEFAULT '0'"],
     ["vehiculos", "pesoVehiculoVacio", "DOUBLE"],
@@ -2152,6 +2154,16 @@ export async function initSchema(): Promise<void> {
   );
   if ((valeViejo as unknown[]).length > 0) {
     await pool.query("ALTER TABLE bomba_relacion_vales ADD UNIQUE KEY uq_vale_tramo_tipo (cuadroAnticipoId, tipo), DROP INDEX uq_vale_tramo");
+  }
+
+  // Liquidacion del conductor por carro: una por (conductor, mes, carro). El
+  // indice nuevo empieza por empleadoId: la llave foranea siempre tiene indice.
+  const [liquidacionVieja] = await pool.query(
+    `SELECT 1 FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'liquidaciones_conductor' AND INDEX_NAME = 'uk_liquidacion_mes'`,
+  );
+  if ((liquidacionVieja as unknown[]).length > 0) {
+    await pool.query("ALTER TABLE liquidaciones_conductor ADD UNIQUE KEY uk_liquidacion_carro (empleadoId, mes, vehiculoId), DROP INDEX uk_liquidacion_mes");
   }
 
   // Un recurrente crea un solo gasto por periodo (aunque dos personas abran el libro al tiempo).

@@ -559,20 +559,20 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1383 funciones, componentes, métodos y rutas en 87 archivos._
+_1386 funciones, componentes, métodos y rutas en 87 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
 - [`src/anticipos.ts`](#srcanticiposts) (38)
 - [`src/auth.ts`](#srcauthts) (38)
 - [`src/bitacora.ts`](#srcbitacorats) (13)
-- [`src/calculoConductores.ts`](#srccalculoconductorests) (23)
+- [`src/calculoConductores.ts`](#srccalculoconductorests) (24)
 - [`src/calculoDeudas.ts`](#srccalculodeudasts) (3)
 - [`src/calculoNomina.ts`](#srccalculonominats) (18)
 - [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (17)
 - [`src/cifrado.ts`](#srccifradots) (4)
 - [`src/clientesCobro.ts`](#srcclientescobrots) (3)
-- [`src/conductores.ts`](#srcconductorests) (44)
+- [`src/conductores.ts`](#srcconductorests) (46)
 - [`src/config.ts`](#srcconfigts) (3)
 - [`src/consecutivos.ts`](#srcconsecutivosts) (5)
 - [`src/contexto.ts`](#srccontextots) (1)
@@ -1208,6 +1208,11 @@ _1383 funciones, componentes, métodos y rutas en 87 archivos._
 - **`suma(xs)`** · _función_
   Suma a centavos.
 
+- **`partirValor(total, pesos)`** · _función_
+  Parte un valor segun unos pesos (porcentajes o cualquier proporcion), a
+  centavos; el redondeo lo absorbe el de mayor peso. Sin pesos positivos, todo
+  va al primero.
+
 - **`tipoFleteConductor(t)`** · _función_
   El tipo de un texto (de la base o del Excel): por defecto TON.
 
@@ -1665,8 +1670,14 @@ _1383 funciones, componentes, métodos y rutas en 87 archivos._
 - **`viajeDeFlota(cuadroViajeId, empresa)`** · _función_
   Un viaje de la flota propia (de la empresa, si se da), o error.
 
-- **`exigirSinPagar(empleadoId, mes, que)`** · _función_
-  La liquidacion de ese conductor en ese mes no esta pagada (si lo esta, hay que quitar el pago para cambiar algo).
+- **`exigirSinPagar(empleadoId, mes, que, vehiculoId)`** · _función_
+  La liquidacion de ese conductor en ese mes no esta pagada (si lo esta, hay
+  que quitar el pago para cambiar algo). Liquidado por carro: solo bloquea lo
+  de ese carro (vehiculoId) o, con "prestamos", la liquidacion que desconto
+  los prestamos.
+
+- **`leerFoto(detalle)`** · _función_
+  La foto guardada de una liquidacion (null si esta danada).
 
 - **`exigirSinNominaAprobada(fecha)`** · _función_
   El producido conductor de un viaje que cae en una nomina aprobada no se cambia (reabre la nomina primero).
@@ -1780,8 +1791,14 @@ _1383 funciones, componentes, métodos y rutas en 87 archivos._
     estos valores y al aprobarla no lo carga otra vez. Si ya estaba
     liquidado, solo cambia la fecha.
 
-  - **`conductores.quitarPago(empleadoId, mes, empresa)`** · _método_
-    Quita la liquidacion y el costo que cargo a los vehiculos (no si la nomina del mes ya se aprobo con ella).
+    Si manejo varios carros en el mes se liquida carro por carro
+    ({ vehiculoId }): sus viajes, su rojo y su parte de la nomina; el costo de
+    esa parte va solo a ese carro. Los prestamos del mes se descuentan en el
+    carro que se elija ({ conPrestamos: true }) o, si no, en el ultimo.
+
+  - **`conductores.quitarPago(empleadoId, mes, empresa, vehiculoId)`** · _método_
+    Quita la liquidacion (la de un carro, con vehiculoId) y el costo que cargo
+    a los vehiculos (no si la nomina del mes ya se aprobo con ella).
 
   - **`conductores.devolverRojo(liquidacionConductorId, usuarioId, viajes)`** · _método_
     Devuelve a sus viajes el rojo que una liquidacion paso a la nomina: las
@@ -1802,6 +1819,13 @@ _1383 funciones, componentes, métodos y rutas en 87 archivos._
     lo que recibio el conductor. Lo que no se pueda (un mes cerrado) se deja
     como estaba y se avisa en el registro. Las liquidaciones sin costo
     cargado toman el rojo al aprobar la nomina.
+
+- **`partesDe(c, suyos, reparto, filas)`** · _función_
+  La liquidacion por carro de un conductor que manejo varios en el mes (null
+  si fue uno solo). Cada carro: sus viajes (con su rojo) y su parte de la
+  nomina segun el reparto de su costo. Las ya liquidadas quedan como se
+  liquidaron y lo que falta de la nomina se parte entre las demas, asi entre
+  todas suman lo del mes.
 
 - **`rojoDeViajes(viajes)`** · _función_
   Viajes con cuenta de viaje cuyo rojo aun no paso a una nomina (y con
@@ -3328,7 +3352,7 @@ _1383 funciones, componentes, métodos y rutas en 87 archivos._
   - **`nomina.exigirNoLiquidada(nominaId, lineaId)`** · _método_
     Si el conductor de la linea ya se liquido en Cuentas conductores, su linea no se cambia (queda como se liquido).
 
-  - **`nomina.costoLiquidacion(empleadoId, mes, liquidacion, viajes)`** · _método_
+  - **`nomina.costoLiquidacion(empleadoId, mes, liquidacion, viajes, nominaDada)`** · _método_
     El costo de la nomina de un conductor al liquidarlo en Cuentas
     conductores, para cargarlo de una vez a sus vehiculos: el de su linea en
     la nomina del mes (con su reparto y su UPC adicional) o, si aun no hay
@@ -5685,10 +5709,10 @@ _1383 funciones, componentes, métodos y rutas en 87 archivos._
   GET /api/conductores/liquidacion?mes=AAAA-MM: liquidacion de cada conductor en el mes.
 
 - **`PUT /liquidacion/:empleadoId/:mes/pago`** · _ruta HTTP_
-  PUT /api/conductores/liquidacion/:empleadoId/:mes/pago: marca pagada la liquidacion ({ fechaPago }).
+  PUT /api/conductores/liquidacion/:empleadoId/:mes/pago: liquida al conductor ({ fechaPago }; por carro: { vehiculoId, conPrestamos }).
 
 - **`DELETE /liquidacion/:empleadoId/:mes/pago`** · _ruta HTTP_
-  DELETE /api/conductores/liquidacion/:empleadoId/:mes/pago: quita la marca de pagada.
+  DELETE /api/conductores/liquidacion/:empleadoId/:mes/pago: quita la liquidacion (?vehiculoId= la de ese carro).
 
 ### `src/routes/control.ts`
 

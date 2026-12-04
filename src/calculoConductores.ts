@@ -98,6 +98,22 @@ const c2 = (v: number) => Math.round(v * 100 + Number.EPSILON) / 100;
 /** Suma a centavos. */
 const suma = (xs: number[]) => c2(xs.reduce((s, x) => s + x, 0));
 
+/**
+ * Parte un valor segun unos pesos (porcentajes o cualquier proporcion), a
+ * centavos; el redondeo lo absorbe el de mayor peso. Sin pesos positivos, todo
+ * va al primero.
+ */
+export function partirValor(total: number, pesos: number[]): number[] {
+  if (!pesos.length) return [];
+  const positivos = pesos.map((p) => Math.max(0, p));
+  const s = positivos.reduce((a, b) => a + b, 0);
+  const fracciones = s > 0 ? positivos.map((p) => p / s) : positivos.map((_, i) => (i === 0 ? 1 : 0));
+  const r = fracciones.map((f) => c2(total * f));
+  const mayor = fracciones.indexOf(Math.max(...fracciones));
+  r[mayor] = c2(r[mayor] + c2(total - suma(r)));
+  return r;
+}
+
 /** Conceptos de gasto de la hoja de cuenta de viaje, en su orden. */
 export const CONCEPTOS = [
   ["acpm", "ACPM"],
