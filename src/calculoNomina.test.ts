@@ -400,3 +400,30 @@ describe("a quien se le cuenta un viaje (quien lo manejo, luego el vehiculo)", (
     expect(p.get(2)?.total).toBe(70);
   });
 });
+
+describe("sueldo del mes escrito a mano", () => {
+  test("en 0: no se le paga basico, pero aportes y prestaciones van sobre el basico legal; la empresa asume su salud y pension", () => {
+    const normal = calcularLinea({ ...CONDUCTOR, producido: 0, integro: 0, ajuste: 0 }, P2026);
+    const cero = calcularLinea({ ...CONDUCTOR, producido: 0, integro: 0, ajuste: 0, sueldoMes: 0 }, P2026);
+    expect(cero.basico).toBe(0);
+    expect(cero.baseSalarial).toBe(normal.salarial);
+    for (const k of ["ibc", "auxilio", "saludEmpleado", "pensionEmpleado", "pensionEmpleador", "arl", "caja", "prima", "cesantias", "vacaciones"] as const)
+      expect(cero[k]).toBe(normal[k]);
+    // Solo recibe el auxilio; su salud y pension (mas que el auxilio) las paga la empresa: neto 0.
+    expect(cero.neto).toBe(0);
+    expect(cero.aportesAsumidos).toBe(Math.round((cero.saludEmpleado + cero.pensionEmpleado - cero.auxilio) * 100) / 100);
+    expect(gastoDeLinea(cero).total).toBe(cero.costoTotal);
+  });
+
+  test("con un sueldo distinto se paga ese basico y el resto del calculo no cambia", () => {
+    const e = { ...CONDUCTOR, producido: 10_000_000, integro: 0, ajuste: 0, salarioAdicional: 200_000 };
+    const normal = calcularLinea(e, P2026);
+    const otro = calcularLinea({ ...e, sueldoMes: 500_000 }, P2026);
+    expect(otro.basico).toBe(500_000);
+    expect(otro.salarial).toBe(500_000 + normal.variable);
+    // Sobre el basico legal (el minimo, sin el adicional de 200.000).
+    expect(otro.baseSalarial).toBe(P2026.smmlv + normal.variable);
+    expect(otro.aportesAsumidos).toBe(0);
+    expect(otro.neto).toBe(Math.round((otro.devengado - otro.saludEmpleado - otro.pensionEmpleado) * 100) / 100);
+  });
+});

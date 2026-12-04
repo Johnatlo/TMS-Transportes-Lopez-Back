@@ -1315,6 +1315,11 @@ _1373 funciones, componentes, métodos y rutas en 87 archivos._
 >   Los viajes con flete conductor INTEGRO (urbanos con valor fijo) no van al
 >   %: su valor se le paga completo, repartido entre salarial y viaticos en la
 >   misma proporcion de los porcentajes (4/9 y 5/9).
+> - Sueldo del mes escrito a mano (sueldoMes, puede ser 0): es lo que se le
+>   paga de basico ese mes, pero los aportes, el auxilio y las prestaciones se
+>   calculan igual sobre el basico legal vigente (el minimo del ano por los
+>   dias). Si lo que recibe no alcanza para su salud y pension, esa parte la
+>   asume la empresa (aportesAsumidos) y el neto queda en 0.
 > - Auxilio de transporte: si el empleado lo tiene y gana hasta 2 minimos.
 > - Aportes (salud y pension del empleado; pension, salud, ARL y caja del
 >   empleador) se redondean hacia arriba a la centena, como la PILA.
@@ -3326,7 +3331,7 @@ _1373 funciones, componentes, métodos y rutas en 87 archivos._
     carga otra vez).
 
   - **`nomina.actualizarLinea(nominaId, lineaId, d)`** · _método_
-    Cambia dias, producido, vehiculo o ajuste de una linea.
+    Cambia dias, producido, vehiculo, sueldo del mes (null = el normal) o ajuste de una linea.
 
   - **`nomina.periodoProducido(nominaId, d)`** · _método_
     Cambia de donde sale el producido de la nomina ({ producidoDesde, producidoHasta }).

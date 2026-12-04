@@ -56,7 +56,7 @@ export function desglosarNomina(monto: number, total: number, calculo: CalculoLi
   const f = monto / total;
   const base = c2(total - rojo);
   // La UPC adicional va en su propio gasto (al vehiculo que se elija).
-  const crudos = CONCEPTOS_GASTO.filter(([k]) => k !== "upcAdicional" && calculo[k]).map(([k]) => ({ clave: k as string, valor: calculo[k] }));
+  const crudos = CONCEPTOS_GASTO.filter(([k]) => k !== "upcAdicional" && calculo[k]).map(([k]) => ({ clave: k as string, valor: calculo[k] ?? 0 }));
   const sumaCalculo = crudos.reduce((s, x) => s + x.valor, 0);
   if (Math.abs(sumaCalculo - base) > 1) crudos.push({ clave: "otros", valor: c2(base - sumaCalculo) });
   if (rojo) crudos.push({ clave: "rojo", valor: rojo });

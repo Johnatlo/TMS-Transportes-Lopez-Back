@@ -1315,6 +1315,8 @@ export async function initSchema(): Promise<void> {
     ["rentabilidad_retenciones", "descuenta", "TINYINT(1) NOT NULL DEFAULT 1"],
     // Gasto provisional de una linea de una nomina en borrador (origen NOMINA_PROV): se ve en Gastos antes de cerrarla.
     ["nomina_lineas", "gastoProvisionalId", "INT"],
+    // Sueldo basico del mes escrito a mano (puede ser 0); aportes y prestaciones van sobre el basico legal.
+    ["nomina_lineas", "sueldoMes", "DECIMAL(15,2)"],
     ["gastos_recurrentes", "conceptoId", "INT"],
     ["gastos", "recurrenteId", "INT"],
     ["gastos", "periodo", "DATE"],

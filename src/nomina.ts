@@ -104,6 +104,8 @@ export interface LineaNomina {
   porVehiculo: Array<{ vehiculoId: number; placa: string; producido: number; integro?: number; viajes: number; sinTarifa: number }>;
   ajuste: number;
   notaAjuste: string | null;
+  /** Sueldo basico del mes escrito a mano (puede ser 0); null = el normal. */
+  sueldoMes: number | null;
   /** Lo que entro al calculo (salario, porcentajes, riesgo...). */
   entrada: EntradaLinea;
   calculo: CalculoLinea;
@@ -242,7 +244,10 @@ async function parametrosDelAnio(anio: number): Promise<ParametrosNomina> {
 }
 
 /** Lo que entra al calculo de una linea a partir del empleado. */
-function entradaDe(e: Empleado, l: { dias: number; producido: number; integro?: number; ajuste: number; upcAdicional?: number }): EntradaLinea {
+function entradaDe(
+  e: Empleado,
+  l: { dias: number; producido: number; integro?: number; ajuste: number; upcAdicional?: number; sueldoMes?: number | null },
+): EntradaLinea {
   return {
     salarioBase: e.salarioBase,
     salarioAdicional: e.salarioAdicional,
@@ -255,6 +260,7 @@ function entradaDe(e: Empleado, l: { dias: number; producido: number; integro?: 
     integro: l.integro ?? 0,
     ajuste: l.ajuste,
     upcAdicional: l.upcAdicional ?? 0,
+    sueldoMes: l.sueldoMes ?? null,
   };
 }
 
@@ -525,6 +531,7 @@ export const nomina = {
           integro,
           ajuste: Number(l.ajuste),
           upcAdicional: Number(l.upcAdicional ?? 0),
+          sueldoMes: l.sueldoMes === null || l.sueldoMes === undefined ? null : Number(l.sueldoMes),
         };
         const entrada = aprobada ? json<EntradaLinea>(l.entrada, entradaDe(e, valores)) : entradaDe(e, valores);
         const guardado = aprobada ? json<CalculoLinea | null>(l.calculo, null) : null;
@@ -613,7 +620,7 @@ export const nomina = {
             : null,
         });
       }
-      const suma = (k: keyof CalculoLinea) => Math.round(propias.reduce((s, l) => s + l.calculo[k], 0) * 100) / 100;
+      const suma = (k: keyof CalculoLinea) => Math.round(propias.reduce((s, l) => s + (l.calculo[k] ?? 0), 0) * 100) / 100;
       return {
         id: n.id,
         desde: dia(n.desde)!,
@@ -764,7 +771,7 @@ export const nomina = {
     return { calculo, general: gasto.general, upcs: [], reparto, causaDesde: periodo.desde, causaHasta: periodo.hasta, yaEnGastos: false };
   },
 
-  /** Cambia dias, producido, vehiculo o ajuste de una linea. */
+  /** Cambia dias, producido, vehiculo, sueldo del mes (null = el normal) o ajuste de una linea. */
   async actualizarLinea(nominaId: number, lineaId: number, d: Record<string, unknown>): Promise<void> {
     await this.exigirBorrador(nominaId);
     await this.exigirNoLiquidada(nominaId, lineaId);
@@ -781,6 +788,10 @@ export const nomina = {
       valores.push(numero(d.producido, "el producido"));
     }
     if (d.producidoManual === false) sets.push("producidoManual = 0");
+    if ("sueldoMes" in d) {
+      sets.push("sueldoMes = ?");
+      valores.push(d.sueldoMes === null || d.sueldoMes === "" ? null : numero(d.sueldoMes, "el sueldo del mes"));
+    }
     if ("vehiculoId" in d) {
       sets.push("vehiculoId = ?");
       valores.push(d.vehiculoId ? Number(d.vehiculoId) : null);

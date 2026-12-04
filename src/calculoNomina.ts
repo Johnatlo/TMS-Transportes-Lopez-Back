@@ -11,6 +11,11 @@
  *   Los viajes con flete conductor INTEGRO (urbanos con valor fijo) no van al
  *   %: su valor se le paga completo, repartido entre salarial y viaticos en la
  *   misma proporcion de los porcentajes (4/9 y 5/9).
+ * - Sueldo del mes escrito a mano (sueldoMes, puede ser 0): es lo que se le
+ *   paga de basico ese mes, pero los aportes, el auxilio y las prestaciones se
+ *   calculan igual sobre el basico legal vigente (el minimo del ano por los
+ *   dias). Si lo que recibe no alcanza para su salud y pension, esa parte la
+ *   asume la empresa (aportesAsumidos) y el neto queda en 0.
  * - Auxilio de transporte: si el empleado lo tiene y gana hasta 2 minimos.
  * - Aportes (salud y pension del empleado; pension, salud, ARL y caja del
  *   empleador) se redondean hacia arriba a la centena, como la PILA.
@@ -71,11 +76,21 @@ export interface EntradaLinea {
   ajuste: number;
   /** UPC adicional del mes (salud de beneficiarios adicionales; la paga la empresa). */
   upcAdicional?: number;
+  /**
+   * Sueldo basico que se le paga este mes, escrito a mano (puede ser 0); null =
+   * el normal. Los aportes y prestaciones van sobre el basico legal vigente.
+   */
+  sueldoMes?: number | null;
 }
 
 /** El resultado de una linea. */
 export interface CalculoLinea {
+  /** El basico que se le paga (el escrito a mano del mes, si lo hay). */
   basico: number;
+  /** Base salarial de aportes y prestaciones: con sueldo a mano, el basico legal + el variable (si no, = salarial). */
+  baseSalarial?: number;
+  /** Salud y pension del empleado que paga la empresa porque lo que recibe no alcanza (sueldo a mano). */
+  aportesAsumidos?: number;
   variable: number;
   salarial: number;
   viaticos: number;
@@ -98,7 +113,7 @@ export interface CalculoLinea {
   /** UPC adicional (va con la salud en la planilla; la paga la empresa). */
   upcAdicional: number;
   ajuste: number;
-  /** Aportes + UPC adicional + provisiones + ajuste. */
+  /** Aportes + UPC adicional + provisiones + aportes asumidos + ajuste. */
   costoEmpleador: number;
   /** Devengado + costo del empleador: lo que va a la rentabilidad. */
   costoTotal: number;
@@ -129,15 +144,19 @@ export function pagoProducido(producido: number, integro: number, pctSalarial: n
 export function calcularLinea(e: EntradaLinea, p: ParametrosNomina): CalculoLinea {
   const dias = Math.max(0, Math.min(30, e.dias));
   const mensual = (e.salarioBase ?? p.smmlv) + e.salarioAdicional;
-  const basico = c2((mensual * dias) / 30);
+  const aMano = e.sueldoMes !== undefined && e.sueldoMes !== null && Number.isFinite(e.sueldoMes);
+  // Lo que se le paga de basico: el escrito a mano del mes o el normal por los dias.
+  const basico = aMano ? c2(Math.max(0, e.sueldoMes as number)) : c2((mensual * dias) / 30);
   const { variable, viaticos } = pagoProducido(e.producido, e.integro ?? 0, e.pctSalarial, e.pctViaticos);
   const salarial = c2(basico + variable);
-  const tieneAuxilio = e.auxilio && dias > 0 && (salarial * 30) / dias <= 2 * p.smmlv;
+  // Aportes y prestaciones: con sueldo a mano, sobre el basico legal vigente (el minimo por los dias).
+  const baseSalarial = aMano ? c2((p.smmlv * dias) / 30 + variable) : salarial;
+  const tieneAuxilio = e.auxilio && dias > 0 && (baseSalarial * 30) / dias <= 2 * p.smmlv;
   const auxilio = tieneAuxilio ? c2((p.auxilioTransporte * dias) / 30) : 0;
   const devengado = c2(salarial + viaticos + auxilio);
   // Ley 1393: lo no salarial que pase del limite sobre el total entra al IBC.
-  const exceso = Math.max(0, viaticos - pct(salarial + viaticos, p.limiteNoSalarial));
-  const ibc = c2(salarial + exceso);
+  const exceso = Math.max(0, viaticos - pct(baseSalarial + viaticos, p.limiteNoSalarial));
+  const ibc = c2(baseSalarial + exceso);
   const saludEmpleado = pila(pct(ibc, p.saludEmpleado));
   const pensionEmpleado = pila(pct(ibc, p.pensionEmpleado));
   const riesgo = Math.max(1, Math.min(5, Math.round(e.riesgoArl))) - 1;
@@ -145,15 +164,22 @@ export function calcularLinea(e: EntradaLinea, p: ParametrosNomina): CalculoLine
   const saludEmpleador = pila(pct(ibc, p.saludEmpleador));
   const arl = pila(pct(ibc, p.arl[riesgo]));
   const caja = pila(pct(ibc, p.caja));
-  const prima = pct(salarial + auxilio, p.prima);
-  const cesantias = pct(salarial + auxilio, p.cesantias);
+  const prima = pct(baseSalarial + auxilio, p.prima);
+  const cesantias = pct(baseSalarial + auxilio, p.cesantias);
   const interesesCesantias = pct(cesantias, p.interesesCesantias);
-  const vacaciones = pct(salarial, p.vacaciones);
+  const vacaciones = pct(baseSalarial, p.vacaciones);
+  // Con sueldo a mano: si lo que recibe no alcanza para su salud y pension, la diferencia la paga la empresa.
+  const netoBruto = c2(devengado - saludEmpleado - pensionEmpleado);
+  const aportesAsumidos = aMano && netoBruto < 0 ? c2(-netoBruto) : 0;
   const ajuste = c2(e.ajuste);
   const upcAdicional = c2(e.upcAdicional ?? 0);
-  const costoEmpleador = c2(pensionEmpleador + saludEmpleador + upcAdicional + arl + caja + prima + cesantias + interesesCesantias + vacaciones + ajuste);
+  const costoEmpleador = c2(
+    pensionEmpleador + saludEmpleador + upcAdicional + arl + caja + prima + cesantias + interesesCesantias + vacaciones + aportesAsumidos + ajuste,
+  );
   return {
     basico,
+    baseSalarial,
+    aportesAsumidos,
     variable,
     salarial,
     viaticos,
@@ -162,7 +188,7 @@ export function calcularLinea(e: EntradaLinea, p: ParametrosNomina): CalculoLine
     ibc,
     saludEmpleado,
     pensionEmpleado,
-    neto: c2(devengado - saludEmpleado - pensionEmpleado),
+    neto: c2(netoBruto + aportesAsumidos),
     pensionEmpleador,
     saludEmpleador,
     arl,
@@ -196,6 +222,7 @@ export const CONCEPTOS_GASTO = [
   ["cesantias", "Cesantias"],
   ["interesesCesantias", "Intereses de cesantias"],
   ["vacaciones", "Vacaciones"],
+  ["aportesAsumidos", "Aportes del empleado que asume la empresa"],
   ["ajuste", "Ajuste"],
 ] as const;
 export type ConceptoGasto = (typeof CONCEPTOS_GASTO)[number][0];
@@ -207,7 +234,8 @@ export type ConceptoGasto = (typeof CONCEPTOS_GASTO)[number][0];
  */
 export function gastoDeLinea(c: CalculoLinea, excluidos: readonly string[] = []): { general: number; upc: number; total: number } {
   const incluido = (k: ConceptoGasto) => !excluidos.includes(k);
-  const general = c2(CONCEPTOS_GASTO.filter(([k]) => k !== "upcAdicional" && incluido(k)).reduce((s, [k]) => s + c[k], 0));
+  // Las nominas aprobadas antes de los aportes asumidos no los traen: 0.
+  const general = c2(CONCEPTOS_GASTO.filter(([k]) => k !== "upcAdicional" && incluido(k)).reduce((s, [k]) => s + (c[k] ?? 0), 0));
   const upc = incluido("upcAdicional") ? c.upcAdicional : 0;
   return { general, upc, total: c2(general + upc) };
 }
