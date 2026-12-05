@@ -9,8 +9,8 @@
  *   es salario: no paga aportes ni genera prestaciones (salvo lo que pase del
  *   limite no salarial de la Ley 1393, 40 % del total, que entra al IBC).
  *   Los viajes con flete conductor INTEGRO (urbanos con valor fijo) no van al
- *   %: su valor se le paga completo, repartido entre salarial y viaticos en la
- *   misma proporcion de los porcentajes (4/9 y 5/9).
+ *   % salarial: su valor suma completo al sueldo variable y entra a la base
+ *   del % de viaticos.
  * - Sueldo del mes escrito a mano (sueldoMes, puede ser 0): es lo que se le
  *   paga de basico ese mes, pero los aportes, el auxilio y las prestaciones se
  *   calculan igual sobre el basico legal vigente (el minimo del ano por los
@@ -127,16 +127,15 @@ export const pila = (v: number) => (v <= 0 ? 0 : Math.ceil(c2(v) / 100 - 1e-9) *
 const pct = (v: number, p: number) => c2((v * p) / 100);
 
 /**
- * Lo que el conductor gana por sus viajes: el % salarial y de viaticos del
- * producido, mas los viajes integros completos, repartidos entre salarial y
- * viaticos en la proporcion de los porcentajes (sin porcentajes, todo salarial).
+ * Lo que el conductor gana por sus viajes: el sueldo variable es el % salarial
+ * del producido mas los viajes integros completos; los viaticos, el % de
+ * viaticos del producido con los integros (el integro no va al % salarial pero
+ * si entra a la base de los viaticos).
  */
 export function pagoProducido(producido: number, integro: number, pctSalarial: number, pctViaticos: number): { variable: number; viaticos: number } {
-  const total = pctSalarial + pctViaticos;
-  const integroSalarial = total > 0 ? c2((integro * pctSalarial) / total) : c2(integro);
   return {
-    variable: c2(pct(producido, pctSalarial) + integroSalarial),
-    viaticos: c2(pct(producido, pctViaticos) + c2(integro) - integroSalarial),
+    variable: c2(pct(producido, pctSalarial) + c2(integro)),
+    viaticos: pct(producido + integro, pctViaticos),
   };
 }
 

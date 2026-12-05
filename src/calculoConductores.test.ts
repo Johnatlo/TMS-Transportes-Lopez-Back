@@ -128,7 +128,7 @@ describe("flete conductor INTEGRO", () => {
       prestamos: 0,
     });
     expect([l.producido, l.integro]).toEqual([4_200_000, 200_000]);
-    expect(l.salarial + l.viaticos).toBeCloseTo(4_200_000 * 0.09 + 200_000, 2);
+    expect(l.salarial + l.viaticos).toBeCloseTo(4_200_000 * 0.09 + 200_000 + 200_000 * 0.05, 2);
   });
 });
 
