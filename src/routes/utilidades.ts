@@ -181,6 +181,22 @@ utilidadesRouter.delete("/pagos/:id", async (req, res) => {
   });
 });
 
+/** GET /api/utilidades/ajuste-historico: la simulacion guardada de lo que no se les cobro a los carros en anos anteriores. Solo total. */
+utilidadesRouter.get("/ajuste-historico", async (req, res) => {
+  await responder(res, () => {
+    exigirTotal(req);
+    return utilidades.ajusteHistorico();
+  });
+});
+
+/** PUT /api/utilidades/ajuste-historico: guarda la simulacion ({ datos }). Solo total. */
+utilidadesRouter.put("/ajuste-historico", async (req, res) => {
+  await responder(res, () => {
+    exigirTotal(req);
+    return utilidades.guardarAjusteHistorico(req.body?.datos, req.usuario?.id ?? null);
+  });
+});
+
 /** GET /api/utilidades/:mes: cascada, fondos y reparto del mes ("AAAA-MM"), segun lo que ve el rol. */
 utilidadesRouter.get("/:mes", async (req, res) => {
   await responder(res, async () => {

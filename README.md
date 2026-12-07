@@ -559,7 +559,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1391 funciones, componentes, métodos y rutas en 87 archivos._
+_1395 funciones, componentes, métodos y rutas en 87 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -633,7 +633,7 @@ _1391 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
 - [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (30)
 - [`src/routes/usuarios.ts`](#srcroutesusuariosts) (5)
-- [`src/routes/utilidades.ts`](#srcroutesutilidadests) (27)
+- [`src/routes/utilidades.ts`](#srcroutesutilidadests) (29)
 - [`src/scripts/borrar-viaje.ts`](#srcscriptsborrarviajets) (6)
 - [`src/scripts/cargar-datos.ts`](#srcscriptscargardatosts) (3)
 - [`src/scripts/crear-usuario.ts`](#srcscriptscrearusuariots) (1)
@@ -646,7 +646,7 @@ _1391 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/seguimiento.ts`](#srcseguimientots) (51)
 - [`src/tarifasFlete.ts`](#srctarifasfletets) (16)
 - [`src/terceros.ts`](#srctercerosts) (13)
-- [`src/utilidades.ts`](#srcutilidadests) (42)
+- [`src/utilidades.ts`](#srcutilidadests) (44)
 - [`src/vigencias.ts`](#srcvigenciasts) (3)
 
 ### `src/accesos.ts`
@@ -6802,6 +6802,12 @@ _1391 funciones, componentes, métodos y rutas en 87 archivos._
 - **`DELETE /pagos/:id`** · _ruta HTTP_
   DELETE /api/utilidades/pagos/:id: borra un pago registrado por error. Solo total.
 
+- **`GET /ajuste-historico`** · _ruta HTTP_
+  GET /api/utilidades/ajuste-historico: la simulacion guardada de lo que no se les cobro a los carros en anos anteriores. Solo total.
+
+- **`PUT /ajuste-historico`** · _ruta HTTP_
+  PUT /api/utilidades/ajuste-historico: guarda la simulacion ({ datos }). Solo total.
+
 - **`GET /:mes`** · _ruta HTTP_
   GET /api/utilidades/:mes: cascada, fondos y reparto del mes ("AAAA-MM"), segun lo que ve el rol.
 
@@ -7627,6 +7633,14 @@ _1391 funciones, componentes, métodos y rutas en 87 archivos._
 
   - **`utilidades.fondos()`** · _método_
     Configuracion del fondo de cada vehiculo de la flota propia (base y saldo inicial).
+
+  - **`utilidades.ajusteHistorico()`** · _método_
+    El ajuste historico guardado (Reparto a socios > Ajuste historico): los
+    parametros, la flota y lo que se cobra, tal como se dejaron en pantalla
+    (el calculo se hace en el navegador). null si nunca se ha guardado.
+
+  - **`utilidades.guardarAjusteHistorico(datos, usuarioId)`** · _método_
+    Guarda el ajuste historico (un objeto; maximo 2 MB).
 
   - **`utilidades.guardarFondo(vehiculoId, d)`** · _método_
     Cambia la base, el saldo inicial y el mes desde el que se lleva la cuenta del fondo de un vehiculo ({ base, saldoInicial, nota?, desde? }).

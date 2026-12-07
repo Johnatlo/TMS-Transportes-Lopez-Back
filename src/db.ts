@@ -1695,6 +1695,15 @@ export async function initSchema(): Promise<void> {
       INDEX idx_pago_socio (socioId, fecha)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  // Ajuste historico (Reparto a socios): la simulacion de lo que no se les cobro a los carros (aportes, prestaciones y oficina), en JSON.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ajuste_historico (
+      id INT PRIMARY KEY,
+      datos LONGTEXT NOT NULL,
+      actualizadoPorId INT,
+      actualizadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   // Fondo de cada vehiculo: base que no se reparte y saldo con que arranca.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS fondos_vehiculo (

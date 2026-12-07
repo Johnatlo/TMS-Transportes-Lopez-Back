@@ -897,6 +897,29 @@ export const utilidades = {
     }));
   },
 
+  /**
+   * El ajuste historico guardado (Reparto a socios > Ajuste historico): los
+   * parametros, la flota y lo que se cobra, tal como se dejaron en pantalla
+   * (el calculo se hace en el navegador). null si nunca se ha guardado.
+   */
+  async ajusteHistorico(): Promise<{ datos: unknown; actualizadoEn: string } | null> {
+    const [[f]] = await pool.query<RowDataPacket[]>("SELECT datos, DATE_FORMAT(actualizadoEn, '%Y-%m-%d %H:%i') AS en FROM ajuste_historico WHERE id = 1");
+    if (!f) return null;
+    return { datos: JSON.parse(String(f.datos)), actualizadoEn: String(f.en) };
+  },
+
+  /** Guarda el ajuste historico (un objeto; maximo 2 MB). */
+  async guardarAjusteHistorico(datos: unknown, usuarioId: number | null): Promise<{ datos: unknown; actualizadoEn: string } | null> {
+    if (!datos || typeof datos !== "object" || Array.isArray(datos)) throw new ErrorCuadro("No hay ajuste para guardar.");
+    const texto = JSON.stringify(datos);
+    if (texto.length > 2_000_000) throw new ErrorCuadro("El ajuste es demasiado grande.");
+    await pool.query(
+      "INSERT INTO ajuste_historico (id, datos, actualizadoPorId) VALUES (1, ?, ?) ON DUPLICATE KEY UPDATE datos = VALUES(datos), actualizadoPorId = VALUES(actualizadoPorId)",
+      [texto, usuarioId],
+    );
+    return this.ajusteHistorico();
+  },
+
   /** Cambia la base, el saldo inicial y el mes desde el que se lleva la cuenta del fondo de un vehiculo ({ base, saldoInicial, nota?, desde? }). */
   async guardarFondo(vehiculoId: number, d: Record<string, unknown>): Promise<void> {
     const base = Number(d.base);
