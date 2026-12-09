@@ -2,6 +2,7 @@ import { Router, type Response } from "express";
 import { bombas, cuadro, ErrorCuadro, hoyColombia } from "../cuadro";
 import { facturacion } from "../facturacion";
 import { anticipos } from "../anticipos";
+import { marcarRevisado, revisarAnticipos } from "../revisionAnticipos";
 import { relacionesBomba } from "../relacionesBomba";
 import { reportes } from "../reportes";
 import { fechaVigencia } from "../vigencias";
@@ -80,6 +81,21 @@ cuadroRouter.post("/pagos/importar", async (req, res) => {
   await responder(res, () => {
     if (rolDePeticion(req) !== "TOTAL") throw new ErrorCuadro("Solo el rol de acceso total carga el Excel de pagos.");
     return importarPagos(req.body?.filas, req.usuario?.id ?? null);
+  });
+});
+/**
+ * GET /api/cuadro/anticipos/revisar: anticipos que probablemente estan en el
+ * viaje equivocado (vueltas viejas o lejanas, vueltas sin ida, viajes con
+ * varios anticipos, posibles duplicados), con los viajes propuestos.
+ */
+cuadroRouter.get("/anticipos/revisar", async (_req, res) => {
+  res.json(await revisarAnticipos());
+});
+/** POST /api/cuadro/anticipos/revisar/ok: marca un caso "esta bien asi" ({ clave }). Devuelve los casos. */
+cuadroRouter.post("/anticipos/revisar/ok", async (req, res) => {
+  await responder(res, async () => {
+    await marcarRevisado(req.body?.clave, req.usuario?.id ?? null);
+    return revisarAnticipos();
   });
 });
 /** GET /api/cuadro/anticipos/resumen: deuda, pagado, abonado por el socio, pendiente y cupo con la bomba. */

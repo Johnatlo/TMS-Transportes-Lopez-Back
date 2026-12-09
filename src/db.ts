@@ -499,6 +499,14 @@ export async function initSchema(): Promise<void> {
   // Tanqueos: un anticipo entregado en una bomba (EDS) de una vez, que puede
   // cubrir el viaje de ida y el de vuelta. Es lo que se corrobora con la
   // factura de la bomba. Cada tramo (ida o vuelta) va en cuadro_anticipos.
+  // Casos de la revision de anticipos marcados "esta bien asi" (ver src/revisionAnticipos.ts).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS anticipos_revision_ok (
+      clave VARCHAR(120) PRIMARY KEY,
+      usuarioId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS anticipos_tanqueo (
       id INT AUTO_INCREMENT PRIMARY KEY,

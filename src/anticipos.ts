@@ -34,6 +34,7 @@ import { pool } from "./db";
 import { anioPosible, dia, ErrorCuadro, hoyColombia } from "./cuadro";
 import { fechaVigencia } from "./vigencias";
 import { sqlFlota } from "./flota";
+import { cargarDatosRevision, indicesRevision, sugerirVuelta } from "./revisionAnticipos";
 
 export type Tramo = "IDA" | "VUELTA";
 
@@ -195,6 +196,16 @@ export function avisosRepetido(valores: number[], existentes: AnticipoDelDia[]):
   return [...new Set(avisos)];
 }
 
+/** Viaje sugerido para una vuelta pendiente, con lo que ya tiene de anticipos. */
+export interface ViajeSugerido {
+  id: number;
+  fecha: string;
+  empresa: string;
+  manifiesto: string | null;
+  /** Suma de los anticipos que ese viaje ya tiene (0 = ninguno). */
+  anticiposViaje: number;
+}
+
 /** Un tramo del cuadro de anticipos (una fila por viaje). */
 export interface FilaAnticipo {
   id: number;
@@ -204,8 +215,8 @@ export interface FilaAnticipo {
   placa: string | null;
   /** Viaje al que se suma; null = vuelta pendiente (se asigna a mano). */
   cuadroViajeId: number | null;
-  /** Vuelta pendiente: el viaje que SOFI sugiere (el siguiente de la placa despues de la ida). Solo sugerencia. */
-  viajeSugerido?: { id: number; fecha: string; empresa: string; manifiesto: string | null } | null;
+  /** Vuelta pendiente: el viaje que SOFI sugiere (ver vueltasSugeridas). Solo sugerencia. */
+  viajeSugerido?: ViajeSugerido | null;
   empresa: string | null;
   manifiesto: string | null;
   /** Remision del viaje en el Cuadro pagos (para buscar por ella). */
@@ -560,30 +571,26 @@ export const anticipos = {
   },
 
   /**
-   * Sugerencia para cada vuelta pendiente: el proximo viaje de su placa (el
-   * primero del cuadro, no anulado, despues del viaje de ida, por fecha y
-   * luego por orden de creacion). No asigna nada: se muestra para que alguien
-   * la confirme. Devuelve el viaje sugerido por id de tramo.
+   * Sugerencia para cada vuelta pendiente (ver sugerirVuelta): un viaje de su
+   * placa hasta DIAS_SUGERENCIA dias despues de la ida, que no sea ya la
+   * vuelta de otro tanqueo, prefiriendo los que no tienen anticipo; con lo
+   * que ese viaje ya tiene de anticipos (para avisar antes de asignar). No
+   * asigna nada. Devuelve el viaje sugerido por id de tramo.
    */
-  async vueltasSugeridas(): Promise<Map<number, { id: number; fecha: string; empresa: string; manifiesto: string | null }>> {
-    const r = new Map<number, { id: number; fecha: string; empresa: string; manifiesto: string | null }>();
+  async vueltasSugeridas(): Promise<Map<number, ViajeSugerido>> {
+    const r = new Map<number, ViajeSugerido>();
     const [pendientes] = await pool.query<RowDataPacket[]>(
-      `SELECT v.id, v.placa, ida.cuadroViajeId AS viajeIda, c.fecha AS fechaIda
-         FROM cuadro_anticipos v
-         JOIN cuadro_anticipos ida ON ida.tanqueoId = v.tanqueoId AND ida.tramo = 'IDA'
-         JOIN cuadro_viajes c ON c.id = ida.cuadroViajeId
-        WHERE v.tramo = 'VUELTA' AND v.cuadroViajeId IS NULL`,
+      "SELECT DISTINCT REPLACE(placa, '-', '') AS placa FROM cuadro_anticipos WHERE tramo = 'VUELTA' AND cuadroViajeId IS NULL AND tanqueoId IS NOT NULL",
     );
-    for (const p of pendientes) {
-      const [siguiente] = await pool.query<RowDataPacket[]>(
-        `SELECT id, fecha, empresa, manifiesto FROM cuadro_viajes
-          WHERE anulado = 0 AND REPLACE(placa, '-', '') = ? AND id <> ?
-            AND (fecha > ? OR (fecha = ? AND id > ?))
-          ORDER BY fecha, id LIMIT 1`,
-        [p.placa, p.viajeIda, p.fechaIda, p.fechaIda, p.viajeIda],
-      );
-      const s = siguiente[0];
-      if (s) r.set(p.id, { id: s.id, fecha: dia(s.fecha)!, empresa: s.empresa, manifiesto: s.manifiesto ?? null });
+    if (!pendientes.length) return r;
+    const { tramos, viajes } = await cargarDatosRevision(pendientes.map((p) => String(p.placa)));
+    const ix = indicesRevision(tramos, viajes);
+    for (const t of tramos) {
+      if (t.tramo !== "VUELTA" || t.cuadroViajeId || !t.tanqueoId) continue;
+      const ida = (ix.delTanqueo.get(t.tanqueoId) ?? []).find((x) => x.tramo === "IDA");
+      const idaViaje = ida?.cuadroViajeId ? ix.viaje.get(ida.cuadroViajeId) : undefined;
+      const s = idaViaje ? sugerirVuelta(idaViaje, ix, t.id) : null;
+      if (s) r.set(t.id, { id: s.id, fecha: s.fecha, empresa: s.empresa, manifiesto: s.manifiesto, anticiposViaje: s.anticipos });
     }
     return r;
   },
@@ -770,6 +777,14 @@ export const anticipos = {
       valores.push(pesos(d[campo], campo === "efectivo" ? "Efectivo" : "Combustible"));
     }
     if (sets.length) await pool.query(`UPDATE cuadro_anticipos SET ${sets.join(", ")} WHERE id = ?`, [...valores, id]);
+    // Al pasar un tramo a ida o vuelta, el tanqueo queda de ida y vuelta solo si le queda una vuelta.
+    if ("tramo" in d) {
+      await pool.query(
+        `UPDATE anticipos_tanqueo t JOIN cuadro_anticipos a ON a.tanqueoId = t.id AND a.id = ?
+            SET t.idaYVuelta = EXISTS (SELECT 1 FROM cuadro_anticipos x WHERE x.tanqueoId = t.id AND x.tramo = 'VUELTA')`,
+        [id],
+      );
+    }
     // Reemplazar (desde el Cuadro pagos o el cuadro de anticipos, cuando el vale llega con otro valor): el valor
     // nuevo queda como el registrado, sin diferencia de cruce; si el combustible tenia galones, ya no cuadran y se quitan.
     if (d.reemplazar === true) {

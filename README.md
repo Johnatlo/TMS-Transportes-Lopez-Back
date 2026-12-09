@@ -439,6 +439,8 @@ Todas las rutas, salvo login y recuperación de contraseña, exigen sesión.
 | `POST` | `/api/cuadro/anticipos/importar` | Carga las filas confirmadas ({ filas: [{ ...fila, viajeId }] }). |
 | `POST` | `/api/cuadro/pagos/importar/previa` | Propone que hacer con cada fila del Excel de pagos de meses anteriores ({ filas }). No guarda nada. Solo el rol total. |
 | `POST` | `/api/cuadro/pagos/importar` | Crea y completa los viajes confirmados ({ filas: [{ ...propuesta, accion }] }). Solo el rol total. |
+| `GET` | `/api/cuadro/anticipos/revisar` | Anticipos que probablemente estan en el viaje equivocado (vueltas viejas o lejanas, vueltas sin ida, viajes con varios anticipos, posibles duplicados), con los viajes propuestos. |
+| `POST` | `/api/cuadro/anticipos/revisar/ok` | Marca un caso "esta bien asi" ({ clave }). Devuelve los casos. |
 | `GET` | `/api/cuadro/anticipos/resumen` | Deuda, pagado, abonado por el socio, pendiente y cupo con la bomba. |
 | `PUT` | `/api/cuadro/anticipos/parametros` | Cupo de credito con la bomba y precio por galon sugerido ({ cupoBomba, precioGalonBomba }). Va antes de /anticipos/:anticipoId para que "parametros" no se tome como id. |
 | `GET` | `/api/cuadro/anticipos/descuentos-galon` | Descuento por galon de cada bomba vigente en esa fecha (hoy si no se da). |
@@ -559,7 +561,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1395 funciones, componentes, métodos y rutas en 87 archivos._
+_1409 funciones, componentes, métodos y rutas en 88 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -608,6 +610,7 @@ _1395 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/repo.ts`](#srcrepots) (96)
 - [`src/reportes.ts`](#srcreportests) (10)
 - [`src/retenciones.ts`](#srcretencionests) (8)
+- [`src/revisionAnticipos.ts`](#srcrevisionanticiposts) (12)
 - [`src/rndc/builders.ts`](#srcrndcbuildersts) (44)
 - [`src/rndc/client.ts`](#srcrndcclientts) (12)
 - [`src/rndc/conexion.ts`](#srcrndcconexionts) (4)
@@ -624,7 +627,7 @@ _1395 funciones, componentes, métodos y rutas en 87 archivos._
 - [`src/routes/catalogo.ts`](#srcroutescatalogots) (52)
 - [`src/routes/conductores.ts`](#srcroutesconductorests) (24)
 - [`src/routes/control.ts`](#srcroutescontrolts) (5)
-- [`src/routes/cuadro.ts`](#srcroutescuadrots) (56)
+- [`src/routes/cuadro.ts`](#srcroutescuadrots) (58)
 - [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (17)
 - [`src/routes/despacho.ts`](#srcroutesdespachots) (50)
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (46)
@@ -841,10 +844,11 @@ _1395 funciones, componentes, métodos y rutas en 87 archivos._
     la del viaje (avisoFechaLejana). No guarda nada ni bloquea: son avisos.
 
   - **`anticipos.vueltasSugeridas()`** · _método_
-    Sugerencia para cada vuelta pendiente: el proximo viaje de su placa (el
-    primero del cuadro, no anulado, despues del viaje de ida, por fecha y
-    luego por orden de creacion). No asigna nada: se muestra para que alguien
-    la confirme. Devuelve el viaje sugerido por id de tramo.
+    Sugerencia para cada vuelta pendiente (ver sugerirVuelta): un viaje de su
+    placa hasta DIAS_SUGERENCIA dias despues de la ida, que no sea ya la
+    vuelta de otro tanqueo, prefiriendo los que no tienen anticipo; con lo
+    que ese viaje ya tiene de anticipos (para avisar antes de asignar). No
+    asigna nada. Devuelve el viaje sugerido por id de tramo.
 
   - **`anticipos.sueltos()`** · _método_
     Tanqueos de un solo tramo de IDA (sin juntar), con su viaje.
@@ -4426,6 +4430,73 @@ _1395 funciones, componentes, métodos y rutas en 87 archivos._
   pasarse del saldo de cada una. Devuelve lo aplicado a cada factura y lo que
   sobro (si el pago es mayor que la deuda).
 
+### `src/revisionAnticipos.ts`
+
+> Revision de anticipos: busca los tramos (ida / vuelta) que probablemente
+> estan en el viaje equivocado y propone el viaje correcto. No cambia nada
+> solo; la pantalla muestra cada caso con sus botones para arreglarlo
+> (asignar, mover, pasar a ida, borrar) o marcarlo "esta bien asi".
+>
+> Casos:
+> - VUELTA_PENDIENTE_VIEJA: vuelta sin viaje de un tanqueo de hace mas de
+>   DIAS_VIEJA dias. Muestra el viaje donde se registro la ida y los viajes
+>   de la placa despues de ella.
+> - VUELTA_LEJANA: vuelta asignada a un viaje de mas de DIAS_LEJOS dias
+>   despues de la ida (o de antes de la ida).
+> - VUELTA_SIN_IDA: vuelta cuyo tanqueo ya no tiene ida (se borro la ida).
+> - IDA_LEJANA: ida registrada en un viaje a mas de DIAS_LEJOS dias del tanqueo.
+> - VIAJE_ANULADO: tramo en un viaje anulado.
+> - VIAJE_CON_VARIOS: viaje con 3 o mas anticipos (2 es normal: la vuelta de
+>   otro tanqueo y el suyo, o dos tanqueos).
+> - POSIBLE_DUPLICADO: dos tanqueos de la placa del mismo dia con el mismo
+>   valor (casi siempre uno cargado del Excel y el mismo registrado a mano).
+>   No sale si los dos tienen su propio vale de la bomba (los cobro dos veces).
+>
+> La sugerencia de la vuelta (sugerirVuelta) tambien se usa en el cuadro:
+> solo viajes hasta DIAS_SUGERENCIA dias despues de la ida que no sean ya la
+> vuelta de otro tanqueo, prefiriendo los que no tienen anticipo.
+
+- **`diasEntre(a, b)`** · _función_
+  Dias de a hasta b (fechas YYYY-MM-DD).
+
+- **`sumarDias(f, n)`** · _función_
+  Suma dias a una fecha YYYY-MM-DD.
+
+- **`porFecha(a, b)`** · _función_
+  Orden de los viajes: por fecha y luego por orden de creacion.
+
+- **`indices(tramos, viajes)`** · _función_
+  Indices para revisar: viajes por id y por placa, tramos por viaje y por tanqueo.
+
+- **`candidato(v, ix, tramoId)`** · _función_
+  Un viaje como candidato, con lo que ya tiene (sin contar el tramo que se mueve).
+
+- **`candidatosVuelta(ida, ix, dias, tramoId)`** · _función_
+  Viajes de la placa que pueden ser la vuelta de una ida: despues del viaje
+  de ida y hasta `dias` dias despues, sin anular. Recomendado: el primero que
+  no tiene ningun anticipo.
+
+- **`sugerirVuelta(ida, ix, tramoId)`** · _función_
+  Viaje de vuelta que se sugiere en el cuadro: el primero hasta
+  DIAS_SUGERENCIA dias despues de la ida que no tenga anticipos; si todos
+  tienen, el primero que no sea ya la vuelta de otro tanqueo. null si no hay.
+
+- **`candidatosCerca(placa, fecha, antes, despues, ix, tramoId, sinIda)`** · _función_
+  Viajes de la placa cerca de una fecha (de `antes` dias antes a `despues` dias despues), sin anular.
+
+- **`casosRevision(tramos, viajes, hoy, revisados)`** · _función_
+  Busca los casos para revisar. `revisados`: claves marcadas "esta bien asi"
+  (no salen). Solo revisa tramos con tanqueo (los de la pantalla Anticipos).
+
+- **`cargarDatosRevision(placas)`** · _función_
+  Carga los tramos con tanqueo y los viajes de sus placas (desde un mes antes del primer tanqueo).
+
+- **`revisarAnticipos()`** · _función_
+  Los casos para revisar, sin los marcados "esta bien asi".
+
+- **`marcarRevisado(clave, usuarioId)`** · _función_
+  Marca un caso como "esta bien asi" (no vuelve a salir mientras no cambie).
+
 ### `src/rndc/builders.ts`
 
 > Construccion del XML que exige el Web Service del RNDC.
@@ -5801,6 +5872,14 @@ _1395 funciones, componentes, métodos y rutas en 87 archivos._
 
 - **`POST /pagos/importar`** · _ruta HTTP_
   POST /api/cuadro/pagos/importar: crea y completa los viajes confirmados ({ filas: [{ ...propuesta, accion }] }). Solo el rol total.
+
+- **`GET /anticipos/revisar`** · _ruta HTTP_
+  GET /api/cuadro/anticipos/revisar: anticipos que probablemente estan en el
+  viaje equivocado (vueltas viejas o lejanas, vueltas sin ida, viajes con
+  varios anticipos, posibles duplicados), con los viajes propuestos.
+
+- **`POST /anticipos/revisar/ok`** · _ruta HTTP_
+  POST /api/cuadro/anticipos/revisar/ok: marca un caso "esta bien asi" ({ clave }). Devuelve los casos.
 
 - **`GET /anticipos/resumen`** · _ruta HTTP_
   GET /api/cuadro/anticipos/resumen: deuda, pagado, abonado por el socio, pendiente y cupo con la bomba.
