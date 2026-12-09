@@ -507,6 +507,26 @@ export async function initSchema(): Promise<void> {
       creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  // Historial de los errores del RNDC al despachar (ver src/rndc/historialErrores.ts).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS rndc_errores (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      en DATETIME NOT NULL,
+      viajeId INT NOT NULL,
+      documento VARCHAR(12) NOT NULL,
+      numero VARCHAR(30),
+      codigo VARCHAR(12),
+      mensaje TEXT,
+      placa VARCHAR(15),
+      conductorId INT,
+      conductor VARCHAR(150),
+      conductorRndcEn DATETIME,
+      usuarioId INT,
+      resueltoEn DATETIME,
+      INDEX idx_rndc_errores_viaje (viajeId),
+      INDEX idx_rndc_errores_en (en)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS anticipos_tanqueo (
       id INT AUTO_INCREMENT PRIMARY KEY,

@@ -110,6 +110,8 @@ import { construirHtmlRemesa } from "../rndc/remesa-impresion";
 import { construirHtmlManifiestoContingencia } from "../rndc/manifiesto-contingencia";
 import { contingencia, datosContingencia } from "../contingencia";
 import { clienteLectura, clienteRegistro, clienteSicetac, credencialesRndc } from "../rndc/conexion";
+import { listarErroresRndc, marcarErroresResueltos, registrarErrorRndc } from "../rndc/historialErrores";
+import type { DocumentoRndc } from "../rndc/historialErrores";
 
 export const despachoRouter = Router();
 
@@ -724,6 +726,18 @@ async function procesarViaje(viajeId: number, opciones: { soloDatos?: boolean } 
 
   const credenciales = credencialesRndc();
   const cliente = clienteRegistro();
+  /** Deja el rechazo en el historial de errores del RNDC (no detiene nada si falla). */
+  const historial = (documento: DocumentoRndc, numero: string | null | undefined, mensaje: string | null | undefined, codigo?: string | null) =>
+    registrarErrorRndc({
+      viajeId,
+      documento,
+      numero: numero ?? null,
+      mensaje: mensaje ?? null,
+      codigo,
+      placa: vehiculo.placa,
+      conductorId: conductor.id,
+      conductor: conductor.nombre,
+    });
 
   // 2. PASO 1 DE 2: crear cada remesa (procesoid = 3).
   //
@@ -745,6 +759,7 @@ async function procesarViaje(viajeId: number, opciones: { soloDatos?: boolean } 
     try {
       resultado = await cliente.enviar(xmlRemesa, PROCESO_ID_REMESA);
     } catch (exc) {
+      await historial("REMESA", fila.consecutivoRemesa, (exc as RndcError).message);
       await viajeRemesas.update(fila.id, {
         estado: "ERROR",
         mensajeError: (exc as RndcError).message,
@@ -759,6 +774,7 @@ async function procesarViaje(viajeId: number, opciones: { soloDatos?: boolean } 
     }
 
     if (!resultado.ok) {
+      await historial("REMESA", fila.consecutivoRemesa, resultado.errorCrudo ?? resultado.error, resultado.codigoError);
       await viajeRemesas.update(fila.id, {
         estado: "ERROR",
         mensajeError: resultado.errorCrudo,
@@ -794,6 +810,7 @@ async function procesarViaje(viajeId: number, opciones: { soloDatos?: boolean } 
   try {
     resultadoManifiesto = await cliente.enviar(xmlManifiesto, PROCESO_ID_MANIFIESTO);
   } catch (exc) {
+    await historial("MANIFIESTO", consecutivoManifiesto, (exc as RndcError).message);
     const actualizado = await viajes.update(viajeId, {
       estado: "MANIFIESTO_ERROR",
       mensajeError: `Las remesas ${creadas.join(", ")} quedaron creadas en el RNDC, pero fallo el ` + `manifiesto: ${(exc as RndcError).message}`,
@@ -806,6 +823,7 @@ async function procesarViaje(viajeId: number, opciones: { soloDatos?: boolean } 
   if (!resultadoManifiesto.ok) {
     // Las remesas YA quedaron creadas en el RNDC. Se corrige lo que haga falta
     // y se reintenta solo el manifiesto (POST /:id/reintentar).
+    await historial("MANIFIESTO", consecutivoManifiesto, resultadoManifiesto.errorCrudo ?? resultadoManifiesto.error, resultadoManifiesto.codigoError);
     const actualizado = await viajes.update(viajeId, {
       estado: "MANIFIESTO_ERROR",
       mensajeError: `Las remesas ${creadas.join(", ")} quedaron creadas en el RNDC, pero el manifiesto ` + `fue rechazado. ${resultadoManifiesto.error}`,
@@ -830,6 +848,7 @@ async function procesarViaje(viajeId: number, opciones: { soloDatos?: boolean } 
     codigoError: null,
     errorCrudo: null,
   });
+  await marcarErroresResueltos(viajeId);
 
   return {
     status: 201,
@@ -2670,6 +2689,15 @@ despachoRouter.get("/historial", async (_req, res) => {
         : v,
     ),
   );
+});
+
+/**
+ * GET /api/despacho/errores-rndc: historial de los errores del RNDC al
+ * despachar (remesas y manifiestos), del mas reciente al mas viejo. Ver
+ * src/rndc/historialErrores.ts.
+ */
+despachoRouter.get("/errores-rndc", async (_req, res) => {
+  res.json(await listarErroresRndc());
 });
 
 /**

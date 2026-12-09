@@ -513,6 +513,7 @@ Todas las rutas, salvo login y recuperación de contraseña, exigen sesión.
 | `GET` | `/api/despacho/sincronizacion` | Estado de la sincronizacion automatica con el RNDC. |
 | `POST` | `/api/despacho/sincronizacion` | Sincroniza ya con el RNDC (los ultimos dias, o todo desde septiembre con { completa: true }) y devuelve lo que cambio. |
 | `GET` | `/api/despacho/historial` | Todos los viajes (la tabla pagina de a 50 en el navegador). A los manifiestos vigentes sin cumplir cuya cita de descargue ya paso les agrega el plazo del cumplido (5 dias habiles). |
+| `GET` | `/api/despacho/errores-rndc` | Historial de los errores del RNDC al despachar (remesas y manifiestos), del mas reciente al mas viejo. Ver src/rndc/historialErrores.ts. |
 | `GET` | `/api/despacho/fopat` | FOPAT causado por mes, con lo que falta pagar a la DIAN. |
 | `POST` | `/api/despacho/fopat/pagar` | Marca un lote de manifiestos como incluidos en un pago de FOPAT. |
 | `GET` | `/api/despacho/:id` | Detalle de un viaje con sus remesas. |
@@ -561,7 +562,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1409 funciones, componentes, métodos y rutas en 88 archivos._
+_1415 funciones, componentes, métodos y rutas en 89 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -616,6 +617,7 @@ _1409 funciones, componentes, métodos y rutas en 88 archivos._
 - [`src/rndc/conexion.ts`](#srcrndcconexionts) (4)
 - [`src/rndc/consultas.ts`](#srcrndcconsultasts) (16)
 - [`src/rndc/estampado.ts`](#srcrndcestampadots) (4)
+- [`src/rndc/historialErrores.ts`](#srcrndchistorialerrorests) (5)
 - [`src/rndc/maestros.ts`](#srcrndcmaestrosts) (10)
 - [`src/rndc/manifiesto-contingencia.ts`](#srcrndcmanifiestocontingenciats) (5)
 - [`src/rndc/pdf.ts`](#srcrndcpdfts) (4)
@@ -629,7 +631,7 @@ _1409 funciones, componentes, métodos y rutas en 88 archivos._
 - [`src/routes/control.ts`](#srcroutescontrolts) (5)
 - [`src/routes/cuadro.ts`](#srcroutescuadrots) (58)
 - [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (17)
-- [`src/routes/despacho.ts`](#srcroutesdespachots) (50)
+- [`src/routes/despacho.ts`](#srcroutesdespachots) (51)
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (46)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
@@ -4998,6 +5000,40 @@ _1409 funciones, componentes, métodos y rutas en 88 archivos._
 - **`logoComoDataUri()`** · _función_
   El logo como data URI, para incrustarlo en documentos HTML (la remesa).
 
+### `src/rndc/historialErrores.ts`
+
+> Historial de los errores del RNDC al despachar (tabla rndc_errores).
+>
+> El viaje solo guarda el ultimo error, y lo borra cuando el reintento pasa:
+> sin este historial no se sabe cuantas veces salio cada error ni con quien.
+> Cada rechazo (o falla de conexion) de una remesa o del manifiesto deja una
+> fila con la hora, el codigo, el mensaje, la placa, el conductor, el usuario
+> y la ultima vez que ese conductor se registro en el RNDC desde SOFI. Cuando
+> el viaje por fin queda confirmado, sus errores se marcan resueltos con esa
+> hora (para ver cuanto tardo en pasar).
+>
+> Caso que lo motivo: el MAN246 ("la categoria de la licencia del conductor
+> esta incorrecta") sale con los datos bien y pasa despues de abrir el
+> conductor en el portal del RNDC y darle guardar sin cambiar nada.
+>
+> Guardar el historial nunca detiene un despacho: si falla, solo se anota en
+> la consola del servidor.
+
+- **`filaError(i)`** · _función_
+  Arma la fila a guardar: el codigo sale del mensaje si no vino, y el mensaje se recorta.
+
+- **`registrarErrorRndc(i)`** · _función_
+  Guarda un error del RNDC. Nunca lanza: el despacho sigue igual si esto falla.
+
+- **`marcarErroresResueltos(viajeId)`** · _función_
+  El viaje quedo confirmado: sus errores pendientes se marcan resueltos ahora. Nunca lanza.
+
+- **`iso(d)`** · _función_
+  Fecha de MySQL (UTC) a ISO, o null.
+
+- **`listarErroresRndc(limite)`** · _función_
+  Los errores del historial, del mas reciente al mas viejo (hasta `limite`).
+
 ### `src/rndc/maestros.ts`
 
 > Registro de los maestros en el RNDC desde la aplicacion: terceros (clientes,
@@ -6418,6 +6454,11 @@ _1409 funciones, componentes, métodos y rutas en 88 archivos._
   GET /api/despacho/historial: todos los viajes (la tabla pagina de a 50 en
   el navegador). A los manifiestos vigentes sin cumplir cuya cita de descargue
   ya paso les agrega el plazo del cumplido (5 dias habiles).
+
+- **`GET /errores-rndc`** · _ruta HTTP_
+  GET /api/despacho/errores-rndc: historial de los errores del RNDC al
+  despachar (remesas y manifiestos), del mas reciente al mas viejo. Ver
+  src/rndc/historialErrores.ts.
 
 - **`GET /fopat`** · _ruta HTTP_
   FOPAT causado por mes, con lo que falta pagar a la DIAN.
