@@ -509,6 +509,16 @@ export interface ReconocidoEmpresa {
   /** Lo que le queda a la empresa (antes del anticipo de renta). */
   ingreso: number;
   anticipoRenta: number;
+  /**
+   * Los descuentos uno por uno: ingreso = flete - retencion - reteIca -
+   * supertransporte - otrosDescuentos. Opcionales: las fotos de meses
+   * aprobados antes no los traen.
+   */
+  retencion?: number;
+  reteIca?: number;
+  supertransporte?: number;
+  otrosDescuentos?: number;
+  otrosConcepto?: string | null;
 }
 
 /** Lo cobrado de T. Lopez en los viajes de un carro en el mes. */

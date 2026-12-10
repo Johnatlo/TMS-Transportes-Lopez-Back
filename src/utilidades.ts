@@ -93,6 +93,28 @@ export interface ViajeTercero {
   ganancia: number;
   /** Sin valor pactado con el tercero en Pago a terceros: su rentabilidad no es real (sale todo el flete). */
   sinPactar: boolean;
+  /**
+   * Los descuentos uno por uno (para el reporte de la empresa). Saldo empresa =
+   * flete - retencion - reteIca - supertransporte - comision - tLopez -
+   * despachos. Saldo tercero = fletePactado - retencionTercero -
+   * reteIcaTercero - bancaria - supertransporteTercero - poliza -
+   * otrosDescuentos. Rentabilidad = saldo empresa - saldo tercero - otros
+   * descuentos. Opcionales: las fotos de meses aprobados antes no los traen.
+   */
+  retencion?: number;
+  reteIca?: number;
+  supertransporte?: number;
+  comision?: number;
+  tLopez?: number;
+  despachos?: number;
+  fletePactado?: number;
+  retencionTercero?: number;
+  reteIcaTercero?: number;
+  bancaria?: number;
+  supertransporteTercero?: number;
+  poliza?: number;
+  otrosDescuentos?: number;
+  otrosConcepto?: string | null;
 }
 
 /** La cascada, el fondo y el reparto de un mes. */
@@ -562,6 +584,20 @@ export const utilidades = {
         anticipoRenta: f.anticipoRenta,
         ganancia: f.ganancia,
         sinPactar: f.fleteTercero <= 0 && f.valorEmpresa > 0,
+        retencion: f.retencion,
+        reteIca: f.reteIca,
+        supertransporte: f.supertransporte,
+        comision: f.comision,
+        tLopez: f.tLopez,
+        despachos: f.despachos,
+        fletePactado: f.fleteTercero,
+        retencionTercero: f.retencionTercero,
+        reteIcaTercero: f.reteIcaTercero,
+        bancaria: f.bancaria,
+        supertransporteTercero: f.supertransporteTercero,
+        poliza: f.poliza,
+        otrosDescuentos: f.otrosDescuentos,
+        otrosConcepto: f.rentOtrosConcepto ?? null,
       }));
     const detalleReconocidos: ReconocidoEmpresa[] = delMes
       .filter((f) => !!f.concepto)
@@ -578,6 +614,11 @@ export const utilidades = {
         descuentos: c2(f.valorEmpresa - f.rentabilidad),
         ingreso: f.rentabilidad,
         anticipoRenta: f.anticipoRenta,
+        retencion: f.retencion,
+        reteIca: f.reteIca,
+        supertransporte: f.supertransporte,
+        otrosDescuentos: f.otrosDescuentos,
+        otrosConcepto: f.rentOtrosConcepto ?? null,
       }));
     const tl = new Map<string, TLopezVehiculo>();
     for (const f of delMes.filter((x) => x.tLopez > 0)) {
