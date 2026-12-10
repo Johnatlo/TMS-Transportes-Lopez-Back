@@ -256,9 +256,11 @@ describe("despachos de Cartones America", () => {
     expect(calcular(entrada({ pesoKg: 30_000, rentRetenciones: { despachos: { valor: null, aplica: false } } })).despachos).toBe(0);
   });
 
-  test("solo Cartones America y no en reconocidos; en terceros lo asume la empresa", () => {
+  test("solo Cartones America y no en reconocidos ni urbanos; en terceros lo asume la empresa", () => {
     expect(calcular(entrada({ pesoKg: 30_000, empresa: "ECOAMBIENTAL" })).despachos).toBe(0);
     expect(calcular(entrada({ pesoKg: 30_000, reconocido: true })).despachos).toBe(0);
+    expect(calcular(entrada({ pesoKg: 30_000, urbano: true })).despachos).toBe(0);
+    expect(calcular(entrada({ pesoKg: 30_000, empresa: "CARTONES AMERICA URBANO", urbano: true })).despachos).toBe(0);
     const t = calcular(entrada({ pesoKg: 30_000, grupo: "TERCEROS", valorTercero: 4_000_000 }));
     const t0 = calcular(entrada({ grupo: "TERCEROS", valorTercero: 4_000_000 }));
     expect(t.despachos).toBe(90_000);

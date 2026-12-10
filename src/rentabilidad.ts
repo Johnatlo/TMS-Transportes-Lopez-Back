@@ -331,8 +331,9 @@ export function calcular(e: EntradaRentabilidad): CalculoRentabilidad {
     anticipoRenta: r(v * ANTICIPO_RENTA),
     // Carros de Transportes Lopez (no terceros ni reconocidos): el % empresa del flete.
     pctEmpresa: !terceros && !e.reconocido ? r((v * e.pctEmpresa) / 100) : 0,
-    // Cartones America: despachos por tonelada del viaje (no en los reconocidos, que no son viajes).
-    despachos: !e.reconocido && /CORAME|CARTONES\s+AMERICA/i.test(e.empresa) && (e.pesoKg ?? 0) > 0 ? r(((e.pesoKg ?? 0) / 1000) * e.despachosPorTon) : 0,
+    // Cartones America: despachos por tonelada del viaje (no en los reconocidos, que no son viajes, ni en los urbanos).
+    despachos:
+      !e.reconocido && !e.urbano && /CORAME|CARTONES\s+AMERICA/i.test(e.empresa) && (e.pesoKg ?? 0) > 0 ? r(((e.pesoKg ?? 0) / 1000) * e.despachosPorTon) : 0,
     // Se llenan abajo con lo que da cada una (ver desmarcable).
     comision: 0,
     tLopez: 0,
