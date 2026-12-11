@@ -94,20 +94,18 @@ export function grupoDe(placa: string, flota: string, dueno: string | null, esSo
 
 /**
  * Una fila de la Matriz Comisiones: el cliente (texto que se busca en la
- * empresa), comision y T. Lopez. Solo Porcelatino (CLIENTES_POR_RUTA) puede
- * llevar origen y destino: una comision por cada combinacion de municipios.
+ * empresa), comision y T. Lopez. Cualquier cliente puede llevar municipio de
+ * cargue (origen) y/o de descargue (destino): una comision por cada sitio o
+ * ruta (Tolua: Yumbo -> Girardota, Yumbo -> Duitama; Porcelatino...).
  */
 export interface ComisionCliente {
   cliente: string;
   comision: number;
   tLopez: number;
-  /** Municipio de origen (remitente) y de destino; null = cualquiera. */
+  /** Municipio de cargue (origen) y de descargue (destino); null = cualquiera. */
   origen?: string | null;
   destino?: string | null;
 }
-
-/** Clientes con comision por origen y destino (tienen varias sedes y despachan a distintos destinos). */
-export const CLIENTES_POR_RUTA = /PORCELATIN/i;
 
 /** Una fila de la Matriz Retenciones: el cliente y su ReteICA por mil. */
 export interface RetencionCliente {
@@ -153,20 +151,26 @@ export function buscarEnMatriz<T extends { cliente: string }>(matriz: T[], empre
 }
 
 /**
- * La comision que le toca a un viaje: si el cliente tiene filas por origen y
- * destino (Porcelatino), la de la misma combinacion; si ninguna coincide, la
- * fila general del cliente. La ruta es "ORIGEN → DESTINO" (del manifiesto); sin
- * ella se busca el origen y el destino en lo escrito del viaje.
+ * La comision que le toca a un viaje: si el cliente tiene filas con municipio
+ * de cargue y/o descargue, la que coincida con la ruta del viaje (la mas
+ * especifica: con los dos municipios antes que con uno); si ninguna coincide,
+ * la fila general del cliente. La ruta es "ORIGEN → DESTINO" (del manifiesto);
+ * sin ella se buscan los municipios en lo escrito del viaje (TOLUA-GIRARDOTA).
+ * Los municipios se comparan por palabras completas (CALI no es CALIBRADOS).
  */
 export function buscarComision(matriz: ComisionCliente[], empresa: string, urbano: boolean, ruta: string | null): ComisionCliente | null {
   const partes = (ruta ?? "").split(/\s*(?:→|->)\s*/);
   const texto = normalizar(`${ruta ?? ""} ${empresa}`);
-  const origen = partes.length === 2 ? normalizar(partes[0]) : texto;
-  const destino = partes.length === 2 ? normalizar(partes[1]) : texto;
-  const conRuta = matriz.filter((m) => m.origen || m.destino);
-  const coincide = (m: ComisionCliente) => (!m.origen || origen.includes(normalizar(m.origen))) && (!m.destino || destino.includes(normalizar(m.destino)));
+  const origen = ` ${partes.length === 2 ? normalizar(partes[0]) : texto} `;
+  const destino = ` ${partes.length === 2 ? normalizar(partes[1]) : texto} `;
+  /** El municipio esta en el texto como palabras completas. */
+  const esta = (en: string, municipio: string) => en.includes(` ${normalizar(municipio)} `);
+  const coincide = (m: ComisionCliente) => (!m.origen || esta(origen, m.origen)) && (!m.destino || esta(destino, m.destino));
+  /** Mas especifica primero: con los dos municipios, y con el nombre de municipio mas largo. */
+  const especificidad = (m: ComisionCliente) => (m.origen ? 1000 : 0) + (m.destino ? 1000 : 0) + (m.origen ?? "").length + (m.destino ?? "").length;
+  const conRuta = matriz.filter((m) => (m.origen || m.destino) && coincide(m)).sort((a, b) => especificidad(b) - especificidad(a));
   return (
-    buscarEnMatriz(conRuta.filter(coincide), empresa, urbano) ??
+    buscarEnMatriz(conRuta, empresa, urbano) ??
     buscarEnMatriz(
       matriz.filter((m) => !m.origen && !m.destino),
       empresa,
@@ -875,14 +879,13 @@ export const rentabilidad = {
           .filter((x) => texto(x.cliente))
           .map((c) => {
             const cliente = texto(c.cliente);
-            // Origen y destino solo para los clientes por ruta (Porcelatino).
-            const porRuta = CLIENTES_POR_RUTA.test(cliente);
+            // Municipio de cargue (origen) y de descargue (destino): opcionales, para cualquier cliente.
             return {
               cliente,
               comision: numero(c.comision, "comision"),
               tLopez: numero(c.tLopez, "T. Lopez"),
-              origen: porRuta ? texto(c.origen).slice(0, 80) || null : null,
-              destino: porRuta ? texto(c.destino).slice(0, 80) || null : null,
+              origen: texto(c.origen).slice(0, 80) || null,
+              destino: texto(c.destino).slice(0, 80) || null,
             };
           })
       : null;

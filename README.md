@@ -3883,10 +3883,12 @@ _1416 funciones, componentes, métodos y rutas en 89 archivos._
   y, para un urbano, primero esas.
 
 - **`buscarComision(matriz, empresa, urbano, ruta)`** · _función_
-  La comision que le toca a un viaje: si el cliente tiene filas por origen y
-  destino (Porcelatino), la de la misma combinacion; si ninguna coincide, la
-  fila general del cliente. La ruta es "ORIGEN → DESTINO" (del manifiesto); sin
-  ella se busca el origen y el destino en lo escrito del viaje.
+  La comision que le toca a un viaje: si el cliente tiene filas con municipio
+  de cargue y/o descargue, la que coincida con la ruta del viaje (la mas
+  especifica: con los dos municipios antes que con uno); si ninguna coincide,
+  la fila general del cliente. La ruta es "ORIGEN → DESTINO" (del manifiesto);
+  sin ella se buscan los municipios en lo escrito del viaje (TOLUA-GIRARDOTA).
+  Los municipios se comparan por palabras completas (CALI no es CALIBRADOS).
 
 - **`leerRetenciones(texto)`** · _función_
   Texto guardado en rentRetenciones -> ajustes validos (lo demas se ignora).

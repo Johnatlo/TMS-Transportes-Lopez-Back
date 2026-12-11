@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { buscarEnMatriz, calcular, filaPrincipalPorManifiesto, grupoDe, leerRetenciones, ordenAlfabetico } from "./rentabilidad";
+import { buscarComision, buscarEnMatriz, calcular, filaPrincipalPorManifiesto, grupoDe, leerRetenciones, ordenAlfabetico } from "./rentabilidad";
 import type { EntradaRentabilidad } from "./rentabilidad";
 
 /** Entrada de prueba: un viaje de socio de Cartones America, primera fila de todo. */
@@ -287,5 +287,40 @@ describe("ordenAlfabetico", () => {
       "TOLUA BOGOTA",
       "TOLUA MEDELLIN",
     ]);
+  });
+});
+
+describe("buscarComision por municipio de cargue y descargue", () => {
+  const matriz = [
+    { cliente: "TOLUA", comision: 0, tLopez: 0 },
+    { cliente: "TOLUA", destino: "GIRARDOTA", comision: 100_000, tLopez: 50_000 },
+    { cliente: "TOLUA", destino: "DUITAMA", comision: 50_000, tLopez: 50_000 },
+    { cliente: "TOLUA", origen: "YUMBO", destino: "BOGOTA", comision: 60_000, tLopez: 50_000 },
+    { cliente: "TOLUA", destino: "BOGOTA", comision: 55_000, tLopez: 50_000 },
+    { cliente: "ABURRA", destino: "CALI", comision: 70_000, tLopez: 0 },
+    { cliente: "PLASTICOS CALIBRADOS", comision: 130_000, tLopez: 0 },
+    { cliente: "PORCELATINO", origen: "BUENAVENTURA", destino: "PEÑOL", comision: 170_000, tLopez: 50_000 },
+  ];
+  const com = (empresa: string, ruta: string | null) => buscarComision(matriz, empresa, false, ruta)?.comision;
+  test("con manifiesto: por el destino de la ruta, el cliente se busca en la empresa", () => {
+    expect(com("TOLUA MADERAS Y HERRAJES SAS", "YUMBO VALLE DEL CAUCA → GIRARDOTA ANTIOQUIA")).toBe(100_000);
+    expect(com("TOLUA MADERAS Y HERRAJES SAS", "YUMBO VALLE DEL CAUCA → DUITAMA BOYACA")).toBe(50_000);
+    expect(com("CORPORACION ABURRA LIMPIO", "ITAGUI ANTIOQUIA → CALI VALLE DEL CAUCA")).toBe(70_000);
+  });
+  test("la mas especifica gana: con cargue y descargue antes que solo descargue", () => {
+    expect(com("TOLUA MADERAS Y HERRAJES SAS", "YUMBO VALLE DEL CAUCA → BOGOTA D.C.")).toBe(60_000);
+    expect(com("TOLUA MADERAS Y HERRAJES SAS", "CALI VALLE DEL CAUCA → BOGOTA D.C.")).toBe(55_000);
+  });
+  test("sin fila del municipio: la general del cliente", () => {
+    expect(com("TOLUA MADERAS Y HERRAJES SAS", "YUMBO VALLE DEL CAUCA → PEREIRA RISARALDA")).toBe(0);
+  });
+  test("sin manifiesto: el municipio escrito en el cliente", () => {
+    expect(com("TOLUA-GIRARDOTA", null)).toBe(100_000);
+    expect(com("TOLUA BTA-DUITAMA", null)).toBe(50_000);
+    expect(com("ABURRA LIMPIO-CALI", null)).toBe(70_000);
+  });
+  test("municipios por palabras completas y sin tildes", () => {
+    expect(com("PLASTICOS CALIBRADOS", "CALI VALLE DEL CAUCA → BOGOTA D.C.")).toBe(130_000);
+    expect(com("PORCELATINO S.A.S", "BUENAVENTURA VALLE DEL CAUCA → EL PENOL ANTIOQUIA")).toBe(170_000);
   });
 });
