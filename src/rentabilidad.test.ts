@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { buscarEnMatriz, calcular, filaPrincipalPorManifiesto, grupoDe, leerRetenciones } from "./rentabilidad";
+import { buscarEnMatriz, calcular, filaPrincipalPorManifiesto, grupoDe, leerRetenciones, ordenAlfabetico } from "./rentabilidad";
 import type { EntradaRentabilidad } from "./rentabilidad";
 
 /** Entrada de prueba: un viaje de socio de Cartones America, primera fila de todo. */
@@ -266,5 +266,26 @@ describe("despachos de Cartones America", () => {
     expect(t.despachos).toBe(90_000);
     expect(t.saldoEmpresa).toBe(t0.saldoEmpresa - 90_000);
     expect(t.saldoBeneficiario).toBe(t0.saldoBeneficiario);
+  });
+});
+
+describe("ordenAlfabetico", () => {
+  test("por cliente y luego ciudad, sin importar mayusculas, tildes ni espacios", () => {
+    const filas = [
+      { cliente: "TOLUA", ciudad: "MEDELLIN" },
+      { cliente: "aprorec", ciudad: "" },
+      { cliente: "GESTIÓN AMBIENTAL", ciudad: "BOGOTA" },
+      { cliente: " ALDAPLAST", ciudad: "BOGOTA" },
+      { cliente: "TOLUA", ciudad: "BOGOTA" },
+      { cliente: "GESTION AMBIENTAL", ciudad: "" },
+    ];
+    expect(ordenAlfabetico(filas, (f) => [f.cliente, f.ciudad]).map((f) => `${f.cliente.trim()} ${f.ciudad}`.trim())).toEqual([
+      "ALDAPLAST BOGOTA",
+      "aprorec",
+      "GESTION AMBIENTAL",
+      "GESTIÓN AMBIENTAL BOGOTA",
+      "TOLUA BOGOTA",
+      "TOLUA MEDELLIN",
+    ]);
   });
 });

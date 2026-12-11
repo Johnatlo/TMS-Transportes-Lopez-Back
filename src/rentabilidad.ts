@@ -311,6 +311,20 @@ export interface CalculoRentabilidad {
 
 const r = Math.round;
 
+/** Ordena alfabeticamente (español, sin importar mayusculas ni tildes) por los textos dados, en ese orden. */
+export function ordenAlfabetico<T>(filas: T[], textos: (f: T) => string[]): T[] {
+  const comparar = new Intl.Collator("es", { sensitivity: "base", numeric: true }).compare;
+  return [...filas].sort((a, b) => {
+    const ta = textos(a);
+    const tb = textos(b);
+    for (let i = 0; i < ta.length; i++) {
+      const c = comparar(ta[i].trim(), (tb[i] ?? "").trim());
+      if (c) return c;
+    }
+    return 0;
+  });
+}
+
 /** Calcula la rentabilidad de un viaje (exportado para las pruebas). */
 export function calcular(e: EntradaRentabilidad): CalculoRentabilidad {
   const v = e.valorEmpresa;
@@ -809,18 +823,18 @@ export const rentabilidad = {
     };
   },
 
-  /** Las dos matrices como rigen en una fecha (hoy si no se da). */
+  /** Las dos matrices como rigen en una fecha (hoy si no se da), en orden alfabetico (cliente y ciudad u origen y destino). */
   async matrices(fecha = hoyColombia()): Promise<{ comisiones: ComisionCliente[]; retenciones: RetencionCliente[] }> {
     const h = await this.historialMatrices();
     return {
-      comisiones: vigentesEn(h.comisiones, claveComision, fecha).map((x) => ({
+      comisiones: ordenAlfabetico(vigentesEn(h.comisiones, claveComision, fecha), (x) => [x.cliente, x.origen ?? "", x.destino ?? ""]).map((x) => ({
         cliente: x.cliente,
         comision: x.comision,
         tLopez: x.tLopez,
         origen: x.origen ?? null,
         destino: x.destino ?? null,
       })),
-      retenciones: vigentesEn(h.retenciones, claveRetencion, fecha).map((x) => ({
+      retenciones: ordenAlfabetico(vigentesEn(h.retenciones, claveRetencion, fecha), (x) => [x.cliente, x.ciudad ?? ""]).map((x) => ({
         cliente: x.cliente,
         reteicaPorMil: x.reteicaPorMil,
         ciudad: x.ciudad,

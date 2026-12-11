@@ -562,7 +562,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1415 funciones, componentes, métodos y rutas en 89 archivos._
+_1416 funciones, componentes, métodos y rutas en 89 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -607,7 +607,7 @@ _1415 funciones, componentes, métodos y rutas en 89 archivos._
 - [`src/proteccionMeses.ts`](#srcproteccionmesests) (3)
 - [`src/reglasGastos.ts`](#srcreglasgastosts) (6)
 - [`src/relacionesBomba.ts`](#srcrelacionesbombats) (19)
-- [`src/rentabilidad.ts`](#srcrentabilidadts) (16)
+- [`src/rentabilidad.ts`](#srcrentabilidadts) (17)
 - [`src/repo.ts`](#srcrepots) (96)
 - [`src/reportes.ts`](#srcreportests) (10)
 - [`src/retenciones.ts`](#srcretencionests) (8)
@@ -3891,6 +3891,9 @@ _1415 funciones, componentes, métodos y rutas en 89 archivos._
 - **`leerRetenciones(texto)`** · _función_
   Texto guardado en rentRetenciones -> ajustes validos (lo demas se ignora).
 
+- **`ordenAlfabetico(filas, textos)`** · _función_
+  Ordena alfabeticamente (español, sin importar mayusculas ni tildes) por los textos dados, en ese orden.
+
 - **`calcular(e)`** · _función_
   Calcula la rentabilidad de un viaje (exportado para las pruebas).
 
@@ -3926,7 +3929,7 @@ _1415 funciones, componentes, métodos y rutas en 89 archivos._
     Todas las filas de las dos matrices, con su vigencia (la historia de cada cliente).
 
   - **`rentabilidad.matrices(fecha)`** · _método_
-    Las dos matrices como rigen en una fecha (hoy si no se da).
+    Las dos matrices como rigen en una fecha (hoy si no se da), en orden alfabetico (cliente y ciudad u origen y destino).
 
   - **`rentabilidad.guardarMatrices(d)`** · _método_
     Guarda las matrices como deben regir desde una fecha ({ vigenteDesde?,
