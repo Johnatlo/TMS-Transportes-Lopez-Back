@@ -3,6 +3,7 @@ import { responder } from "./cuadro";
 import { ErrorCuadro } from "../cuadro";
 import { sociosDeVehiculos, utilidades, vehiculosDeMyc } from "../utilidades";
 import { cuentasVehiculos } from "../cuentasVehiculo";
+import { plataSacada } from "../plataSacada";
 import type { VistaUtilidades } from "../utilidades";
 import { rolDePeticion } from "../accesos";
 import { puede, veRentabilidadEmpresa, veRentabilidadTerceros } from "../roles";
@@ -194,6 +195,28 @@ utilidadesRouter.put("/ajuste-historico", async (req, res) => {
   await responder(res, () => {
     exigirTotal(req);
     return utilidades.guardarAjusteHistorico(req.body?.datos, req.usuario?.id ?? null);
+  });
+});
+
+/**
+ * GET /api/utilidades/plata-sacada?socioId=|vehiculoId=&desde=&hasta=: todo lo
+ * que le salio a un socio (quien ve el reparto) o a los duenos de un carro
+ * (quien ve la rentabilidad), movimiento por movimiento. M&C: solo sus carros
+ * y los socios de sus carros.
+ */
+utilidadesRouter.get("/plata-sacada", async (req, res) => {
+  await responder(res, async () => {
+    const socioId = Number(req.query.socioId) || undefined;
+    const vehiculoId = Number(req.query.vehiculoId) || undefined;
+    const ids = await vehiculosVisibles(req);
+    if (socioId) {
+      exigirReparto(req);
+      if (ids && !(await sociosDeVehiculos(ids)).has(socioId)) throw new ErrorCuadro("Ese socio no es de tus carros.");
+      return plataSacada({ socioId }, req.query.desde, req.query.hasta);
+    }
+    exigirRentabilidad(req);
+    if (vehiculoId && ids && !ids.includes(vehiculoId)) throw new ErrorCuadro("Ese carro no es de los tuyos.");
+    return plataSacada({ vehiculoId }, req.query.desde, req.query.hasta);
   });
 });
 

@@ -562,7 +562,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1416 funciones, componentes, métodos y rutas en 89 archivos._
+_1425 funciones, componentes, métodos y rutas en 90 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -601,6 +601,7 @@ _1416 funciones, componentes, métodos y rutas en 89 archivos._
 - [`src/nomina.ts`](#srcnominats) (48)
 - [`src/nominaVehiculos.ts`](#srcnominavehiculosts) (4)
 - [`src/perfilVehiculos.ts`](#srcperfilvehiculosts) (3)
+- [`src/plataSacada.ts`](#srcplatasacadats) (8)
 - [`src/preoperacional.ts`](#srcpreoperacionalts) (13)
 - [`src/prorrateo.ts`](#srcprorrateots) (13)
 - [`src/proteccion.ts`](#srcproteccionts) (2)
@@ -638,7 +639,7 @@ _1416 funciones, componentes, métodos y rutas en 89 archivos._
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
 - [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (30)
 - [`src/routes/usuarios.ts`](#srcroutesusuariosts) (5)
-- [`src/routes/utilidades.ts`](#srcroutesutilidadests) (29)
+- [`src/routes/utilidades.ts`](#srcroutesutilidadests) (30)
 - [`src/scripts/borrar-viaje.ts`](#srcscriptsborrarviajets) (6)
 - [`src/scripts/cargar-datos.ts`](#srcscriptscargardatosts) (3)
 - [`src/scripts/crear-usuario.ts`](#srcscriptscrearusuariots) (1)
@@ -3523,6 +3524,54 @@ _1416 funciones, componentes, métodos y rutas en 89 archivos._
   - **`perfilVehiculos.listar(placa)`** · _método_
     Los vehiculos activos que no son de terceros, con su perfil. Con placa,
     solo ese (y sus ultimos 10 viajes en vez de 3).
+
+### `src/plataSacada.ts`
+
+> "Plata que saco": todo lo que le salio a un socio (o a los duenos de un
+> carro) en un rango de fechas, movimiento por movimiento, para responderle a
+> un socio que pregunta cuanto ha sacado. Sale de:
+>
+> - Viajes pagados al dueno: el saldo de cada viaje de la flota propia, por su
+>   fecha de pago al dueno (Liquidacion de viajes), como en el fondo del carro.
+>   No en los carros en sociedad con MAURICIO: en esos cuentan las
+>   liquidaciones a duenos registradas a mano (igual que el reparto).
+> - Liquidaciones a duenos (carros en sociedad con MAURICIO): lo pagado en cada
+>   liquidacion, repartido entre sus carros segun el saldo de sus viajes.
+> - Pagos de su cuenta (Reparto a socios > Socios). Un pago negativo es lo
+>   que el socio devolvio.
+> - Prestamos y adelantos (Gastos > Deudas de socios, tipo PRESTAMO).
+> - Gastos propios (los del libro de gastos que van al socio); los ingresos
+>   restan.
+>
+> Por socio: lo de los carros va por su participacion en la fecha de cada
+> movimiento (50 % de un viaje de un carro en sociedad). Por carro: solo lo
+> del carro (viajes, liquidaciones y la parte del carro en los prestamos); los
+> pagos de la cuenta y los gastos propios son del socio, no de un carro.
+
+- **`r2(v)`** · _función_
+  Redondea a centavos.
+
+- **`ddmm(f)`** · _función_
+  "AAAA-MM-DD" -> "DD/MM/AAAA".
+
+- **`duenosEn(d, vehiculoId, fecha)`** · _función_
+  Los duenos del carro en una fecha, con su porcentaje.
+
+- **`enSociedadConMauricio(d, vehiculoId, fecha)`** · _función_
+  El carro esta en sociedad con MAURICIO en esa fecha (cuentan las liquidaciones a mano, no los viajes pagados).
+
+- **`armarPlataSacada(d, filtro, desde, hasta)`** · _función_
+  Arma la plata que saco un socio (socioId) o la de los duenos de un carro
+  (vehiculoId) entre desde y hasta (incluidos).
+
+- **`fechaValida(v, que)`** · _función_
+  Fecha "AAAA-MM-DD" valida o error.
+
+- **`placaClave(p)`** · _función_
+  Placa sin guion ni espacios, en mayusculas (SZX-826 -> SZX826).
+
+- **`plataSacada(filtro, desdeTexto, hastaTexto)`** · _función_
+  Lee todo de la base y arma la plata que saco un socio o los duenos de un carro.
 
 ### `src/preoperacional.ts`
 
@@ -6932,6 +6981,12 @@ _1416 funciones, componentes, métodos y rutas en 89 archivos._
 
 - **`PUT /ajuste-historico`** · _ruta HTTP_
   PUT /api/utilidades/ajuste-historico: guarda la simulacion ({ datos }). Solo total.
+
+- **`GET /plata-sacada`** · _ruta HTTP_
+  GET /api/utilidades/plata-sacada?socioId=|vehiculoId=&desde=&hasta=: todo lo
+  que le salio a un socio (quien ve el reparto) o a los duenos de un carro
+  (quien ve la rentabilidad), movimiento por movimiento. M&C: solo sus carros
+  y los socios de sus carros.
 
 - **`GET /:mes`** · _ruta HTTP_
   GET /api/utilidades/:mes: cascada, fondos y reparto del mes ("AAAA-MM"), segun lo que ve el rol.
