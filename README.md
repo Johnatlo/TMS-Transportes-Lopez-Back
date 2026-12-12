@@ -480,7 +480,7 @@ Todas las rutas, salvo login y recuperación de contraseña, exigen sesión.
 | `POST` | `/api/cuadro/:id/unir` | Une un viaje anulado con su reemplazo ({ nuevaId }), lo que sugiere el detalle del anulado. Devuelve el viaje que queda. |
 | `POST` | `/api/cuadro/:id/tarifa` | Pone el flete de una tarifa de la matriz elegida a mano ({ tarifaFleteId }) y devuelve el viaje actualizado. |
 | `DELETE` | `/api/cuadro/:id` | Borra un viaje creado a mano. Los que tienen manifiesto no se borran aqui (409): se anulan desde Viajes. |
-| `POST` | `/api/cuadro/:id/revision` | Marca o quita la revision de CONTABILIDAD o GERENCIA ({ quien, revisado }), con el usuario y la hora. |
+| `POST` | `/api/cuadro/:id/revision` | Marca o quita la revision de CONTABILIDAD o GERENCIA ({ quien, revisado, fecha? }), con el usuario y la hora. Con fecha ("AAAA-MM-DD") queda revisado ese dia (o se le cambia la fecha). |
 | `POST` | `/api/cuadro/:id/notas` | Agrega una nota ({ texto }) con su autor. |
 | `DELETE` | `/api/cuadro/:id/notas/:notaId` | Borra una nota. |
 | `POST` | `/api/cuadro/:id/anticipos/revisar` | Avisos si el anticipo se repite con los de la misma placa ese dia (mismo valor, o suma de otros). No guarda. |
@@ -2258,8 +2258,10 @@ _1425 funciones, componentes, métodos y rutas en 90 archivos._
   - **`cuadro.borrar(id)`** · _método_
     Solo los viajes creados a mano (sin manifiesto) se pueden borrar.
 
-  - **`cuadro.revisar(id, quien, usuarioId, revisado)`** · _método_
-    Revisado por contabilidad, por la gerente o en Rentabilidad (o se quita la marca).
+  - **`cuadro.revisar(id, quien, usuarioId, revisado, fecha)`** · _método_
+    Revisado por contabilidad, por la gerente o en Rentabilidad (o se quita la
+    marca). Con `fecha` ("AAAA-MM-DD", si se les olvido marcarlo ese dia) queda
+    revisado ese dia; si ya estaba revisado, solo cambia la fecha (no quien).
 
   - **`cuadro.facturar(ids, datos)`** · _método_
     Una factura que cubre varios viajes (los urbanos se facturan juntos).
@@ -6107,7 +6109,8 @@ _1425 funciones, componentes, métodos y rutas en 90 archivos._
 
 - **`POST /:id/revision`** · _ruta HTTP_
   POST /api/cuadro/:id/revision: marca o quita la revision de CONTABILIDAD o
-  GERENCIA ({ quien, revisado }), con el usuario y la hora.
+  GERENCIA ({ quien, revisado, fecha? }), con el usuario y la hora. Con
+  fecha ("AAAA-MM-DD") queda revisado ese dia (o se le cambia la fecha).
 
 - **`POST /:id/notas`** · _ruta HTTP_
   POST /api/cuadro/:id/notas: agrega una nota ({ texto }) con su autor.

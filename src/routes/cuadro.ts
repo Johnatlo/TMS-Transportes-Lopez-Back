@@ -385,13 +385,16 @@ cuadroRouter.delete("/:id", async (req, res) => {
 
 /**
  * POST /api/cuadro/:id/revision: marca o quita la revision de CONTABILIDAD o
- * GERENCIA ({ quien, revisado }), con el usuario y la hora.
+ * GERENCIA ({ quien, revisado, fecha? }), con el usuario y la hora. Con
+ * fecha ("AAAA-MM-DD") queda revisado ese dia (o se le cambia la fecha).
  */
 cuadroRouter.post("/:id/revision", async (req, res) => {
   const id = Number(req.params.id);
   const quien = req.body?.quien === "GERENCIA" ? "GERENCIA" : req.body?.quien === "RENTABILIDAD" ? "RENTABILIDAD" : "CONTABILIDAD";
-  await cuadro.revisar(id, quien, req.usuario?.id ?? null, req.body?.revisado !== false);
-  res.json(await cuadro.obtener(id));
+  await responder(res, async () => {
+    await cuadro.revisar(id, quien, req.usuario?.id ?? null, req.body?.revisado !== false, req.body?.fecha);
+    return cuadro.obtener(id);
+  });
 });
 
 /** POST /api/cuadro/:id/notas: agrega una nota ({ texto }) con su autor. */

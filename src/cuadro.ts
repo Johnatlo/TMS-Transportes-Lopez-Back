@@ -1259,10 +1259,27 @@ export const cuadro = {
     return res.affectedRows > 0;
   },
 
-  /** Revisado por contabilidad, por la gerente o en Rentabilidad (o se quita la marca). */
-  async revisar(id: number, quien: "CONTABILIDAD" | "GERENCIA" | "RENTABILIDAD", usuarioId: number | null, revisado: boolean) {
+  /**
+   * Revisado por contabilidad, por la gerente o en Rentabilidad (o se quita la
+   * marca). Con `fecha` ("AAAA-MM-DD", si se les olvido marcarlo ese dia) queda
+   * revisado ese dia; si ya estaba revisado, solo cambia la fecha (no quien).
+   */
+  async revisar(id: number, quien: "CONTABILIDAD" | "GERENCIA" | "RENTABILIDAD", usuarioId: number | null, revisado: boolean, fecha?: unknown) {
     const col = quien === "CONTABILIDAD" ? "revisadoContabilidad" : quien === "GERENCIA" ? "revisadoGerencia" : "rentRevisado";
-    await pool.query(`UPDATE cuadro_viajes SET ${col}PorId = ?, ${col}En = ? WHERE id = ?`, [revisado ? usuarioId : null, revisado ? new Date() : null, id]);
+    if (!revisado) {
+      await pool.query(`UPDATE cuadro_viajes SET ${col}PorId = NULL, ${col}En = NULL WHERE id = ?`, [id]);
+      return;
+    }
+    let en = new Date();
+    if (fecha !== undefined && fecha !== null && fecha !== "") {
+      const f = String(fecha).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(f) || Number.isNaN(Date.parse(f)) || f < "2000") throw new ErrorCuadro("La fecha de revision no es valida.");
+      // Mediodia en Colombia: el dia no cambia al mostrarlo.
+      const dia = new Date(`${f}T12:00:00-05:00`);
+      if (dia.getTime() > Date.now() + 12 * 3600 * 1000) throw new ErrorCuadro("La fecha de revision no puede ser futura.");
+      en = dia;
+    }
+    await pool.query(`UPDATE cuadro_viajes SET ${col}PorId = COALESCE(${col}PorId, ?), ${col}En = ? WHERE id = ?`, [usuarioId, en, id]);
   },
 
   /** Una factura que cubre varios viajes (los urbanos se facturan juntos). */
