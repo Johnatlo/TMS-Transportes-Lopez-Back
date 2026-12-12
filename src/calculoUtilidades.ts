@@ -17,7 +17,8 @@
  *
  * Fondo de cada vehiculo (como la hoja de la SWK-973): la utilidad no se
  * reparte toda. Cada mes:
- *   saldo anterior + utilidad - liquidado al dueno = antes de repartir
+ *   saldo anterior + utilidad = antes de repartir (lo pagado al dueno por los
+ *   viajes se muestra como dato: no resta del fondo)
  *   disponible = antes de repartir - base (lo que se deja por si el carro se
  *   accidenta o necesita un arreglo mayor; por defecto 10.000.000)
  *   "Repartimos" = lo que se decide repartir (se sugiere el disponible)
@@ -28,9 +29,8 @@
  * segun la participacion, ponderada por los dias del mes (si cambia a mitad de
  * mes, cada socio pesa por los dias que la tuvo). A cada socio:
  *   + su parte de lo repartido - el 4 x 1000 de esa parte (lo que cuesta transferirla)
- *   + su parte de lo liquidado por los viajes - la liquidacion que el recibio
- *     (el dueno del vehiculo en Flota; asi en una sociedad el que recibio la
- *     plata de los viajes le queda debiendo al otro socio)
+ *   (su parte de lo liquidado por los viajes y la liquidacion que el recibio
+ *   van como dato: no suman ni restan)
  *   - sus gastos propios del libro
  *   = neto del mes (si es negativo, lo debe; se acumula para el mes siguiente).
  *
@@ -234,13 +234,13 @@ export interface FondoVehiculo {
   base: number;
   saldoAnterior: number;
   utilidad: number;
-  /** Lo que se le pago al dueno por los viajes en el mes (sale del fondo). */
+  /** Lo que se le pago al dueno por los viajes en el mes. Solo dato: no resta del fondo. */
   liquidado: number;
   /** Gastos que el socio aplazo este mes (deuda con la empresa): vuelven al fondo. */
   aplazado?: number;
   /** Lo que se desconto en este reparto de las deudas de los socios (sale del fondo). */
   descontado?: number;
-  /** saldo anterior + utilidad - liquidado + aplazado - descontado. */
+  /** saldo anterior + utilidad + aplazado - descontado. */
   antesDeRepartir: number;
   /** antes de repartir - base. */
   disponible: number;
@@ -267,7 +267,7 @@ export interface RepartoSocio {
   /** Lo que va directo a el en el libro (positivo = gasto, negativo = ingreso). */
   gastosPropios: PartidaGasto[];
   totalGastosPropios: number;
-  /** repartido - gmf + liquidado - recibido - gastos propios: lo que se le debe del mes (negativo = lo que debe el). */
+  /** repartido - gmf - gastos propios: lo que se le debe del mes (negativo = lo que debe el). Liquidado y recibido son solo dato. */
   neto: number;
 }
 
@@ -311,7 +311,8 @@ export function repartoMes(e: {
     const deuda = e.deudas?.get(c.vehiculoId);
     const aplazado = c2(deuda?.aplazado ?? 0);
     const descontado = c2(deuda?.descontado ?? 0);
-    const antesDeRepartir = c2(f.saldoAnterior + c.utilidad - liquidado + aplazado - descontado);
+    // Lo liquidado al dueno es solo dato: no resta del fondo.
+    const antesDeRepartir = c2(f.saldoAnterior + c.utilidad + aplazado - descontado);
     const disponible = c2(antesDeRepartir - f.base);
     const sugerido = Math.max(0, Math.floor(disponible));
     const repartimos = c2(e.repartimos.get(c.vehiculoId) ?? (e.sinRepartir ? 0 : sugerido));
@@ -363,7 +364,7 @@ export function repartoMes(e: {
     x.liquidado = sumar(x.porVehiculo.map((v) => v.liquidado));
     x.recibido = sumar(x.porVehiculo.map((v) => v.recibido));
     x.totalGastosPropios = sumar(x.gastosPropios.map((g) => g.monto));
-    x.neto = c2(x.repartido - x.gmf + x.liquidado - x.recibido - x.totalGastosPropios);
+    x.neto = c2(x.repartido - x.gmf - x.totalGastosPropios);
   }
   return { fondos, socios: [...socios.values()], sinParticipacion };
 }

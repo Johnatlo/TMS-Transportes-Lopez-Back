@@ -310,7 +310,7 @@ export function soloVehiculos(u: UtilidadesMes, ids: Set<number>): UtilidadesMes
       const gmf = s.repartido ? c2((s.gmf * repartido) / s.repartido) : 0;
       const liquidado = suma("liquidado");
       const recibido = suma("recibido");
-      return { ...s, porVehiculo, repartido, gmf, liquidado, recibido, neto: c2(repartido - gmf + liquidado - recibido - s.totalGastosPropios) };
+      return { ...s, porVehiculo, repartido, gmf, liquidado, recibido, neto: c2(repartido - gmf - s.totalGastosPropios) };
     });
   const idsSocios = new Set(socios.map((s) => s.socioId));
   return {
@@ -1135,7 +1135,7 @@ export const utilidades = {
         const liquidado = sumar((p) => p.liquidado);
         const recibido = sumar((p) => p.recibido);
         const totalGastosPropios = gastosDe.get(`${s.id}|${mes}`) ?? 0;
-        detalle.set(mes, { repartido, gmf, liquidado, recibido, totalGastosPropios, neto: c2(repartido - gmf + liquidado - recibido - totalGastosPropios) });
+        detalle.set(mes, { repartido, gmf, liquidado, recibido, totalGastosPropios, neto: c2(repartido - gmf - totalGastosPropios) });
       }
       const suyos = pagos
         .filter((p) => p.socioId === s.id)

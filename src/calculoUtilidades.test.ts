@@ -145,12 +145,15 @@ describe("fondo por vehiculo (hoja de la SWK-973)", () => {
     expect([m.repartido, m.gmf, m.neto]).toEqual([4_000_000, 16_000, 3_984_000]);
   });
 
-  test("lo liquidado al dueno sale del fondo; en la sociedad el que lo recibio le queda debiendo al otro", () => {
+  test("lo liquidado al dueno es solo dato: no resta del fondo ni cambia el neto de los socios", () => {
+    const sin = repartoMes(base({ repartimos: new Map([[SWK973, 0]]) }));
     const r = repartoMes(base({ liquidado: new Map([[SWK973, 2_000_000]]), repartimos: new Map([[SWK973, 0]]), receptor: new Map([[SWK973, MAURICIO]]) }));
-    expect(r.fondos[0].antesDeRepartir).toBe(16_392_295.16);
+    expect(r.fondos[0].liquidado).toBe(2_000_000);
+    expect(r.fondos[0].antesDeRepartir).toBe(sin.fondos[0].antesDeRepartir);
+    expect(r.fondos[0].antesDeRepartir).toBe(18_392_295.16);
     const de = (id: number) => r.socios.find((x) => x.socioId === id)!;
-    expect([de(MAURICIO).liquidado, de(MAURICIO).recibido, de(MAURICIO).neto]).toEqual([1_000_000, 2_000_000, -1_000_000]);
-    expect([de(CELSO).liquidado, de(CELSO).recibido, de(CELSO).neto]).toEqual([1_000_000, 0, 1_000_000]);
+    expect([de(MAURICIO).liquidado, de(MAURICIO).recibido, de(MAURICIO).neto]).toEqual([1_000_000, 2_000_000, 0]);
+    expect([de(CELSO).liquidado, de(CELSO).recibido, de(CELSO).neto]).toEqual([1_000_000, 0, 0]);
   });
 
   test("dueno al 100 %: lo liquidado y lo recibido se cancelan", () => {

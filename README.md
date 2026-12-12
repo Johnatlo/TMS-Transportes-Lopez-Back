@@ -1461,7 +1461,8 @@ _1425 funciones, componentes, métodos y rutas en 90 archivos._
 >
 > Fondo de cada vehiculo (como la hoja de la SWK-973): la utilidad no se
 > reparte toda. Cada mes:
->   saldo anterior + utilidad - liquidado al dueno = antes de repartir
+>   saldo anterior + utilidad = antes de repartir (lo pagado al dueno por los
+>   viajes se muestra como dato: no resta del fondo)
 >   disponible = antes de repartir - base (lo que se deja por si el carro se
 >   accidenta o necesita un arreglo mayor; por defecto 10.000.000)
 >   "Repartimos" = lo que se decide repartir (se sugiere el disponible)
@@ -1472,9 +1473,8 @@ _1425 funciones, componentes, métodos y rutas en 90 archivos._
 > segun la participacion, ponderada por los dias del mes (si cambia a mitad de
 > mes, cada socio pesa por los dias que la tuvo). A cada socio:
 >   + su parte de lo repartido - el 4 x 1000 de esa parte (lo que cuesta transferirla)
->   + su parte de lo liquidado por los viajes - la liquidacion que el recibio
->     (el dueno del vehiculo en Flota; asi en una sociedad el que recibio la
->     plata de los viajes le queda debiendo al otro socio)
+>   (su parte de lo liquidado por los viajes y la liquidacion que el recibio
+>   van como dato: no suman ni restan)
 >   - sus gastos propios del libro
 >   = neto del mes (si es negativo, lo debe; se acumula para el mes siguiente).
 >
