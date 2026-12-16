@@ -150,6 +150,8 @@ export interface ViajeConductor {
   otrosClientes?: Array<{ cuadroViajeId: number; cliente: string; remision: string | null }>;
   /** Flete conductor INTEGRO: se le paga completo (no va al %). */
   integro: boolean;
+  /** El cliente ya pago la factura (fecha pago factura en el Cuadro): la fila va en verde. */
+  pagadoCliente: boolean;
   /** Lo que recibio: anticipos de la bomba (efectivo + combustible), transferencia del Cuadro pagos y las del gerente. */
   efectivo: number;
   combustible: number;
@@ -280,7 +282,7 @@ export interface ParteLiquidacion extends Omit<LiquidacionMesConductor, "partes"
 async function viajesEntre(desde: string, hasta: string, empresa: EmpresaVehiculo | null): Promise<ViajeConductor[]> {
   const [filas] = await pool.query<RowDataPacket[]>(
     `SELECT c.id, c.fecha, c.placa, COALESCE(c.vehiculoId, v.id) AS vehiculoId, v.empresa AS empresaVehiculo, c.empresa AS cliente,
-            c.manifiesto, c.remision, c.remisionUrl, c.facturaUrl, COALESCE(c.pesoKg, 0) AS pesoKg, c.tarifaFleteId, tf.nombre AS tarifa,
+            c.manifiesto, c.remision, c.remisionUrl, c.facturaUrl, c.facturaFechaPago, COALESCE(c.pesoKg, 0) AS pesoKg, c.tarifaFleteId, tf.nombre AS tarifa,
             c.tipoFlete, c.valorFijo, c.tarifaKilo, c.pesoFacturadoKg, c.fleteAdicional, c.pesoKg AS pesoReal,
             COALESCE(c.anticipoTransferencia, 0) AS transferencia,
             (SELECT COALESCE(SUM(a.efectivo), 0) FROM cuadro_anticipos a WHERE a.cuadroViajeId = c.id) AS efectivo,
@@ -411,6 +413,7 @@ async function viajesEntre(desde: string, hasta: string, empresa: EmpresaVehicul
       producidoManual: manual !== null,
       consolidado: false,
       integro: esIntegro(viaje, fletes),
+      pagadoCliente: !!f.facturaFechaPago,
       efectivo,
       combustible,
       transferencia,

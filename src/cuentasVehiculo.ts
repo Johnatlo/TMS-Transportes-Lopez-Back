@@ -52,6 +52,8 @@ export interface ViajeCuentaVehiculo {
   /** Lo que se le liquida al dueno por el viaje y cuando se le pago. */
   saldo: number;
   fechaPagoSaldo: string | null;
+  /** El cliente ya pago la factura (fecha pago factura en el Cuadro): la fila va en verde. */
+  pagadoCliente: boolean;
   /** El conductor del viaje (segun la asignacion de vehiculos de Nomina). */
   conductor: string | null;
   /** Flete conductor del viaje (null = sin valor en la matriz). */
@@ -145,6 +147,7 @@ export async function cuentasVehiculos(
         conCuenta: !!d.conCuenta,
         saldo: d.saldoBeneficiario,
         fechaPagoSaldo: r?.fechaPagoBeneficiario ?? null,
+        pagadoCliente: !!r?.fechaPagoEmpresa,
         conductor: k?.conductor ?? null,
         fleteConductor,
         integro,

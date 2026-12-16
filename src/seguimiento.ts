@@ -174,6 +174,9 @@ export interface ViajeFactura {
   valorFlete: number | null;
   /** Socio dueno del vehiculo o TERCEROS (filtro por dueno). */
   dueno: GrupoDueno;
+  /** Revisado en el Cuadro pagos por contabilidad y por la gerencia (para el color de la fila). */
+  revisadoContabilidad: boolean;
+  revisadoGerencia: boolean;
 }
 
 /** Una nota credito: anula una factura y dice cual la reemplaza. */
@@ -411,6 +414,8 @@ export function agruparCartera(
             facturaUrl: v.facturaUrl,
             valorFlete: v.valorFlete,
             dueno: grupoDe(v.dueno),
+            revisadoContabilidad: !!v.revisadoContabilidadPor,
+            revisadoGerencia: !!v.revisadoGerenciaPor,
           })),
         },
       ),

@@ -543,6 +543,9 @@ export interface FilaRentabilidad extends AjustesRentabilidad, CalculoRentabilid
   /** Marcado como revisado en Rentabilidad: cuando (ISO) y quien. */
   rentRevisadoEn: string | null;
   rentRevisadoPor: string | null;
+  /** Revisado en el Cuadro pagos por contabilidad y por la gerencia (para el color de la fila). */
+  revisadoContabilidad: boolean;
+  revisadoGerencia: boolean;
 }
 
 /**
@@ -796,6 +799,8 @@ export const rentabilidad = {
         concepto: f.concepto,
         rentRevisadoEn: a?.rentRevisadoEn ? new Date(a.rentRevisadoEn).toISOString() : null,
         rentRevisadoPor: a?.rentRevisadoPor ?? null,
+        revisadoContabilidad: !!f.revisadoContabilidadPor,
+        revisadoGerencia: !!f.revisadoGerenciaPor,
       };
     });
     return resultado.sort((x, y) => y.fecha.localeCompare(x.fecha) || y.id - x.id);
