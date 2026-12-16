@@ -1179,25 +1179,8 @@ export const cuadro = {
     await this.agregarTarifasPosibles([fila]);
     // Anulado: el manifiesto que parece reemplazarlo (solo sugerencia; se une con un clic).
     if (fila.anulado && fila.viajeId) fila.reemplazoSugerido = await this.reemplazoSugerido(fila.id);
-    // Reconocido de 4 clientes: las remesas de su manifiesto, para marcar cual es el complete (no cuenta como cliente).
-    let remesasDelManifiesto: Array<{ id: number; empresa: string; remesa: string | null; pesoKg: number | null; esComplete: boolean }> | undefined;
-    if (rows[0].reconocidoTipo === "MAS4" && rows[0].reconocidoDeViajeId) {
-      const [rem] = await pool.query<RowDataPacket[]>(
-        `SELECT id, empresa, remesa, pesoKg, esComplete FROM cuadro_viajes
-          WHERE viajeId = ? AND viajeRemesaId IS NOT NULL AND anulado = 0 ORDER BY remesa, id`,
-        [rows[0].reconocidoDeViajeId],
-      );
-      remesasDelManifiesto = rem.map((r) => ({
-        id: r.id,
-        empresa: r.empresa,
-        remesa: r.remesa ?? null,
-        pesoKg: r.pesoKg === null ? null : Number(r.pesoKg),
-        esComplete: !!r.esComplete,
-      }));
-    }
     return {
       ...fila,
-      remesasDelManifiesto,
       anticipos: await anticipos.delViaje(id),
       listaNotas: notas.map((n) => ({ ...n, creadaEn: new Date(n.creadaEn).toISOString() })),
     };
