@@ -627,6 +627,21 @@ export async function initSchema(): Promise<void> {
       KEY idx_liquidacion_grupo (grupo)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  // Gastos de los carros descontados en cada liquidacion a un dueno (ver
+  // src/liquidacionDuenos.ts): lo que no se descuenta queda pendiente para la
+  // siguiente. Al anular la liquidacion se borran (vuelven a quedar pendientes).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS liquidaciones_duenos_gastos (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      liquidacionId INT NOT NULL,
+      gastoId INT NOT NULL,
+      vehiculoId INT NOT NULL,
+      fecha DATE NOT NULL,
+      monto DECIMAL(15,2) NOT NULL,
+      INDEX idx_liq_gasto (gastoId, vehiculoId, fecha),
+      CONSTRAINT fk_liq_gasto_liquidacion FOREIGN KEY (liquidacionId) REFERENCES liquidaciones_duenos(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   // Matriz Retenciones de la rentabilidad: ReteICA por mil de cada cliente.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS rentabilidad_retenciones (
@@ -1360,6 +1375,8 @@ export async function initSchema(): Promise<void> {
     ["cuadro_viajes", "esComplete", "TINYINT(1) NOT NULL DEFAULT 0"],
     // Acuerdo de excedente: viaje de cruce (no se factura, se paga con el excedente) y valor acordado escrito a mano.
     ["cuadro_viajes", "cruceExcedente", "TINYINT(1) NOT NULL DEFAULT 0"],
+    // Desde que fecha se descuentan los gastos de los carros en las liquidaciones a duenos del grupo.
+    ["liquidaciones_duenos", "gastosDesde", "DATE"],
     ["cuadro_viajes", "valorAcordadoManual", "DOUBLE"],
     // Empresa que liquida el vehiculo (LOPEZ o MYC; NULL = tercero) y si lo ven todos los roles.
     ["vehiculos", "empresa", "VARCHAR(10)"],

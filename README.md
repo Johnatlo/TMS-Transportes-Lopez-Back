@@ -538,7 +538,8 @@ Todas las rutas, salvo login y recuperación de contraseña, exigen sesión.
 | `GET` | `/api/seguimiento/rentabilidad/parametros` | El "% empresa" (carros de Transportes Lopez) y los despachos por tonelada (Cartones America). |
 | `PUT` | `/api/seguimiento/rentabilidad/parametros` | Cambia el "% empresa", los despachos por tonelada y desde que fecha cuenta cada uno ({ pctEmpresa?, pctEmpresaDesde?, despachosPorTon?, despachosDesde? }). Solo el rol total. |
 | `GET` | `/api/seguimiento/rentabilidad/liquidaciones` | Liquidaciones a los duenos ya registradas. |
-| `POST` | `/api/seguimiento/rentabilidad/liquidaciones` | Registra la liquidacion a un dueno y marca sus viajes como pagados ({ grupo, nombre?, fecha, ids, conceptos, pagado? }). |
+| `GET` | `/api/seguimiento/rentabilidad/liquidaciones/gastos` | Gastos de los carros del grupo sin descontar al dueno (solo los carros que el rol ve). |
+| `POST` | `/api/seguimiento/rentabilidad/liquidaciones` | Registra la liquidacion a un dueno, marca sus viajes como pagados y los gastos elegidos como descontados ({ grupo, nombre?, fecha, ids, conceptos, pagado?, gastos?, gastosDesde? }). |
 | `DELETE` | `/api/seguimiento/rentabilidad/liquidaciones/:id` | Anula la ultima liquidacion de un grupo. |
 | `POST` | `/api/seguimiento/terceros/pago` | Se le pago al tercero esos viajes ({ ids, fecha, cuentaCobro? }). |
 | `GET` | `/api/seguimiento/notas-credito` | Las notas credito (todas o las de una factura). |
@@ -568,7 +569,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1461 funciones, componentes, métodos y rutas en 93 archivos._
+_1469 funciones, componentes, métodos y rutas en 93 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -604,7 +605,7 @@ _1461 funciones, componentes, métodos y rutas en 93 archivos._
 - [`src/index.ts`](#srcindexts) (1)
 - [`src/inicioResumen.ts`](#srcinicioresuments) (20)
 - [`src/inicioUsuario.ts`](#srciniciousuariots) (6)
-- [`src/liquidacionDuenos.ts`](#srcliquidacionduenosts) (8)
+- [`src/liquidacionDuenos.ts`](#srcliquidacionduenosts) (15)
 - [`src/nomina.ts`](#srcnominats) (48)
 - [`src/nominaVehiculos.ts`](#srcnominavehiculosts) (4)
 - [`src/perfilVehiculos.ts`](#srcperfilvehiculosts) (3)
@@ -644,7 +645,7 @@ _1461 funciones, componentes, métodos y rutas en 93 archivos._
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
-- [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (32)
+- [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (33)
 - [`src/routes/usuarios.ts`](#srcroutesusuariosts) (5)
 - [`src/routes/utilidades.ts`](#srcroutesutilidadests) (30)
 - [`src/scripts/borrar-viaje.ts`](#srcscriptsborrarviajets) (6)
@@ -3312,6 +3313,30 @@ _1461 funciones, componentes, métodos y rutas en 93 archivos._
 >
 > Se guarda una foto de los viajes y conceptos: el Excel de una liquidacion
 > vieja no cambia aunque despues se corrija un viaje.
+>
+> Gastos de los carros (Celso, Miller, Luisa: se les paga cada semana): salen
+> los gastos del libro que le tocaron a cada carro del grupo (gastos_reparto,
+> por fecha de causacion: los mismos de la cascada de Utilidades) que aun no
+> se le han descontado. Se elige cuales se descuentan en esta liquidacion; los
+> demas quedan pendientes para la siguiente. Lo descontado queda en
+> liquidaciones_duenos_gastos (al anular la liquidacion vuelven a pendientes).
+> Se cuentan desde la fecha que se elige en la primera liquidacion del grupo.
+
+- **`conceptoDeGasto(g, monto)`** · _función_
+  Concepto de la liquidacion por un gasto descontado (mismo texto que arma la pantalla).
+
+- **`placaClave(p)`** · _función_
+  Placa sin guiones ni espacios, para comparar.
+
+- **`llaveGasto(g)`** · _función_
+  Llave de una causacion de un gasto en un carro.
+
+- **`c2(v)`** · _función_
+  A centavos.
+
+- **`vehiculosDelGrupo(grupo)`** · _función_
+  Los carros de un grupo (los que hoy son del grupo por su placa o su socio
+  dueno; los de dos o mas socios son SOCIEDAD).
 
 - **`fotoViaje(f)`** · _función_
   La foto de un viaje de la rentabilidad para la liquidacion.
@@ -3323,6 +3348,9 @@ _1461 funciones, componentes, métodos y rutas en 93 archivos._
 - **`leerConceptos(x)`** · _función_
   Lee los conceptos que llegan en la peticion.
 
+- **`leerGastos(x)`** · _función_
+  Lee los gastos elegidos que llegan en la peticion.
+
 - **`aLiquidacion(r)`** · _función_
   Fila de la tabla a una liquidacion.
 
@@ -3331,6 +3359,12 @@ _1461 funciones, componentes, métodos y rutas en 93 archivos._
 
   - **`liquidacionDuenos.listar()`** · _método_
     Las liquidaciones registradas, las mas recientes primero.
+
+  - **`liquidacionDuenos.gastosPendientes(grupo, desdePedido, hasta)`** · _método_
+    Gastos de los carros del grupo sin descontar al dueno, causados desde
+    `desde` hasta `hasta` (la fecha de la liquidacion). Si el grupo ya tiene
+    liquidaciones con gastos, se cuentan desde la fecha de la primera (no se
+    puede cambiar: los pendientes no se pierden). Devuelve tambien esa fecha.
 
   - **`liquidacionDuenos.registrar(d)`** · _método_
     Registra la liquidacion ({ grupo, nombre?, fecha, ids, conceptos, pagado? })
@@ -6951,9 +6985,14 @@ _1461 funciones, componentes, métodos y rutas en 93 archivos._
 - **`GET /rentabilidad/liquidaciones`** · _ruta HTTP_
   GET /api/seguimiento/rentabilidad/liquidaciones: liquidaciones a los duenos ya registradas.
 
+- **`GET /rentabilidad/liquidaciones/gastos`** · _ruta HTTP_
+  GET /api/seguimiento/rentabilidad/liquidaciones/gastos?grupo=&desde=&hasta=:
+  gastos de los carros del grupo sin descontar al dueno (solo los carros que el rol ve).
+
 - **`POST /rentabilidad/liquidaciones`** · _ruta HTTP_
   POST /api/seguimiento/rentabilidad/liquidaciones: registra la liquidacion a un
-  dueno y marca sus viajes como pagados ({ grupo, nombre?, fecha, ids, conceptos, pagado? }).
+  dueno, marca sus viajes como pagados y los gastos elegidos como descontados
+  ({ grupo, nombre?, fecha, ids, conceptos, pagado?, gastos?, gastosDesde? }).
 
 - **`DELETE /rentabilidad/liquidaciones/:id`** · _ruta HTTP_
   DELETE /api/seguimiento/rentabilidad/liquidaciones/:id: anula la ultima liquidacion de un grupo.

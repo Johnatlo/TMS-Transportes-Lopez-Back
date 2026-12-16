@@ -2,7 +2,20 @@ import { describe, expect, test, vi } from "vitest";
 
 vi.mock("./db", () => ({ pool: {} }));
 
-import { totalesLiquidacion } from "./liquidacionDuenos";
+import { conceptoDeGasto, totalesLiquidacion } from "./liquidacionDuenos";
+
+describe("conceptoDeGasto", () => {
+  test("descuenta el gasto con su placa y mes de causacion", () => {
+    expect(conceptoDeGasto({ descripcion: "Llantas", placa: "SZP339", fecha: "2026-12-05" }, 850_000)).toEqual({
+      descripcion: "Llantas SZP339 (12/2026)",
+      expresion: "",
+      valor: -850_000,
+    });
+  });
+  test("un ingreso del carro se le suma", () => {
+    expect(conceptoDeGasto({ descripcion: "Reintegro", placa: "TEK298", fecha: "2026-11-30" }, -50_000).valor).toBe(50_000);
+  });
+});
 
 describe("totalesLiquidacion", () => {
   // Como "Miller 01-07-26": viajes, conceptos y saldo pendiente.

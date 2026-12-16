@@ -1,4 +1,6 @@
 import { Router } from "express";
+import type { RowDataPacket } from "mysql2";
+import { pool } from "../db";
 import { filtroCuentas, rolDePeticion } from "../accesos";
 import { ErrorCuadro } from "../cuadro";
 import { seguimiento } from "../seguimiento";
@@ -151,8 +153,21 @@ seguimientoRouter.get("/rentabilidad/liquidaciones", async (req, res) => {
 });
 
 /**
+ * GET /api/seguimiento/rentabilidad/liquidaciones/gastos?grupo=&desde=&hasta=:
+ * gastos de los carros del grupo sin descontar al dueno (solo los carros que el rol ve).
+ */
+seguimientoRouter.get("/rentabilidad/liquidaciones/gastos", async (req, res) => {
+  await responder(res, async () => {
+    const ve = await filtroCuentas(rolDePeticion(req));
+    const p = await liquidacionDuenos.gastosPendientes(String(req.query.grupo ?? ""), String(req.query.desde ?? ""), String(req.query.hasta ?? ""));
+    return { ...p, gastos: p.gastos.filter((g) => ve(g.placa)) };
+  });
+});
+
+/**
  * POST /api/seguimiento/rentabilidad/liquidaciones: registra la liquidacion a un
- * dueno y marca sus viajes como pagados ({ grupo, nombre?, fecha, ids, conceptos, pagado? }).
+ * dueno, marca sus viajes como pagados y los gastos elegidos como descontados
+ * ({ grupo, nombre?, fecha, ids, conceptos, pagado?, gastos?, gastosDesde? }).
  */
 seguimientoRouter.post("/rentabilidad/liquidaciones", async (req, res) => {
   await responder(res, async () => {
@@ -161,6 +176,11 @@ seguimientoRouter.post("/rentabilidad/liquidaciones", async (req, res) => {
     const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number);
     const ajenos = (await rentabilidad.listar()).filter((f) => ids.includes(f.id) && !ve(f.placa));
     if (ajenos.length) throw new ErrorCuadro("Hay viajes de vehiculos que tu usuario no puede liquidar.");
+    const gastos = (Array.isArray(req.body?.gastos) ? req.body.gastos : []) as Array<{ vehiculoId?: unknown }>;
+    if (gastos.length) {
+      const [vs] = await pool.query<RowDataPacket[]>("SELECT id, placa FROM vehiculos WHERE id IN (?)", [gastos.map((g) => Number(g.vehiculoId) || 0)]);
+      if (vs.some((v) => !ve(String(v.placa)))) throw new ErrorCuadro("Hay gastos de vehiculos que tu usuario no puede liquidar.");
+    }
     return liquidacionDuenos.registrar(req.body ?? {});
   });
 });
