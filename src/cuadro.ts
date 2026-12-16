@@ -19,6 +19,7 @@ import { pool } from "./db";
 import { sqlFlota } from "./flota";
 import { cargarTarifas, clienteSoloUrbano, deducirConMatriz, fleteDeTarifa } from "./tarifasFlete";
 import type { TarifaPosible } from "./tarifasFlete";
+import { sqlAcordadoTarifa, valorAcordadoDe } from "./valorAcordado";
 // anticipos.ts tambien importa de aqui; solo se usan dentro de funciones, asi
 // que el ciclo no molesta (cuando se llaman, los dos modulos ya cargaron).
 import { anticipos } from "./anticipos";
@@ -304,8 +305,18 @@ export interface FilaCuadro {
   urbano: boolean;
   /** El anticipo de la empresa se abona a la bomba (clientes del Zorro); si no, nos lo pagan a nosotros. */
   anticipoEmpresaABomba: boolean;
-  /** KILO: kilos (los facturados si los hay) x tarifa + adicional. FIJO: el valor fijo. */
+  /** KILO: kilos (los facturados si los hay) x tarifa + adicional. FIJO: el valor fijo. Es lo que se factura y se cobra. */
   valorFlete: number | null;
+  /**
+   * Acuerdo de excedente (ver src/excedentes.ts): lo que vale el viaje para
+   * liquidar (Liquidacion de viajes, Rentabilidad, conductores). null = no
+   * tiene acuerdo: vale lo de la factura (valorFlete).
+   */
+  valorAcordado: number | null;
+  /** Valor acordado escrito a mano (manda sobre el de la tarifa). */
+  valorAcordadoManual: number | null;
+  /** Viaje de cruce: no se factura; se le paga al vehiculo con el excedente del acuerdo. */
+  cruceExcedente: boolean;
   /** Peso que se factura: el real o el minimo pactado con el cliente (34000, 32000...). */
   pesoFacturadoKg: number | null;
   /** Tarifa de la matriz de fletes con que se facturo. */
@@ -491,6 +502,7 @@ export const SELECT_CUADRO = `
          COALESCE(n.cuantas, 0) AS notas,
          (SELECT texto FROM cuadro_notas WHERE cuadroViajeId = c.id ORDER BY id DESC LIMIT 1) AS ultimaNota,
          (SELECT consecutivoManifiesto FROM viajes WHERE id = c.reconocidoDeViajeId) AS reconocidoDe,
+         ${sqlAcordadoTarifa("c")} AS acordadoTarifa,
          COALESCE(pl.tipoMercancia, vrr.producto) AS producto
     FROM cuadro_viajes c
     LEFT JOIN vehiculos ve ON ve.id = c.vehiculoId
@@ -514,6 +526,12 @@ export const SELECT_CUADRO = `
  * el estado con estadoDe.
  */
 export function mapear(r: RowDataPacket): FilaCuadro {
+  const valorFlete =
+    r.tipoFlete === "FIJO"
+      ? num(r.valorFijo)
+      : (r.pesoFacturadoKg ?? r.pesoKg) !== null && r.tarifaKilo !== null
+        ? Math.round(Number(r.pesoFacturadoKg ?? r.pesoKg) * Number(r.tarifaKilo)) + (num(r.fleteAdicional) ?? 0)
+        : null;
   const base = {
     id: r.id,
     fecha: dia(r.fecha)!,
@@ -543,12 +561,16 @@ export function mapear(r: RowDataPacket): FilaCuadro {
     anticipoEmpresa: num(r.anticipoEmpresa),
     anticipoEmpresaFechaPago: dia(r.anticipoEmpresaFechaPago),
     anticipoEmpresaNoAplica: !!r.anticipoEmpresaNoAplica,
-    valorFlete:
-      r.tipoFlete === "FIJO"
-        ? num(r.valorFijo)
-        : (r.pesoFacturadoKg ?? r.pesoKg) !== null && r.tarifaKilo !== null
-          ? Math.round(Number(r.pesoFacturadoKg ?? r.pesoKg) * Number(r.tarifaKilo)) + (num(r.fleteAdicional) ?? 0)
-          : null,
+    valorFlete,
+    valorAcordado: valorAcordadoDe({
+      pesoKg: num(r.pesoKg),
+      acordadoTarifa: r.acordadoTarifa ?? null,
+      valorAcordadoManual: num(r.valorAcordadoManual),
+      cruceExcedente: !!r.cruceExcedente,
+      valorFlete,
+    }),
+    valorAcordadoManual: num(r.valorAcordadoManual),
+    cruceExcedente: !!r.cruceExcedente,
     pesoFacturadoKg: num(r.pesoFacturadoKg),
     tarifaFleteId: r.tarifaFleteId ?? null,
     tarifaFlete: r.tarifaFlete ?? null,
@@ -612,6 +634,28 @@ export function mapear(r: RowDataPacket): FilaCuadro {
   };
 }
 
+/** Motivo con que un viaje de cruce queda quitado del envio a facturacion (no se factura). */
+export const MOTIVO_CRUCE = "Viaje de cruce: se paga con el excedente del acuerdo (no se factura)";
+
+/**
+ * Viaje de cruce marcado o quitado (acuerdos de excedente): marcado no se
+ * factura (queda quitado del envio a facturacion, y no sale en alertas ni en
+ * Cartera); quitado vuelve al envio si lo habia quitado el cruce.
+ */
+async function aplicarCruce(id: number, cruce: boolean): Promise<void> {
+  if (cruce) {
+    await pool.query(
+      "UPDATE cuadro_viajes SET sinFacturarEn = COALESCE(sinFacturarEn, NOW()), sinFacturarMotivo = COALESCE(sinFacturarMotivo, ?) WHERE id = ?",
+      [MOTIVO_CRUCE, id],
+    );
+  } else {
+    await pool.query(
+      "UPDATE cuadro_viajes SET sinFacturarEn = NULL, sinFacturarPorId = NULL, sinFacturarMotivo = NULL WHERE id = ? AND sinFacturarMotivo = ?",
+      [id, MOTIVO_CRUCE],
+    );
+  }
+}
+
 /** Campos que se pueden editar de una fila, con su tipo. */
 const CAMPOS_EDITABLES: Record<string, "texto" | "numero" | "fecha" | "booleano"> = {
   fecha: "fecha",
@@ -638,6 +682,8 @@ const CAMPOS_EDITABLES: Record<string, "texto" | "numero" | "fecha" | "booleano"
   estadoPapeles: "texto",
   flujoCorame: "booleano",
   esComplete: "booleano",
+  cruceExcedente: "booleano",
+  valorAcordadoManual: "numero",
   fechaRadicado: "fecha",
   facturado: "booleano",
   facturaNumero: "texto",
@@ -730,7 +776,7 @@ function validar(datos: Record<string, unknown>) {
     );
   }
   // Booleano real: "false" como texto se guardaria como 1.
-  for (const campo of ["anticipoEmpresaNoAplica", "aplicaDescuentosTercero", "esComplete"]) {
+  for (const campo of ["anticipoEmpresaNoAplica", "aplicaDescuentosTercero", "esComplete", "cruceExcedente"]) {
     if (campo in datos) datos[campo] = datos[campo] === true || datos[campo] === 1 || datos[campo] === "true";
   }
   if ("icaTerceroPorMil" in datos && Number(datos.icaTerceroPorMil) > 20) {
@@ -1212,6 +1258,7 @@ export const cuadro = {
       `INSERT INTO cuadro_viajes (${columnas.join(", ")}) VALUES (${columnas.map(() => "?").join(", ")})`,
       valores,
     );
+    if (datos.cruceExcedente === true) await aplicarCruce(res.insertId, true);
     return res.insertId;
   },
 
@@ -1255,6 +1302,7 @@ export const cuadro = {
     if (sets.length === 0) return false;
     const [res] = await pool.query<ResultSetHeader>(`UPDATE cuadro_viajes SET ${sets.join(", ")} WHERE id = ?`, [...valores, id]);
     // Complete marcado o quitado: tambien en su remesa, y los reconocidos de 4 clientes se recalculan de una vez.
+    if ("cruceExcedente" in datos) await aplicarCruce(id, datos.cruceExcedente === true);
     if ("esComplete" in datos) {
       await pool.query("UPDATE viaje_remesas vr JOIN cuadro_viajes c ON c.viajeRemesaId = vr.id SET vr.esComplete = c.esComplete WHERE c.id = ?", [id]);
       await this.generarReconocidosCorame();

@@ -55,13 +55,29 @@ import { gastos } from "./gastos";
 import { mesesCerrados } from "./proteccion";
 import { viajesBloqueados } from "./proteccionMeses";
 import type { EmpresaVehiculo } from "./roles";
+import { sqlAcordadoTarifa, valorAcordadoDe } from "./valorAcordado";
 
-/** El flete del viaje como en el Cuadro pagos: fijo, o kilos (los facturados si los hay) x tarifa + adicional. */
+/**
+ * El flete del viaje como en el Cuadro pagos: fijo, o kilos (los facturados si
+ * los hay) x tarifa + adicional. Con acuerdo de excedente, lo acordado (lo que
+ * vale el viaje; ver src/excedentes.ts).
+ */
 function fleteEmpresa(f: RowDataPacket): number | null {
-  if (f.tipoFlete === "FIJO") return num(f.valorFijo);
   const kilos = f.pesoFacturadoKg ?? f.pesoReal;
-  if (kilos === null || kilos === undefined || f.tarifaKilo === null || f.tarifaKilo === undefined) return null;
-  return Math.round(Number(kilos) * Number(f.tarifaKilo)) + (num(f.fleteAdicional) ?? 0);
+  const factura =
+    f.tipoFlete === "FIJO"
+      ? num(f.valorFijo)
+      : kilos === null || kilos === undefined || f.tarifaKilo === null || f.tarifaKilo === undefined
+        ? null
+        : Math.round(Number(kilos) * Number(f.tarifaKilo)) + (num(f.fleteAdicional) ?? 0);
+  const acordado = valorAcordadoDe({
+    pesoKg: num(f.pesoReal),
+    acordadoTarifa: f.acordadoTarifa ?? null,
+    valorAcordadoManual: num(f.valorAcordadoManual),
+    cruceExcedente: !!f.cruceExcedente,
+    valorFlete: factura,
+  });
+  return acordado ?? factura;
 }
 
 /** Centavos exactos. */
@@ -284,6 +300,7 @@ async function viajesEntre(desde: string, hasta: string, empresa: EmpresaVehicul
     `SELECT c.id, c.fecha, c.placa, COALESCE(c.vehiculoId, v.id) AS vehiculoId, v.empresa AS empresaVehiculo, c.empresa AS cliente,
             c.manifiesto, c.remision, c.remisionUrl, c.facturaUrl, c.facturaFechaPago, COALESCE(c.pesoKg, 0) AS pesoKg, c.tarifaFleteId, tf.nombre AS tarifa,
             c.tipoFlete, c.valorFijo, c.tarifaKilo, c.pesoFacturadoKg, c.fleteAdicional, c.pesoKg AS pesoReal,
+            c.cruceExcedente, c.valorAcordadoManual, ${sqlAcordadoTarifa("c")} AS acordadoTarifa,
             COALESCE(c.anticipoTransferencia, 0) AS transferencia,
             (SELECT COALESCE(SUM(a.efectivo), 0) FROM cuadro_anticipos a WHERE a.cuadroViajeId = c.id) AS efectivo,
             -- Viaje del historial (Excel de pagos) sin tanqueos: su anticipo de la bomba como combustible.

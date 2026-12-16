@@ -553,6 +553,13 @@ export interface FilaRentabilidad extends AjustesRentabilidad, CalculoRentabilid
   anticipoEmpresa: number | null;
   anticipoEmpresaFechaPago: string | null;
   estadoAnticipoEmpresa: EstadoAnticipoEmpresa;
+  /**
+   * Acuerdo de excedente (ver src/excedentes.ts): lo facturado (0 en un viaje
+   * de cruce) cuando es distinto de lo que vale el viaje (valorEmpresa, lo
+   * acordado); null si no tiene acuerdo.
+   */
+  valorFactura: number | null;
+  cruceExcedente: boolean;
 }
 
 /**
@@ -760,7 +767,8 @@ export const rentabilidad = {
       const entrada: EntradaRentabilidad = {
         ...ajustes,
         grupo,
-        valorEmpresa: f.valorFlete ?? 0,
+        // Con acuerdo de excedente, el viaje vale lo acordado (lo facturado de mas se le debe al cliente; ver src/excedentes.ts).
+        valorEmpresa: f.valorAcordado ?? f.valorFlete ?? 0,
         empresa: f.empresa,
         urbano: f.urbano,
         reconocido: !!f.concepto,
@@ -811,6 +819,8 @@ export const rentabilidad = {
         anticipoEmpresa: f.anticipoEmpresa,
         anticipoEmpresaFechaPago: f.anticipoEmpresaFechaPago,
         estadoAnticipoEmpresa: f.estadoAnticipoEmpresa,
+        valorFactura: f.valorAcordado === null ? null : f.cruceExcedente ? 0 : (f.valorFlete ?? 0),
+        cruceExcedente: f.cruceExcedente,
       };
     });
     return resultado.sort((x, y) => y.fecha.localeCompare(x.fecha) || y.id - x.id);

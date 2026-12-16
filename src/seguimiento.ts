@@ -337,7 +337,8 @@ export function agruparCartera(
   const grupos = new Map<string, FilaCuadro[]>();
   for (const f of filas) {
     // Los historicos (Excel de pagos de antes de septiembre) no van a la cartera: esa ya se cargo como saldos.
-    if (f.anulado || f.historico || f.facturaFechaPago || !f.facturaNumero || !f.facturaFecha) continue;
+    // Los viajes de cruce (acuerdos de excedente) no se cobran: se pagan con el excedente.
+    if (f.anulado || f.historico || f.cruceExcedente || f.facturaFechaPago || !f.facturaNumero || !f.facturaFecha) continue;
     const llave = `${f.facturaNumero}|${f.empresa}`;
     grupos.set(llave, [...(grupos.get(llave) ?? []), f]);
   }

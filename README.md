@@ -527,6 +527,10 @@ Todas las rutas, salvo login y recuperación de contraseña, exigen sesión.
 | `POST` | `/api/seguimiento/terceros/nombres/previa` | A que vehiculos se le pone cada nombre de la Matriz Terceros ({ terceros: [{ nombre, cedula, placas }] }). No guarda. |
 | `POST` | `/api/seguimiento/terceros/nombres` | Pone esos nombres como titular de los vehiculos. |
 | `GET` | `/api/seguimiento/rentabilidad` | Todos los viajes no anulados con su grupo (TERCEROS, CELSO, MAURICIO...) y lo que deja cada uno (ver src/rentabilidad.ts). |
+| `GET` | `/api/seguimiento/rentabilidad/excedentes` | Los acuerdos de excedente con su control (viajes, factura, acordado, diferencia y saldo que se le debe al cliente) y las tarifas de la matriz (ver src/excedentes.ts). |
+| `PUT` | `/api/seguimiento/rentabilidad/excedentes/acuerdos` | Crea o cambia el acuerdo de un cliente ({ id?, cliente, desde, saldoInicial, nota }). |
+| `PUT` | `/api/seguimiento/rentabilidad/excedentes/acordados` | Valor acordado de una tarifa desde una fecha ({ tarifaFleteId, valor, tipo TON/FIJO, desde }). |
+| `DELETE` | `/api/seguimiento/rentabilidad/excedentes/acordados/:id` | Borra un valor acordado. |
 | `GET` | `/api/seguimiento/rentabilidad/matrices` | Comisiones y retenciones por cliente como rigen en esa fecha (hoy si no se da). |
 | `PUT` | `/api/seguimiento/rentabilidad/matrices` | Guarda las matrices desde una fecha ({ vigenteDesde?, comisiones?, retenciones? }); los viajes anteriores conservan sus valores. |
 | `GET` | `/api/seguimiento/rentabilidad/parametros` | El "% empresa" (carros de Transportes Lopez) y los despachos por tonelada (Cartones America). |
@@ -562,7 +566,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1425 funciones, componentes, métodos y rutas en 90 archivos._
+_1441 funciones, componentes, métodos y rutas en 92 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -581,13 +585,14 @@ _1425 funciones, componentes, métodos y rutas en 90 archivos._
 - [`src/contexto.ts`](#srccontextots) (1)
 - [`src/contingencia.ts`](#srccontingenciats) (9)
 - [`src/correo.ts`](#srccorreots) (9)
-- [`src/cuadro.ts`](#srccuadrots) (48)
+- [`src/cuadro.ts`](#srccuadrots) (49)
 - [`src/cuentasPagar.ts`](#srccuentaspagarts) (26)
 - [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (2)
 - [`src/db.ts`](#srcdbts) (4)
 - [`src/deudasSocios.ts`](#srcdeudassociosts) (19)
 - [`src/documentosEmpresa.ts`](#srcdocumentosempresats) (7)
 - [`src/duenos.ts`](#srcduenosts) (1)
+- [`src/excedentes.ts`](#srcexcedentests) (9)
 - [`src/facturacion.ts`](#srcfacturacionts) (13)
 - [`src/fechas.ts`](#srcfechasts) (1)
 - [`src/flota.ts`](#srcflotats) (1)
@@ -637,7 +642,7 @@ _1425 funciones, componentes, métodos y rutas en 90 archivos._
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
-- [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (30)
+- [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (34)
 - [`src/routes/usuarios.ts`](#srcroutesusuariosts) (5)
 - [`src/routes/utilidades.ts`](#srcroutesutilidadests) (30)
 - [`src/scripts/borrar-viaje.ts`](#srcscriptsborrarviajets) (6)
@@ -653,6 +658,7 @@ _1425 funciones, componentes, métodos y rutas en 90 archivos._
 - [`src/tarifasFlete.ts`](#srctarifasfletets) (16)
 - [`src/terceros.ts`](#srctercerosts) (13)
 - [`src/utilidades.ts`](#srcutilidadests) (44)
+- [`src/valorAcordado.ts`](#srcvaloracordadots) (2)
 - [`src/vigencias.ts`](#srcvigenciasts) (3)
 
 ### `src/accesos.ts`
@@ -1642,7 +1648,9 @@ _1425 funciones, componentes, métodos y rutas en 90 archivos._
 >   prestamos descontados. Se marca pagada con su fecha.
 
 - **`fleteEmpresa(f)`** · _función_
-  El flete del viaje como en el Cuadro pagos: fijo, o kilos (los facturados si los hay) x tarifa + adicional.
+  El flete del viaje como en el Cuadro pagos: fijo, o kilos (los facturados si
+  los hay) x tarifa + adicional. Con acuerdo de excedente, lo acordado (lo que
+  vale el viaje; ver src/excedentes.ts).
 
 - **`c2(v)`** · _función_
   Centavos exactos.
@@ -2139,6 +2147,11 @@ _1425 funciones, componentes, métodos y rutas en 90 archivos._
   flete (kilos x tarifa, o el fijo), el vencimiento del saldo si es tercero, y
   el estado con estadoDe.
 
+- **`aplicarCruce(id, cruce)`** · _función_
+  Viaje de cruce marcado o quitado (acuerdos de excedente): marcado no se
+  factura (queda quitado del envio a facturacion, y no sale en alertas ni en
+  Cartera); quitado vuelve al envio si lo habia quitado el cruce.
+
 - **`anioPosible(f)`** · _función_
   true si la fecha "AAAA-MM-DD" tiene un año posible (ANIO_MINIMO a ANIO_MAXIMO).
 
@@ -2608,6 +2621,64 @@ _1425 funciones, componentes, métodos y rutas en 90 archivos._
 
 - **`grupoDe(dueno)`** · _función_
   Grupo del vehiculo a partir de su dueno (vacio o desconocido = terceros).
+
+### `src/excedentes.ts`
+
+> Acuerdos de excedente con un cliente (Aburra Limpio y los que vengan).
+>
+> El SICETAC suele quedar por encima de lo que el cliente paga por el viaje:
+> se factura el SICETAC (es lo que dice el manifiesto) pero el viaje vale lo
+> ACORDADO. La diferencia (excedente) queda en la empresa y se le debe al
+> cliente; cuando alcanza para un viaje, el cliente planilla uno aparte que no
+> se factura (viaje de CRUCE, sin manifiesto de la empresa) y con ese
+> excedente se le paga al vehiculo. Asi quedan a paz y salvo.
+>
+> - Cuadro pagos, facturacion y Cartera usan el valor de la FACTURA (lo que se
+>   cobra). Liquidacion de viajes, Rentabilidad, Utilidades, Reparto, Cuenta
+>   del vehiculo y cuentas de conductores usan el valor ACORDADO (lo que vale
+>   el viaje): ver valorAcordadoDe y FilaCuadro.valorAcordado.
+> - El valor acordado sale de la tarifa del viaje (fletes_acordados, con
+>   vigencia: TON por tonelada del peso de la remision, FIJO por viaje), solo
+>   para los viajes del cliente desde que rige su acuerdo; o se escribe a mano
+>   en el viaje (valorAcordadoManual).
+> - Un viaje de cruce no se factura (queda quitado del envio a facturacion y
+>   fuera de Cartera) y resta del excedente su valor acordado.
+> - El control (como el Excel "Control fletes Aburra"): por cliente, cada
+>   viaje con su factura, lo acordado, la diferencia y el saldo que se le debe.
+
+- **`llave(s)`** · _función_
+  Nombre para comparar clientes (sin espacios de mas ni mayusculas).
+
+- **`armarControl(acuerdo, tarifas, filas, clienteDe)`** · _función_
+  Arma el control de un acuerdo con los viajes del cuadro (exportado para las
+  pruebas): los del cliente desde que rige, no anulados y con valor acordado,
+  en orden, con la diferencia y el saldo que se le debe.
+
+  clienteDe: el cliente de un viaje (la razon social de su tarifa o, sin
+  tarifa, la empresa del cuadro).
+
+- **`pesos(v, que)`** · _función_
+  Valor en pesos (> 0) o error.
+
+- **`fecha(v, que)`** · _función_
+  Fecha AAAA-MM-DD o error.
+
+- **`excedentes`** · _módulo_
+  Repositorio de los acuerdos de excedente.
+
+  - **`excedentes.listar()`** · _método_
+    Los acuerdos con su control, y las tarifas de la matriz (con su cliente)
+    para armar uno nuevo o agregarle valores acordados.
+
+  - **`excedentes.guardarAcuerdo(d)`** · _método_
+    Crea o cambia el acuerdo de un cliente ({ id?, cliente, desde, saldoInicial, nota }).
+    Desde cuando rige no puede caer en un mes cerrado: cambiaria su rentabilidad.
+
+  - **`excedentes.guardarAcordado(d, usuarioId)`** · _método_
+    Guarda el valor acordado de una tarifa desde una fecha ({ tarifaFleteId, valor, tipo TON/FIJO, desde }).
+
+  - **`excedentes.borrarAcordado(id)`** · _método_
+    Borra un valor acordado (no si rige en un mes cerrado).
 
 ### `src/facturacion.ts`
 
@@ -6820,6 +6891,20 @@ _1425 funciones, componentes, métodos y rutas en 90 archivos._
   GET /api/seguimiento/rentabilidad: todos los viajes no anulados con su grupo
   (TERCEROS, CELSO, MAURICIO...) y lo que deja cada uno (ver src/rentabilidad.ts).
 
+- **`GET /rentabilidad/excedentes`** · _ruta HTTP_
+  GET /api/seguimiento/rentabilidad/excedentes: los acuerdos de excedente con su
+  control (viajes, factura, acordado, diferencia y saldo que se le debe al
+  cliente) y las tarifas de la matriz (ver src/excedentes.ts).
+
+- **`PUT /rentabilidad/excedentes/acuerdos`** · _ruta HTTP_
+  PUT /api/seguimiento/rentabilidad/excedentes/acuerdos: crea o cambia el acuerdo de un cliente ({ id?, cliente, desde, saldoInicial, nota }).
+
+- **`PUT /rentabilidad/excedentes/acordados`** · _ruta HTTP_
+  PUT /api/seguimiento/rentabilidad/excedentes/acordados: valor acordado de una tarifa desde una fecha ({ tarifaFleteId, valor, tipo TON/FIJO, desde }).
+
+- **`DELETE /rentabilidad/excedentes/acordados/:id`** · _ruta HTTP_
+  DELETE /api/seguimiento/rentabilidad/excedentes/acordados/:id: borra un valor acordado.
+
 - **`GET /rentabilidad/matrices`** · _ruta HTTP_
   GET /api/seguimiento/rentabilidad/matrices?fecha=: comisiones y retenciones por cliente como rigen en esa fecha (hoy si no se da).
 
@@ -7859,6 +7944,22 @@ _1425 funciones, componentes, métodos y rutas en 90 archivos._
 
   - **`utilidades.activarSocio(id, activo)`** · _método_
     Activa o desactiva un socio (los inactivos no salen al registrar gastos).
+
+### `src/valorAcordado.ts`
+
+> Valor acordado de un viaje (acuerdos de excedente, ver src/excedentes.ts):
+> lo que vale el viaje para liquidar cuando se factura mas (el SICETAC). Sin
+> importaciones: lo usan el cuadro y las cuentas de conductores.
+
+- **`sqlAcordadoTarifa(c)`** · _función_
+  Valor acordado vigente de la tarifa de un viaje (SQL, alias c = cuadro_viajes),
+  como "TIPO|valor": solo si el cliente de la tarifa tiene un acuerdo que rige en
+  la fecha del viaje. null si no hay.
+
+- **`valorAcordadoDe(v)`** · _función_
+  Lo que vale el viaje para liquidar (null = no tiene acuerdo: vale lo de la
+  factura). Manda el escrito a mano; si no, el de la tarifa (TON x toneladas
+  de la remision, o FIJO). Un viaje de cruce sin valor acordado vale su flete.
 
 ### `src/vigencias.ts`
 

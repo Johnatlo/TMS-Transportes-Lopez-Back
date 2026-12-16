@@ -33,6 +33,7 @@ describe("bitacora de cambios", () => {
       "cartera_anticipos_cliente_registros",
       "cuadro_notas",
       "documentos_empresa",
+      "fletes_acordados",
       "fletes_conductor",
       "notas_credito",
       "pagos_socios",

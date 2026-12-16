@@ -1358,6 +1358,9 @@ export async function initSchema(): Promise<void> {
     // Remesa del complete de Cartones America (lo que falta para 32 t): no cuenta como cliente para el reconocido de 4 clientes.
     ["viaje_remesas", "esComplete", "TINYINT(1) NOT NULL DEFAULT 0"],
     ["cuadro_viajes", "esComplete", "TINYINT(1) NOT NULL DEFAULT 0"],
+    // Acuerdo de excedente: viaje de cruce (no se factura, se paga con el excedente) y valor acordado escrito a mano.
+    ["cuadro_viajes", "cruceExcedente", "TINYINT(1) NOT NULL DEFAULT 0"],
+    ["cuadro_viajes", "valorAcordadoManual", "DOUBLE"],
     // Empresa que liquida el vehiculo (LOPEZ o MYC; NULL = tercero) y si lo ven todos los roles.
     ["vehiculos", "empresa", "VARCHAR(10)"],
     ["vehiculos", "visibleTodos", "TINYINT(1) NOT NULL DEFAULT 0"],
@@ -1848,6 +1851,35 @@ export async function initSchema(): Promise<void> {
       creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       UNIQUE KEY uk_flete_conductor (tarifaFleteId, desde),
       CONSTRAINT fk_flete_conductor_tarifa FOREIGN KEY (tarifaFleteId) REFERENCES tarifas_flete(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  // Acuerdos de excedente (ver src/excedentes.ts): con algunos clientes se factura
+  // el SICETAC pero el viaje vale lo acordado; la diferencia se le debe al cliente
+  // y se devuelve con viajes de cruce (sin factura). Un acuerdo por cliente (la
+  // razon social de sus tarifas), desde cuando rige y el saldo con que empezo.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS acuerdos_excedente (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      cliente VARCHAR(200) NOT NULL,
+      desde DATE NOT NULL,
+      saldoInicial DECIMAL(15,2) NOT NULL DEFAULT 0,
+      nota VARCHAR(300),
+      UNIQUE KEY uk_acuerdo_cliente (cliente)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  // Valor acordado de cada tarifa del acuerdo, con vigencia (como fletes_conductor): TON por tonelada, FIJO por viaje.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS fletes_acordados (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      tarifaFleteId INT NOT NULL,
+      valor DECIMAL(15,2) NOT NULL,
+      tipo VARCHAR(5) NOT NULL DEFAULT 'TON',
+      desde DATE NOT NULL,
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uk_flete_acordado (tarifaFleteId, desde),
+      CONSTRAINT fk_flete_acordado_tarifa FOREIGN KEY (tarifaFleteId) REFERENCES tarifas_flete(id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   await pool.query(`

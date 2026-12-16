@@ -80,6 +80,8 @@ export const TABLAS_BITACORA: Record<string, { nombre: string; restaurable?: boo
   transferencias_conductor: { nombre: "Transferencia al conductor", restaurable: true, describe: ["fecha", "valor"] },
   viajes_mes_conductor: { nombre: "Viaje pasado a otro mes (conductores)", restaurable: true, describe: ["mes", "nota"] },
   fletes_conductor: { nombre: "Flete conductor", restaurable: true, describe: ["valor", "tipo", "desde"] },
+  acuerdos_excedente: { nombre: "Acuerdo de excedente", describe: ["cliente", "desde", "saldoInicial"] },
+  fletes_acordados: { nombre: "Valor acordado de una tarifa", restaurable: true, describe: ["valor", "tipo", "desde"] },
   liquidaciones_conductor: { nombre: "Pago de liquidacion de conductor", describe: ["mes", "fechaPago", "total"] },
   socios: { nombre: "Socio", describe: ["nombre"] },
   participaciones: { nombre: "Participacion en un vehiculo", restaurable: true, describe: ["porcentaje", "desde"] },

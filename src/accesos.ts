@@ -72,6 +72,10 @@ export function accesoSeguimiento(req: Request, res: Response, next: NextFunctio
     if (req.method === "PUT" && req.path.startsWith("/rentabilidad/matrices") && rol !== "TOTAL") {
       return res.status(403).json({ error: "Solo el rol total puede cambiar las matrices." });
     }
+    // Los acuerdos de excedente cambian lo que vale cada viaje (la rentabilidad): como las matrices.
+    if (req.method !== "GET" && req.path.startsWith("/rentabilidad/excedentes") && rol !== "TOTAL") {
+      return res.status(403).json({ error: "Solo el rol total puede cambiar los acuerdos de excedente." });
+    }
     const area = req.path.startsWith("/rentabilidad/liquidaciones") ? "LIQUIDACION" : "CUENTAS";
     return puede(rol, area) ? next() : res.status(403).json({ error: SIN_PERMISO });
   }

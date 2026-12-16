@@ -8,6 +8,7 @@ import { terceros } from "../terceros";
 import { rentabilidad } from "../rentabilidad";
 import { fechaVigencia } from "../vigencias";
 import { liquidacionDuenos } from "../liquidacionDuenos";
+import { excedentes } from "../excedentes";
 
 /**
  * Seguimiento de papeles, facturacion y cartera (ver src/seguimiento.ts).
@@ -91,6 +92,39 @@ seguimientoRouter.get("/rentabilidad", async (req, res) => {
   // Cada rol ve las cuentas de sus vehiculos (M&C: los suyos y los que ven todos).
   const ve = await filtroCuentas(rolDePeticion(req));
   res.json((await rentabilidad.listar()).filter((f) => ve(f.placa)));
+});
+
+/**
+ * GET /api/seguimiento/rentabilidad/excedentes: los acuerdos de excedente con su
+ * control (viajes, factura, acordado, diferencia y saldo que se le debe al
+ * cliente) y las tarifas de la matriz (ver src/excedentes.ts).
+ */
+seguimientoRouter.get("/rentabilidad/excedentes", async (_req, res) => {
+  res.json(await excedentes.listar());
+});
+
+/** PUT /api/seguimiento/rentabilidad/excedentes/acuerdos: crea o cambia el acuerdo de un cliente ({ id?, cliente, desde, saldoInicial, nota }). */
+seguimientoRouter.put("/rentabilidad/excedentes/acuerdos", async (req, res) => {
+  await responder(res, async () => {
+    await excedentes.guardarAcuerdo(req.body ?? {});
+    return excedentes.listar();
+  });
+});
+
+/** PUT /api/seguimiento/rentabilidad/excedentes/acordados: valor acordado de una tarifa desde una fecha ({ tarifaFleteId, valor, tipo TON/FIJO, desde }). */
+seguimientoRouter.put("/rentabilidad/excedentes/acordados", async (req, res) => {
+  await responder(res, async () => {
+    await excedentes.guardarAcordado(req.body ?? {}, req.usuario?.id ?? null);
+    return excedentes.listar();
+  });
+});
+
+/** DELETE /api/seguimiento/rentabilidad/excedentes/acordados/:id: borra un valor acordado. */
+seguimientoRouter.delete("/rentabilidad/excedentes/acordados/:id", async (req, res) => {
+  await responder(res, async () => {
+    await excedentes.borrarAcordado(Number(req.params.id));
+    return excedentes.listar();
+  });
 });
 
 /** GET /api/seguimiento/rentabilidad/matrices?fecha=: comisiones y retenciones por cliente como rigen en esa fecha (hoy si no se da). */
