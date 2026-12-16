@@ -146,8 +146,8 @@ export const tarifasVigencias = {
     const antes = vigenciaEn(vigencias, desde);
     const siguiente = [...vigencias].reverse().find((v) => v.desde > desde) ?? null;
     if (!mismoAcordado(antes, { valorAcordado, tipoAcordado })) {
-      // Lo acordado cambia la rentabilidad (como las matrices): solo el rol total.
-      if (!puedeAcordado) throw new ErrorCuadro("Solo el rol de acceso total puede cambiar el valor acordado.");
+      // Lo acordado cambia la rentabilidad: solo el rol total y el administrativo.
+      if (!puedeAcordado) throw new ErrorCuadro("Solo los roles total y administrativo pueden cambiar el valor acordado.");
       await exigirAcordadoLibre(tarifaId, desde, siguiente?.desde ?? null, "El valor acordado");
     }
     await pool.query<ResultSetHeader>(
@@ -168,7 +168,7 @@ export const tarifasVigencias = {
     const anterior = vigencias[i + 1] ?? null;
     const siguiente = vigencias[i - 1] ?? null;
     if (!mismoAcordado(v, anterior)) {
-      if (!puedeAcordado) throw new ErrorCuadro("Ese valor tiene un acordado distinto: solo el rol de acceso total lo puede borrar.");
+      if (!puedeAcordado) throw new ErrorCuadro("Ese valor tiene un acordado distinto: solo los roles total y administrativo lo pueden borrar.");
       await exigirAcordadoLibre(tarifaId, v.desde, siguiente?.desde ?? null, "Borrar ese valor");
     }
     await pool.query("DELETE FROM tarifas_flete_valores WHERE id = ? AND tarifaFleteId = ?", [id, tarifaId]);

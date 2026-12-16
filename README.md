@@ -568,7 +568,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1460 funciones, componentes, métodos y rutas en 93 archivos._
+_1461 funciones, componentes, métodos y rutas en 93 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -637,7 +637,7 @@ _1460 funciones, componentes, métodos y rutas en 93 archivos._
 - [`src/routes/catalogo.ts`](#srcroutescatalogots) (52)
 - [`src/routes/conductores.ts`](#srcroutesconductorests) (24)
 - [`src/routes/control.ts`](#srcroutescontrolts) (5)
-- [`src/routes/cuadro.ts`](#srcroutescuadrots) (62)
+- [`src/routes/cuadro.ts`](#srcroutescuadrots) (63)
 - [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (17)
 - [`src/routes/despacho.ts`](#srcroutesdespachots) (51)
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (46)
@@ -6150,6 +6150,9 @@ _1460 funciones, componentes, métodos y rutas en 93 archivos._
 
 - **`PUT /tarifas/:tarifaId`** · _ruta HTTP_
   PUT /api/cuadro/tarifas/:tarifaId: cambia una tarifa y la devuelve (404 si no existe).
+
+- **`puedeCambiarAcordado(req)`** · _función_
+  El valor acordado (acuerdos de excedente) lo cambian el rol total y el administrativo.
 
 - **`PUT /tarifas/:tarifaId/vigencias`** · _ruta HTTP_
   PUT /api/cuadro/tarifas/:tarifaId/vigencias: agrega (o corrige, misma fecha) un

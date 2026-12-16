@@ -278,6 +278,9 @@ cuadroRouter.put("/tarifas/:tarifaId", async (req, res) => {
     return t;
   });
 });
+/** El valor acordado (acuerdos de excedente) lo cambian el rol total y el administrativo. */
+const puedeCambiarAcordado = (req: Parameters<typeof rolDePeticion>[0]) => ["TOTAL", "ADMINISTRATIVO"].includes(rolDePeticion(req) ?? "");
+
 /**
  * PUT /api/cuadro/tarifas/:tarifaId/vigencias: agrega (o corrige, misma fecha) un
  * valor de la tarifa desde una fecha ({ desde, valor, valorAcordado?, tipoAcordado? }).
@@ -285,14 +288,14 @@ cuadroRouter.put("/tarifas/:tarifaId", async (req, res) => {
  */
 cuadroRouter.put("/tarifas/:tarifaId/vigencias", async (req, res) => {
   await responder(res, async () => {
-    await tarifasVigencias.guardar(Number(req.params.tarifaId), req.body ?? {}, req.usuario?.id ?? null, rolDePeticion(req) === "TOTAL");
+    await tarifasVigencias.guardar(Number(req.params.tarifaId), req.body ?? {}, req.usuario?.id ?? null, puedeCambiarAcordado(req));
     return facturacion.tarifas();
   });
 });
 /** DELETE /api/cuadro/tarifas/:tarifaId/vigencias/:id: borra un valor (rige el anterior). Devuelve la matriz. */
 cuadroRouter.delete("/tarifas/:tarifaId/vigencias/:id", async (req, res) => {
   await responder(res, async () => {
-    await tarifasVigencias.borrar(Number(req.params.tarifaId), Number(req.params.id), rolDePeticion(req) === "TOTAL");
+    await tarifasVigencias.borrar(Number(req.params.tarifaId), Number(req.params.id), puedeCambiarAcordado(req));
     return facturacion.tarifas();
   });
 });
