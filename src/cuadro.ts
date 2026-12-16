@@ -338,6 +338,11 @@ export interface FilaCuadro {
   fechaDescargue: string | null;
   estadoPapeles: EstadoPapeles;
   flujoCorame: boolean;
+  /**
+   * Remesa del complete de Cartones America (lo que le falta al viaje para 32
+   * t): no cuenta como cliente para el reconocido de 4 clientes.
+   */
+  esComplete: boolean;
   fechaRadicado: string | null;
   facturado: boolean;
   facturaNumero: string | null;
@@ -559,6 +564,7 @@ export function mapear(r: RowDataPacket): FilaCuadro {
     fechaDescargue: dia(r.fechaDescargue),
     estadoPapeles: r.estadoPapeles as EstadoPapeles,
     flujoCorame: !!r.flujoCorame,
+    esComplete: !!r.esComplete,
     fechaRadicado: dia(r.fechaRadicado),
     facturado: !!r.facturado,
     facturaNumero: r.facturaNumero,
@@ -631,6 +637,7 @@ const CAMPOS_EDITABLES: Record<string, "texto" | "numero" | "fecha" | "booleano"
   fechaDescargue: "fecha",
   estadoPapeles: "texto",
   flujoCorame: "booleano",
+  esComplete: "booleano",
   fechaRadicado: "fecha",
   facturado: "booleano",
   facturaNumero: "texto",
@@ -723,7 +730,7 @@ function validar(datos: Record<string, unknown>) {
     );
   }
   // Booleano real: "false" como texto se guardaria como 1.
-  for (const campo of ["anticipoEmpresaNoAplica", "aplicaDescuentosTercero"]) {
+  for (const campo of ["anticipoEmpresaNoAplica", "aplicaDescuentosTercero", "esComplete"]) {
     if (campo in datos) datos[campo] = datos[campo] === true || datos[campo] === 1 || datos[campo] === "true";
   }
   if ("icaTerceroPorMil" in datos && Number(datos.icaTerceroPorMil) > 20) {
@@ -791,13 +798,13 @@ export const cuadro = {
       // el cuadro); queda tambien en conductorManifiesto. Ver CONDUCTOR_MANIFIESTO.
       `INSERT IGNORE INTO cuadro_viajes
          (fecha, vehiculoId, placa, conductor, conductorManifiesto, empresa, viajeId, viajeRemesaId,
-          manifiesto, remesa, pesoKg, fechaDescargue, flujoCorame, creadoPorId)
+          manifiesto, remesa, pesoKg, fechaDescargue, flujoCorame, creadoPorId, esComplete)
        SELECT DATE(DATE_SUB(v.fechaCreacion, INTERVAL 5 HOUR)), v.vehiculoId, COALESCE(ve.placa, v.placaRndc),
               ${CONDUCTOR_MANIFIESTO}, ${CONDUCTOR_MANIFIESTO},
               UPPER(COALESCE(con.nombre, prop.nombre, vr.propietarioNit, 'SIN CLIENTE')), v.id, vr.id,
               v.consecutivoManifiesto, vr.consecutivoRemesa, vr.pesoReal,
               DATE(DATE_SUB(vr.fechaHoraDescargue, INTERVAL 5 HOUR)),
-              COALESCE(con.nombre, prop.nombre, '') REGEXP 'CORAME|CARTONES[[:space:]]+AMERICA', v.creadoPorId
+              COALESCE(con.nombre, prop.nombre, '') REGEXP 'CORAME|CARTONES[[:space:]]+AMERICA', v.creadoPorId, COALESCE(vr.esComplete, 0)
          FROM viaje_remesas vr
          JOIN viajes v ON v.id = vr.viajeId
          LEFT JOIN vehiculos ve ON ve.id = v.vehiculoId
@@ -843,7 +850,7 @@ export const cuadro = {
     const [viajes] = await pool.query<RowDataPacket[]>(
       `SELECT v.id, v.estado IN ('CONFIRMADO', 'CUMPLIDO') AS vigente,
               MIN(c.fecha) AS fecha, MIN(c.vehiculoId) AS vehiculoId, MIN(c.placa) AS placa, MIN(c.conductor) AS conductor,
-              COUNT(DISTINCT c.empresa) AS clientes, COALESCE(SUM(c.pesoKg), 0) AS pesoKg, MAX(c.fechaDescargue) AS fechaDescargue,
+              COUNT(DISTINCT IF(c.esComplete = 1, NULL, c.empresa)) AS clientes, COALESCE(SUM(c.pesoKg), 0) AS pesoKg, MAX(c.fechaDescargue) AS fechaDescargue,
               MIN(ve.configuracion) AS configuracion
          FROM viajes v
          JOIN cuadro_viajes c ON c.viajeId = v.id AND c.viajeRemesaId IS NOT NULL
@@ -1247,6 +1254,11 @@ export const cuadro = {
     }
     if (sets.length === 0) return false;
     const [res] = await pool.query<ResultSetHeader>(`UPDATE cuadro_viajes SET ${sets.join(", ")} WHERE id = ?`, [...valores, id]);
+    // Complete marcado o quitado: tambien en su remesa, y los reconocidos de 4 clientes se recalculan de una vez.
+    if ("esComplete" in datos) {
+      await pool.query("UPDATE viaje_remesas vr JOIN cuadro_viajes c ON c.viajeRemesaId = vr.id SET vr.esComplete = c.esComplete WHERE c.id = ?", [id]);
+      await this.generarReconocidosCorame();
+    }
     return res.affectedRows > 0;
   },
 

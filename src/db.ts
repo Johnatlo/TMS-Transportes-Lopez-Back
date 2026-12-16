@@ -1355,6 +1355,9 @@ export async function initSchema(): Promise<void> {
     ["viaje_remesas", "minutosPactoCargue", "INT"],
     ["viaje_remesas", "horasPactoDescargue", "INT"],
     ["viaje_remesas", "minutosPactoDescargue", "INT"],
+    // Remesa del complete de Cartones America (lo que falta para 32 t): no cuenta como cliente para el reconocido de 4 clientes.
+    ["viaje_remesas", "esComplete", "TINYINT(1) NOT NULL DEFAULT 0"],
+    ["cuadro_viajes", "esComplete", "TINYINT(1) NOT NULL DEFAULT 0"],
     // Empresa que liquida el vehiculo (LOPEZ o MYC; NULL = tercero) y si lo ven todos los roles.
     ["vehiculos", "empresa", "VARCHAR(10)"],
     ["vehiculos", "visibleTodos", "TINYINT(1) NOT NULL DEFAULT 0"],

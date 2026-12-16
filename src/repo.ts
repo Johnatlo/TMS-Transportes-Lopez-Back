@@ -1504,6 +1504,8 @@ export interface ViajeRemesa {
   minutosPactoCargue?: number | null;
   horasPactoDescargue?: number | null;
   minutosPactoDescargue?: number | null;
+  /** Remesa del complete de Cartones America (no cuenta para el reconocido de 4 clientes). */
+  esComplete?: number | boolean;
   estado: string; // PENDIENTE | CREADA | CUMPLIENDO | CUMPLIDA | ERROR | ANULADA
   mensajeError: string | null;
   /** Cumplido (proceso 5): kilos entregados, entradas reales y radicado. */
@@ -1540,6 +1542,8 @@ export interface NuevaViajeRemesa {
   minutosPactoDescargue?: number | null;
   /** Consecutivo ya calculado a partir del numero base del viaje. */
   consecutivoRemesa?: string | null;
+  /** Remesa del complete de Cartones America (no cuenta para el reconocido de 4 clientes). */
+  esComplete?: boolean;
 }
 
 /** Tiempos pactados de cargue y descargue de una remesa. */
@@ -1624,8 +1628,8 @@ export const viajeRemesas = {
         `INSERT INTO viaje_remesas
           (viajeId, plantillaId, orden, pesoReal, cantidadReal, fechaHoraCargue,
            fechaHoraDescargue, ordenServicioGenerador, valorFleteRemesa,
-           horasPactoCargue, minutosPactoCargue, horasPactoDescargue, minutosPactoDescargue)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           horasPactoCargue, minutosPactoCargue, horasPactoDescargue, minutosPactoDescargue, esComplete)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           viajeId,
           r.plantillaId,
@@ -1640,6 +1644,7 @@ export const viajeRemesas = {
           r.minutosPactoCargue ?? null,
           r.horasPactoDescargue ?? null,
           r.minutosPactoDescargue ?? null,
+          r.esComplete ? 1 : 0,
         ]
       );
       // El consecutivo viene calculado desde el numero base del viaje

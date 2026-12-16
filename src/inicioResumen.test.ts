@@ -61,6 +61,7 @@ function fila(cambios: Partial<FilaCuadro> = {}): FilaCuadro {
     fechaDescargue: "2026-11-21",
     estadoPapeles: "CONDUCTOR" as const,
     flujoCorame: true,
+    esComplete: false,
     fechaRadicado: null,
     facturado: false,
     facturaNumero: null,

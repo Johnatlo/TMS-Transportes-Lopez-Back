@@ -46,6 +46,7 @@ function viaje(cambios: Partial<Base> = {}): Base {
     fechaDescargue: "2026-10-06",
     estadoPapeles: "EN_RUTA",
     flujoCorame: true,
+    esComplete: false,
     fechaRadicado: null,
     facturado: false,
     facturaNumero: null,

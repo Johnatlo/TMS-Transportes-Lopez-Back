@@ -414,6 +414,7 @@ despachoRouter.post("/", async (req, res) => {
     fechaHoraDescargue: fechaHoraColombia(r.fechaHoraDescargue),
     ordenServicioGenerador: r.ordenServicioGenerador ?? null,
     valorFleteRemesa: r.valorFleteRemesa ? Number(r.valorFleteRemesa) : null,
+    esComplete: r.esComplete === true,
     ...pactoDeEntrada(r),
   }));
 
@@ -1186,6 +1187,7 @@ despachoRouter.post("/:id/reintentar", async (req, res) => {
       fechaHoraDescargue: fechaHoraColombia(r.fechaHoraDescargue),
       ordenServicioGenerador: r.ordenServicioGenerador ?? null,
       valorFleteRemesa: r.valorFleteRemesa ? Number(r.valorFleteRemesa) : null,
+      esComplete: r.esComplete === true,
       ...pactoDeEntrada(r),
     });
 
@@ -1219,6 +1221,7 @@ despachoRouter.post("/:id/reintentar", async (req, res) => {
             minutosPactoCargue: n.minutosPactoCargue,
             horasPactoDescargue: n.horasPactoDescargue,
             minutosPactoDescargue: n.minutosPactoDescargue,
+            esComplete: n.esComplete ? 1 : 0,
           },
         });
       });
@@ -1239,6 +1242,7 @@ despachoRouter.post("/:id/reintentar", async (req, res) => {
       minutosPactoCargue: f.minutosPactoCargue ?? null,
       horasPactoDescargue: f.horasPactoDescargue ?? null,
       minutosPactoDescargue: f.minutosPactoDescargue ?? null,
+      esComplete: !!Number(f.esComplete),
     }));
   }
 
