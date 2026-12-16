@@ -1882,6 +1882,29 @@ export async function initSchema(): Promise<void> {
       CONSTRAINT fk_flete_acordado_tarifa FOREIGN KEY (tarifaFleteId) REFERENCES tarifas_flete(id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  // Matriz de fletes con vigencias (ver src/tarifasVigencias.ts): el valor que se
+  // factura de cada tarifa desde una fecha, y el valor acordado (acuerdos de
+  // excedente) de esa misma vigencia. Reemplaza a fletes_acordados (queda sin uso).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS tarifas_flete_valores (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      tarifaFleteId INT NOT NULL,
+      desde DATE NOT NULL,
+      valor DOUBLE,
+      valorAcordado DOUBLE,
+      tipoAcordado VARCHAR(5),
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uk_tarifa_valor_desde (tarifaFleteId, desde),
+      CONSTRAINT fk_tarifa_valor_tarifa FOREIGN KEY (tarifaFleteId) REFERENCES tarifas_flete(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  // Cada tarifa sin vigencias (las de antes, o creadas por otro camino): su valor de hoy rige desde siempre.
+  await pool.query(`
+    INSERT IGNORE INTO tarifas_flete_valores (tarifaFleteId, desde, valor)
+    SELECT t.id, '2000-01-01', t.valor FROM tarifas_flete t
+     WHERE NOT EXISTS (SELECT 1 FROM tarifas_flete_valores v WHERE v.tarifaFleteId = t.id)
+  `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS cuentas_viaje (
       id INT AUTO_INCREMENT PRIMARY KEY,

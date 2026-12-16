@@ -17,7 +17,7 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { pool } from "./db";
 import { sqlFlota } from "./flota";
-import { cargarTarifas, clienteSoloUrbano, deducirConMatriz, fleteDeTarifa } from "./tarifasFlete";
+import { cargarTarifas, clienteSoloUrbano, deducirConMatriz, fleteDeTarifa, tarifaEn } from "./tarifasFlete";
 import type { TarifaPosible } from "./tarifasFlete";
 import { sqlAcordadoTarifa, valorAcordadoDe } from "./valorAcordado";
 // anticipos.ts tambien importa de aqui; solo se usan dentro de funciones, asi
@@ -1170,7 +1170,10 @@ export const cuadro = {
         producto: f.producto,
       });
       if (!d.exacta) continue;
-      const v = fleteDeTarifa(d.exacta, f.pesoKg);
+      // El valor que regia en la fecha del viaje (matriz con vigencias).
+      const tarifa = tarifaEn(d.exacta, f.fecha);
+      if (tarifa.valor === null) continue;
+      const v = fleteDeTarifa(tarifa, f.pesoKg);
       const [res] = await pool.query<ResultSetHeader>(
         `UPDATE cuadro_viajes SET tarifaFleteId = ?, tipoFlete = ?, tarifaKilo = ?, valorFijo = ?, fleteAdicional = ?, pesoFacturadoKg = ?,
                 fleteAutomatico = 1
@@ -1193,11 +1196,13 @@ export const cuadro = {
    * cambia.
    */
   async aplicarTarifa(id: number, tarifaId: number): Promise<void> {
-    const tarifa = (await cargarTarifas()).find((t) => t.id === tarifaId);
-    if (!tarifa) throw new ErrorCuadro("Esa tarifa ya no esta en la matriz de fletes.");
-    if (tarifa.valor === null) throw new ErrorCuadro(`La tarifa ${tarifa.nombre} no tiene valor en la matriz: escribe el flete a mano.`);
-    const [[fila]] = await pool.query<RowDataPacket[]>("SELECT pesoKg FROM cuadro_viajes WHERE id = ? AND anulado = 0", [id]);
+    const deHoy = (await cargarTarifas()).find((t) => t.id === tarifaId);
+    if (!deHoy) throw new ErrorCuadro("Esa tarifa ya no esta en la matriz de fletes.");
+    const [[fila]] = await pool.query<RowDataPacket[]>("SELECT pesoKg, fecha FROM cuadro_viajes WHERE id = ? AND anulado = 0", [id]);
     if (!fila) throw new ErrorCuadro("El viaje no existe o esta anulado.");
+    // El valor que regia en la fecha del viaje (matriz con vigencias).
+    const tarifa = tarifaEn(deHoy, dia(fila.fecha)!);
+    if (tarifa.valor === null) throw new ErrorCuadro(`La tarifa ${tarifa.nombre} no tiene valor en la matriz para esa fecha: escribe el flete a mano.`);
     const v = fleteDeTarifa(tarifa, fila.pesoKg === null ? null : Number(fila.pesoKg));
     await pool.query(
       `UPDATE cuadro_viajes SET tarifaFleteId = ?, tipoFlete = ?, tarifaKilo = ?, valorFijo = ?, fleteAdicional = ?, pesoFacturadoKg = ?,

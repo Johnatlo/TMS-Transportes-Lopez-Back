@@ -13,7 +13,8 @@ import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { pool } from "./db";
 import { cuadro, dia, ErrorCuadro, TARIFA_KILO_MAXIMA } from "./cuadro";
 import type { FilaCuadro } from "./cuadro";
-import { invalidarTarifas } from "./tarifasFlete";
+import { invalidarTarifas, vigenciaEn, vigenciasPorTarifa } from "./tarifasFlete";
+import type { VigenciaTarifa } from "./tarifasFlete";
 
 export type TipoTarifa = "TON" | "FIJO" | "POR" | "POR3";
 export const TIPOS_TARIFA: TipoTarifa[] = ["TON", "FIJO", "POR", "POR3"];
@@ -34,6 +35,8 @@ export interface TarifaFlete {
   observaciones: string | null;
   /** Sus viajes son urbanos aunque el nombre no diga URBANO (sin poliza RCE). */
   urbano: boolean;
+  /** Valores con su vigencia, el mas reciente primero (valor es el de hoy; ver src/tarifasVigencias.ts). */
+  vigencias?: VigenciaTarifa[];
 }
 
 /** Texto recortado; vacio -> null. */
@@ -105,7 +108,8 @@ export const facturacion = {
   /** La matriz de fletes, por nombre (sin las retiradas). */
   async tarifas(): Promise<TarifaFlete[]> {
     const [rows] = await pool.query<RowDataPacket[]>("SELECT * FROM tarifas_flete WHERE retirada = 0 ORDER BY nombre, id");
-    return rows.map(mapearTarifa);
+    const vigencias = await vigenciasPorTarifa();
+    return rows.map((r) => ({ ...mapearTarifa(r), vigencias: vigencias.get(Number(r.id)) ?? [] }));
   },
 
   /**
@@ -117,10 +121,18 @@ export const facturacion = {
    * la matriz de fletes conductor las usa; si las usan, quedan retiradas (no
    * salen en la matriz ni en la deduccion, pero el historial no se pierde).
    * Los viajes conservan su valor: cada uno guarda su copia del flete.
+   *
+   * Vigencias: los valores del Excel rigen desde vigenteDesde (hoy si no se
+   * dice). Si el de una tarifa cambia, se le agrega una vigencia desde esa
+   * fecha (con el acordado que ya tenia); las tarifas nuevas rigen desde siempre.
    */
-  async reemplazarTarifas(lista: Record<string, unknown>[]): Promise<number> {
+  async reemplazarTarifas(lista: Record<string, unknown>[], vigenteDesde?: unknown): Promise<number> {
     if (!Array.isArray(lista) || lista.length === 0) throw new ErrorCuadro("La matriz importada no trae tarifas.");
     const tarifas = lista.map(normalizarTarifa);
+    const desde = vigenteDesde ? String(vigenteDesde).slice(0, 10) : new Date(Date.now() - 5 * 3_600_000).toISOString().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(desde) || desde < "2000") throw new ErrorCuadro("La fecha desde la que rigen los valores no es valida.");
+    const vigencias = await vigenciasPorTarifa();
+    const nuevasVigencias: Array<[number, string, number | null, number | null, string | null]> = [];
     const conexion = await pool.getConnection();
     try {
       await conexion.beginTransaction();
@@ -141,12 +153,16 @@ export const facturacion = {
             [...valores, id],
           );
           usadas.add(id);
+          // Valor distinto del que regia en esa fecha: vigencia nueva (conserva lo acordado).
+          const regia = vigenciaEn(vigencias.get(id) ?? [], desde);
+          if (!regia || regia.valor !== t.valor) nuevasVigencias.push([id, desde, t.valor, regia?.valorAcordado ?? null, regia?.tipoAcordado ?? null]);
         } else {
           const [res] = await conexion.query<ResultSetHeader>(
             "INSERT INTO tarifas_flete (nombre, razonSocial, valor, tipo, pesoMinimoKg, pesoFijoKg, observaciones, urbano) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             valores,
           );
           usadas.add(res.insertId);
+          nuevasVigencias.push([res.insertId, "2000-01-01", t.valor, null, null]);
         }
       }
       // Las que ya no vienen: fuera si nadie las usa; retiradas si las usan viajes o la matriz de fletes conductor.
@@ -163,6 +179,17 @@ export const facturacion = {
         if (borrar.length) await conexion.query("DELETE FROM tarifas_flete WHERE id IN (?)", [borrar]);
         if (retirar.length) await conexion.query("UPDATE tarifas_flete SET retirada = 1 WHERE id IN (?)", [retirar]);
       }
+      if (nuevasVigencias.length)
+        await conexion.query(
+          `INSERT INTO tarifas_flete_valores (tarifaFleteId, desde, valor, valorAcordado, tipoAcordado) VALUES ?
+           ON DUPLICATE KEY UPDATE valor = VALUES(valor)`,
+          [nuevasVigencias],
+        );
+      // tarifas_flete.valor: el que rige hoy (si el Excel rige desde una fecha futura, sigue el de hoy).
+      await conexion.query(
+        `UPDATE tarifas_flete t SET t.valor = (SELECT v.valor FROM tarifas_flete_valores v WHERE v.tarifaFleteId = t.id AND v.desde <= CURDATE() ORDER BY v.desde DESC LIMIT 1)
+          WHERE EXISTS (SELECT 1 FROM tarifas_flete_valores v WHERE v.tarifaFleteId = t.id AND v.desde <= CURDATE())`,
+      );
       await conexion.commit();
     } catch (exc) {
       await conexion.rollback();
@@ -182,15 +209,18 @@ export const facturacion = {
       "INSERT INTO tarifas_flete (nombre, razonSocial, valor, tipo, pesoMinimoKg, pesoFijoKg, observaciones, urbano) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       [t.nombre, t.razonSocial, t.valor, t.tipo, t.pesoMinimoKg, t.pesoFijoKg, t.observaciones, t.urbano],
     );
+    // Su valor rige desde siempre (despues se le agregan vigencias).
+    await pool.query("INSERT INTO tarifas_flete_valores (tarifaFleteId, desde, valor) VALUES (?, '2000-01-01', ?)", [res.insertId, t.valor]);
     invalidarTarifas();
-    return { id: res.insertId, ...t };
+    return { id: res.insertId, ...t, vigencias: (await vigenciasPorTarifa()).get(res.insertId) ?? [] };
   },
 
   /** Cambia una tarifa (nombre, razon social, valor, tipo, pesos, observaciones, urbano) y la devuelve. */
   async actualizarTarifa(id: number, datos: Record<string, unknown>): Promise<TarifaFlete | null> {
     const [rows] = await pool.query<RowDataPacket[]>("SELECT * FROM tarifas_flete WHERE id = ?", [id]);
     if (!rows[0]) return null;
-    const t = normalizarTarifa({ ...mapearTarifa(rows[0]), ...datos });
+    // El valor no se cambia aqui: va por vigencias (ver src/tarifasVigencias.ts), para no perder el historico.
+    const t = normalizarTarifa({ ...mapearTarifa(rows[0]), ...datos, valor: rows[0].valor });
     await pool.query(
       "UPDATE tarifas_flete SET nombre = ?, razonSocial = ?, valor = ?, tipo = ?, pesoMinimoKg = ?, pesoFijoKg = ?, observaciones = ?, urbano = ? WHERE id = ?",
       [t.nombre, t.razonSocial, t.valor, t.tipo, t.pesoMinimoKg, t.pesoFijoKg, t.observaciones, t.urbano, id],

@@ -12,8 +12,9 @@
  *   cobra). Liquidacion de viajes, Rentabilidad, Utilidades, Reparto, Cuenta
  *   del vehiculo y cuentas de conductores usan el valor ACORDADO (lo que vale
  *   el viaje): ver valorAcordadoDe y FilaCuadro.valorAcordado.
- * - El valor acordado sale de la tarifa del viaje (fletes_acordados, con
- *   vigencia: TON por tonelada del peso de la remision, FIJO por viaje), solo
+ * - El valor acordado sale de la vigencia de la matriz de fletes que rige en
+ *   la fecha del viaje (tarifas_flete_valores.valorAcordado: TON por tonelada
+ *   del peso de la remision, FIJO por viaje; ver src/tarifasVigencias.ts), solo
  *   para los viajes del cliente desde que rige su acuerdo; o se escribe a mano
  *   en el viaje (valorAcordadoManual).
  * - Un viaje de cruce no se factura (queda quitado del envio a facturacion y
@@ -25,25 +26,18 @@ import type { RowDataPacket } from "mysql2/promise";
 import { pool } from "./db";
 import { cuadro, dia, ErrorCuadro } from "./cuadro";
 import type { FilaCuadro } from "./cuadro";
-import { exigirVigenciaLibre } from "./proteccion";
-import type { TipoAcordado } from "./valorAcordado";
+import { exigirSinCongelados, viajesCongelados } from "./proteccion";
+import { vigenciasPorTarifa } from "./tarifasFlete";
+import type { VigenciaTarifa } from "./tarifasFlete";
 
-/** Un valor acordado de una tarifa, desde una fecha. */
-export interface ValorAcordado {
-  id: number;
-  valor: number;
-  tipo: TipoAcordado;
-  desde: string;
-}
-
-/** Una tarifa del cliente con sus valores acordados (el mas reciente primero). */
+/** Una tarifa del cliente con sus vigencias (lo que se factura y lo acordado; la mas reciente primero). */
 export interface TarifaAcordada {
   tarifaFleteId: number;
   nombre: string;
-  /** Lo que se factura (la tarifa de la matriz) y como. */
+  /** Lo que se factura hoy (la tarifa de la matriz) y como. */
   valorFactura: number | null;
   tipoFactura: string;
-  valores: ValorAcordado[];
+  valores: VigenciaTarifa[];
 }
 
 /** Un viaje en el control del excedente. */
@@ -159,18 +153,27 @@ export function armarControl(
   };
 }
 
-/** Valor en pesos (> 0) o error. */
-function pesos(v: unknown, que: string): number {
-  const n = Number(String(v ?? "").replace(/[^\d.-]/g, ""));
-  if (!Number.isFinite(n) || n <= 0) throw new ErrorCuadro(`Escribe ${que} (mayor que cero).`);
-  return Math.round(n * 100) / 100;
-}
-
 /** Fecha AAAA-MM-DD o error. */
 function fecha(v: unknown, que: string): string {
   const f = String(v ?? "").slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f) || f < "2000") throw new ErrorCuadro(`Escribe ${que}.`);
   return f;
+}
+
+/**
+ * El acuerdo de un cliente empieza a regir (o cambia de fecha) entre desde y
+ * hasta: sus viajes con valor acordado en la matriz pasan a valer otra cosa,
+ * asi que no pueden estar ya cerrados (repartidos, mes cerrado o liquidados al
+ * dueno; ver viajesCongelados).
+ */
+async function exigirAcuerdoLibre(cliente: string, desde: string, hasta: string | null): Promise<void> {
+  const congelados = await viajesCongelados(
+    `c.fecha >= ? ${hasta ? "AND c.fecha < ?" : ""} AND c.valorAcordadoManual IS NULL
+     AND EXISTS (SELECT 1 FROM tarifas_flete t WHERE t.id = c.tarifaFleteId AND t.razonSocial = ?)
+     AND EXISTS (SELECT 1 FROM tarifas_flete_valores v WHERE v.tarifaFleteId = c.tarifaFleteId AND v.valorAcordado IS NOT NULL)`,
+    hasta ? [desde, hasta, cliente] : [desde, cliente],
+  );
+  exigirSinCongelados(congelados, "El acuerdo");
 }
 
 /** Repositorio de los acuerdos de excedente. */
@@ -182,7 +185,7 @@ export const excedentes = {
   async listar(): Promise<{ acuerdos: ControlExcedente[]; tarifas: Array<{ id: number; nombre: string; razonSocial: string | null }> }> {
     const [acuerdos] = await pool.query<RowDataPacket[]>("SELECT id, cliente, desde, saldoInicial, nota FROM acuerdos_excedente ORDER BY cliente");
     const [tarifas] = await pool.query<RowDataPacket[]>("SELECT id, nombre, razonSocial, valor, tipo, retirada FROM tarifas_flete ORDER BY nombre");
-    const [valores] = await pool.query<RowDataPacket[]>("SELECT id, tarifaFleteId, valor, tipo, desde FROM fletes_acordados ORDER BY desde DESC");
+    const vigencias = await vigenciasPorTarifa();
     const razon = new Map(tarifas.map((t) => [t.id as number, (t.razonSocial as string | null) ?? null]));
     const filas = acuerdos.length ? await cuadro.listar({ esperarMantenimiento: false }) : [];
     const tarifaDe = new Map(filas.map((f) => [f.id, f.tarifaFleteId]));
@@ -194,15 +197,13 @@ export const excedentes = {
       acuerdos: acuerdos.map((a) => {
         const cliente = String(a.cliente);
         const suyas: TarifaAcordada[] = tarifas
-          .filter((t) => llave(t.razonSocial) === llave(cliente) && (!Number(t.retirada) || valores.some((v) => v.tarifaFleteId === t.id)))
+          .filter((t) => llave(t.razonSocial) === llave(cliente) && (!Number(t.retirada) || (vigencias.get(t.id) ?? []).some((v) => v.valorAcordado !== null)))
           .map((t) => ({
             tarifaFleteId: t.id,
             nombre: t.nombre,
             valorFactura: t.valor === null ? null : Number(t.valor),
             tipoFactura: t.tipo,
-            valores: valores
-              .filter((v) => v.tarifaFleteId === t.id)
-              .map((v) => ({ id: v.id, valor: Number(v.valor), tipo: v.tipo === "FIJO" ? "FIJO" : "TON", desde: dia(v.desde)! })),
+            valores: vigencias.get(t.id) ?? [],
           }));
         return armarControl({ id: a.id, cliente, desde: dia(a.desde)!, saldoInicial: Number(a.saldoInicial), nota: a.nota ?? null }, suyas, filas, clienteDe);
       }),
@@ -231,8 +232,8 @@ export const excedentes = {
       const [[actual]] = await pool.query<RowDataPacket[]>("SELECT desde FROM acuerdos_excedente WHERE id = ?", [id]);
       if (!actual) throw new ErrorCuadro("Ese acuerdo ya no existe.");
       const antes = dia(actual.desde)!;
-      // Mover la fecha cambia la rentabilidad de los viajes entre las dos fechas.
-      if (antes !== desde) await exigirVigenciaLibre(antes < desde ? antes : desde, "El acuerdo");
+      // Mover la fecha cambia lo que valen los viajes entre las dos fechas.
+      if (antes !== desde) await exigirAcuerdoLibre(cliente, antes < desde ? antes : desde, antes < desde ? desde : antes);
       await pool.query("UPDATE acuerdos_excedente SET cliente = ?, desde = ?, saldoInicial = ?, nota = ? WHERE id = ?", [
         cliente,
         desde,
@@ -242,35 +243,9 @@ export const excedentes = {
       ]);
       return;
     }
-    await exigirVigenciaLibre(desde, "El acuerdo");
+    await exigirAcuerdoLibre(cliente, desde, null);
     const [[existe]] = await pool.query<RowDataPacket[]>("SELECT id FROM acuerdos_excedente WHERE cliente = ?", [cliente]);
     if (existe) throw new ErrorCuadro("Ese cliente ya tiene un acuerdo: cambia el que esta.");
     await pool.query("INSERT INTO acuerdos_excedente (cliente, desde, saldoInicial, nota) VALUES (?, ?, ?, ?)", [cliente, desde, saldoInicial, nota]);
-  },
-
-  /** Guarda el valor acordado de una tarifa desde una fecha ({ tarifaFleteId, valor, tipo TON/FIJO, desde }). */
-  async guardarAcordado(d: Record<string, unknown>, usuarioId: number | null): Promise<void> {
-    const tarifaFleteId = Number(d.tarifaFleteId);
-    const [[t]] = await pool.query<RowDataPacket[]>("SELECT id FROM tarifas_flete WHERE id = ?", [tarifaFleteId]);
-    if (!t) throw new ErrorCuadro("Esa tarifa no existe.");
-    const tipo: TipoAcordado = d.tipo === "FIJO" ? "FIJO" : "TON";
-    const valor = pesos(d.valor, tipo === "FIJO" ? "el valor acordado por viaje" : "el valor acordado por tonelada");
-    // Por tonelada son miles (120.000), no pesos por kilo (120).
-    if (tipo === "TON" && valor < 1000) throw new ErrorCuadro("El valor por tonelada va en pesos por tonelada (por ejemplo 120.000), no por kilo.");
-    const desde = fecha(d.desde, "desde cuando aplica");
-    await exigirVigenciaLibre(desde, "El valor acordado");
-    await pool.query(
-      `INSERT INTO fletes_acordados (tarifaFleteId, valor, tipo, desde, creadoPorId) VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE valor = VALUES(valor), tipo = VALUES(tipo)`,
-      [tarifaFleteId, valor, tipo, desde, usuarioId],
-    );
-  },
-
-  /** Borra un valor acordado (no si rige en un mes cerrado). */
-  async borrarAcordado(id: number): Promise<void> {
-    const [[v]] = await pool.query<RowDataPacket[]>("SELECT desde FROM fletes_acordados WHERE id = ?", [id]);
-    if (!v) return;
-    await exigirVigenciaLibre(dia(v.desde)!, "El valor acordado");
-    await pool.query("DELETE FROM fletes_acordados WHERE id = ?", [id]);
   },
 };

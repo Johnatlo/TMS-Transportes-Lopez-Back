@@ -12,6 +12,7 @@
  */
 import type { RowDataPacket } from "mysql2";
 import { pool } from "./db";
+import type { TipoAcordado } from "./valorAcordado";
 
 /** Lo que se usa de una tarifa de la matriz (tabla tarifas_flete). */
 export interface TarifaMatriz {
@@ -24,6 +25,35 @@ export interface TarifaMatriz {
   pesoFijoKg: number | null;
   /** Marcada como urbana en la matriz (sus viajes no llevan poliza RCE). */
   urbano?: boolean;
+  /** Valores con su vigencia, el mas reciente primero (ver src/tarifasVigencias.ts). valor es el de hoy. */
+  vigencias?: VigenciaTarifa[];
+}
+
+/**
+ * Lo que vale una tarifa desde una fecha (hasta la siguiente vigencia): lo que
+ * se factura y, con acuerdo de excedente, lo acordado (null: vale lo facturado).
+ */
+export interface VigenciaTarifa {
+  id: number;
+  desde: string;
+  valor: number | null;
+  valorAcordado: number | null;
+  tipoAcordado: TipoAcordado | null;
+}
+
+/** La vigencia que rige en una fecha (las vigencias, la mas reciente primero); null si la fecha es anterior a todas. */
+export function vigenciaEn(vigencias: VigenciaTarifa[], fecha: string): VigenciaTarifa | null {
+  return vigencias.find((v) => v.desde <= fecha) ?? null;
+}
+
+/**
+ * La tarifa con el valor que regia en la fecha del viaje: un viaje de
+ * septiembre se factura con el valor de septiembre aunque se registre hoy.
+ * Sin vigencias (o fecha anterior a todas), el valor de hoy.
+ */
+export function tarifaEn<T extends TarifaMatriz>(t: T, fecha: string): T {
+  const v = vigenciaEn(t.vigencias ?? [], fecha);
+  return v ? { ...t, valor: v.valor } : t;
 }
 
 /** Lo del viaje que sirve para elegir la tarifa. */
@@ -296,6 +326,7 @@ export async function cargarTarifas(): Promise<TarifaMatriz[]> {
     "SELECT id, nombre, razonSocial, valor, tipo, pesoMinimoKg, pesoFijoKg, urbano FROM tarifas_flete WHERE retirada = 0 ORDER BY nombre, id",
   );
   const num = (x: unknown) => (x === null || x === undefined ? null : Number(x));
+  const vigencias = await vigenciasPorTarifa();
   matriz = rows.map((r) => ({
     id: Number(r.id),
     nombre: String(r.nombre),
@@ -305,6 +336,27 @@ export async function cargarTarifas(): Promise<TarifaMatriz[]> {
     pesoMinimoKg: num(r.pesoMinimoKg),
     pesoFijoKg: num(r.pesoFijoKg),
     urbano: !!r.urbano,
+    vigencias: vigencias.get(Number(r.id)) ?? [],
   }));
   return matriz;
+}
+
+/** Las vigencias de todas las tarifas, por tarifa (la mas reciente primero). */
+export async function vigenciasPorTarifa(): Promise<Map<number, VigenciaTarifa[]>> {
+  const [rows] = await pool.query<RowDataPacket[]>(
+    "SELECT id, tarifaFleteId, DATE_FORMAT(desde, '%Y-%m-%d') AS desde, valor, valorAcordado, tipoAcordado FROM tarifas_flete_valores ORDER BY tarifaFleteId, desde DESC",
+  );
+  const mapa = new Map<number, VigenciaTarifa[]>();
+  for (const r of rows) {
+    const lista = mapa.get(Number(r.tarifaFleteId)) ?? [];
+    lista.push({
+      id: Number(r.id),
+      desde: String(r.desde),
+      valor: r.valor === null ? null : Number(r.valor),
+      valorAcordado: r.valorAcordado === null ? null : Number(r.valorAcordado),
+      tipoAcordado: r.valorAcordado === null ? null : r.tipoAcordado === "FIJO" ? "FIJO" : "TON",
+    });
+    mapa.set(Number(r.tarifaFleteId), lista);
+  }
+  return mapa;
 }

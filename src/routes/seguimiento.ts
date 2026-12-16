@@ -111,22 +111,6 @@ seguimientoRouter.put("/rentabilidad/excedentes/acuerdos", async (req, res) => {
   });
 });
 
-/** PUT /api/seguimiento/rentabilidad/excedentes/acordados: valor acordado de una tarifa desde una fecha ({ tarifaFleteId, valor, tipo TON/FIJO, desde }). */
-seguimientoRouter.put("/rentabilidad/excedentes/acordados", async (req, res) => {
-  await responder(res, async () => {
-    await excedentes.guardarAcordado(req.body ?? {}, req.usuario?.id ?? null);
-    return excedentes.listar();
-  });
-});
-
-/** DELETE /api/seguimiento/rentabilidad/excedentes/acordados/:id: borra un valor acordado. */
-seguimientoRouter.delete("/rentabilidad/excedentes/acordados/:id", async (req, res) => {
-  await responder(res, async () => {
-    await excedentes.borrarAcordado(Number(req.params.id));
-    return excedentes.listar();
-  });
-});
-
 /** GET /api/seguimiento/rentabilidad/matrices?fecha=: comisiones y retenciones por cliente como rigen en esa fecha (hoy si no se da). */
 seguimientoRouter.get("/rentabilidad/matrices", async (req, res) => {
   res.json(await rentabilidad.matrices(fechaVigencia(req.query.fecha) ?? undefined));

@@ -7,15 +7,17 @@
 export type TipoAcordado = "TON" | "FIJO";
 
 /**
- * Valor acordado vigente de la tarifa de un viaje (SQL, alias c = cuadro_viajes),
- * como "TIPO|valor": solo si el cliente de la tarifa tiene un acuerdo que rige en
- * la fecha del viaje. null si no hay.
+ * Valor acordado de la tarifa de un viaje (SQL, alias c = cuadro_viajes), como
+ * "TIPO|valor": el de la vigencia de la matriz de fletes que rige en la fecha
+ * del viaje (tarifas_flete_valores), solo si el cliente de la tarifa tiene un
+ * acuerdo que rige en esa fecha. null si no hay (o esa vigencia no tiene acordado).
  */
-export const sqlAcordadoTarifa = (c = "c") => `(SELECT CONCAT(a.tipo, '|', a.valor) FROM fletes_acordados a
-    JOIN tarifas_flete t ON t.id = a.tarifaFleteId
+export const sqlAcordadoTarifa = (c = "c") => `(SELECT IF(v.valorAcordado IS NULL, NULL, CONCAT(COALESCE(v.tipoAcordado, 'TON'), '|', v.valorAcordado))
+    FROM tarifas_flete_valores v
+    JOIN tarifas_flete t ON t.id = v.tarifaFleteId
     JOIN acuerdos_excedente ae ON ae.cliente = t.razonSocial AND ae.desde <= ${c}.fecha
-   WHERE a.tarifaFleteId = ${c}.tarifaFleteId AND a.desde <= ${c}.fecha
-   ORDER BY a.desde DESC LIMIT 1)`;
+   WHERE v.tarifaFleteId = ${c}.tarifaFleteId AND v.desde <= ${c}.fecha
+   ORDER BY v.desde DESC LIMIT 1)`;
 
 /**
  * Lo que vale el viaje para liquidar (null = no tiene acuerdo: vale lo de la

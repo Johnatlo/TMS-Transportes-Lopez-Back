@@ -50,6 +50,7 @@ export const TABLAS_BITACORA: Record<string, { nombre: string; restaurable?: boo
   rentabilidad_comisiones: { nombre: "Matriz de comisiones", describe: ["cliente"] },
   rentabilidad_retenciones: { nombre: "Matriz de retenciones", describe: ["cliente"] },
   tarifas_flete: { nombre: "Tarifa de flete", describe: ["nombre"] },
+  tarifas_flete_valores: { nombre: "Vigencia de una tarifa de flete", describe: ["desde", "valor", "valorAcordado"] },
   gastos: { nombre: "Gasto", describe: ["descripcion", "monto"] },
   gastos_recurrentes: { nombre: "Gasto recurrente", describe: ["descripcion"] },
   gastos_recurrentes_valores: { nombre: "Valor de un recurrente", describe: ["desde", "monto"] },

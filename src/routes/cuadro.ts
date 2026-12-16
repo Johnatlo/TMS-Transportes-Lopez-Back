@@ -9,6 +9,7 @@ import { fechaVigencia } from "../vigencias";
 import { importarAnticipos, propuestaAnticipos } from "../importaciones";
 import { importarPagos, propuestaPagos } from "../importarPagos";
 import { rolDePeticion } from "../accesos";
+import { tarifasVigencias } from "../tarifasVigencias";
 
 /**
  * Cuadro pagos de viajes (ver src/cuadro.ts). Montado en /api/cuadro con
@@ -263,7 +264,7 @@ cuadroRouter.get("/tarifas", async (_req, res) => {
  * Excel ({ tarifas: [{ nombre, razonSocial, valor, tipo, pesoMinimoKg, observaciones }] }).
  */
 cuadroRouter.put("/tarifas", async (req, res) => {
-  await responder(res, async () => ({ importadas: await facturacion.reemplazarTarifas(req.body?.tarifas) }));
+  await responder(res, async () => ({ importadas: await facturacion.reemplazarTarifas(req.body?.tarifas, req.body?.vigenteDesde) }));
 });
 /** POST /api/cuadro/tarifas: agrega una tarifa a la matriz ({ nombre, razonSocial, valor, tipo, ... }). */
 cuadroRouter.post("/tarifas", async (req, res) => {
@@ -276,6 +277,32 @@ cuadroRouter.put("/tarifas/:tarifaId", async (req, res) => {
     if (!t) throw new ErrorCuadro("Tarifa no encontrada.");
     return t;
   });
+});
+/**
+ * PUT /api/cuadro/tarifas/:tarifaId/vigencias: agrega (o corrige, misma fecha) un
+ * valor de la tarifa desde una fecha ({ desde, valor, valorAcordado?, tipoAcordado? }).
+ * Devuelve la matriz. Ver src/tarifasVigencias.ts.
+ */
+cuadroRouter.put("/tarifas/:tarifaId/vigencias", async (req, res) => {
+  await responder(res, async () => {
+    await tarifasVigencias.guardar(Number(req.params.tarifaId), req.body ?? {}, req.usuario?.id ?? null, rolDePeticion(req) === "TOTAL");
+    return facturacion.tarifas();
+  });
+});
+/** DELETE /api/cuadro/tarifas/:tarifaId/vigencias/:id: borra un valor (rige el anterior). Devuelve la matriz. */
+cuadroRouter.delete("/tarifas/:tarifaId/vigencias/:id", async (req, res) => {
+  await responder(res, async () => {
+    await tarifasVigencias.borrar(Number(req.params.tarifaId), Number(req.params.id), rolDePeticion(req) === "TOTAL");
+    return facturacion.tarifas();
+  });
+});
+/** GET /api/cuadro/tarifas/:tarifaId/recalculo: viajes de la tarifa con un flete distinto al de la vigencia de su fecha. */
+cuadroRouter.get("/tarifas/:tarifaId/recalculo", async (req, res) => {
+  await responder(res, () => tarifasVigencias.recalculo(Number(req.params.tarifaId)));
+});
+/** POST /api/cuadro/tarifas/:tarifaId/recalculo: pone en esos viajes ({ ids }) el flete de su vigencia (no los facturados). */
+cuadroRouter.post("/tarifas/:tarifaId/recalculo", async (req, res) => {
+  await responder(res, async () => ({ cambiados: await tarifasVigencias.aplicarRecalculo(Number(req.params.tarifaId), req.body?.ids) }));
 });
 /** POST /api/cuadro/por-facturar/:id/quitar: quita el viaje del envio a facturacion ({ motivo }); no se factura. */
 cuadroRouter.post("/por-facturar/:id/quitar", async (req, res) => {

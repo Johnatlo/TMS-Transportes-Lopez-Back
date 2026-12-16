@@ -468,6 +468,10 @@ Todas las rutas, salvo login y recuperación de contraseña, exigen sesión.
 | `PUT` | `/api/cuadro/tarifas` | Reemplaza la matriz completa con la importada del Excel ({ tarifas: [{ nombre, razonSocial, valor, tipo, pesoMinimoKg, observaciones }] }). |
 | `POST` | `/api/cuadro/tarifas` | Agrega una tarifa a la matriz ({ nombre, razonSocial, valor, tipo, ... }). |
 | `PUT` | `/api/cuadro/tarifas/:tarifaId` | Cambia una tarifa y la devuelve (404 si no existe). |
+| `PUT` | `/api/cuadro/tarifas/:tarifaId/vigencias` | Agrega (o corrige, misma fecha) un valor de la tarifa desde una fecha ({ desde, valor, valorAcordado?, tipoAcordado? }). Devuelve la matriz. Ver src/tarifasVigencias.ts. |
+| `DELETE` | `/api/cuadro/tarifas/:tarifaId/vigencias/:id` | Borra un valor (rige el anterior). Devuelve la matriz. |
+| `GET` | `/api/cuadro/tarifas/:tarifaId/recalculo` | Viajes de la tarifa con un flete distinto al de la vigencia de su fecha. |
+| `POST` | `/api/cuadro/tarifas/:tarifaId/recalculo` | Pone en esos viajes ({ ids }) el flete de su vigencia (no los facturados). |
 | `POST` | `/api/cuadro/por-facturar/:id/quitar` | Quita el viaje del envio a facturacion ({ motivo }); no se factura. |
 | `DELETE` | `/api/cuadro/por-facturar/:id/quitar` | Devuelve el viaje al envio a facturacion. |
 | `GET` | `/api/cuadro/por-facturar` | Viajes listos para facturar (y los ya enviados sin fecha de factura), y los quitados del envio. |
@@ -529,8 +533,6 @@ Todas las rutas, salvo login y recuperación de contraseña, exigen sesión.
 | `GET` | `/api/seguimiento/rentabilidad` | Todos los viajes no anulados con su grupo (TERCEROS, CELSO, MAURICIO...) y lo que deja cada uno (ver src/rentabilidad.ts). |
 | `GET` | `/api/seguimiento/rentabilidad/excedentes` | Los acuerdos de excedente con su control (viajes, factura, acordado, diferencia y saldo que se le debe al cliente) y las tarifas de la matriz (ver src/excedentes.ts). |
 | `PUT` | `/api/seguimiento/rentabilidad/excedentes/acuerdos` | Crea o cambia el acuerdo de un cliente ({ id?, cliente, desde, saldoInicial, nota }). |
-| `PUT` | `/api/seguimiento/rentabilidad/excedentes/acordados` | Valor acordado de una tarifa desde una fecha ({ tarifaFleteId, valor, tipo TON/FIJO, desde }). |
-| `DELETE` | `/api/seguimiento/rentabilidad/excedentes/acordados/:id` | Borra un valor acordado. |
 | `GET` | `/api/seguimiento/rentabilidad/matrices` | Comisiones y retenciones por cliente como rigen en esa fecha (hoy si no se da). |
 | `PUT` | `/api/seguimiento/rentabilidad/matrices` | Guarda las matrices desde una fecha ({ vigenteDesde?, comisiones?, retenciones? }); los viajes anteriores conservan sus valores. |
 | `GET` | `/api/seguimiento/rentabilidad/parametros` | El "% empresa" (carros de Transportes Lopez) y los despachos por tonelada (Cartones America). |
@@ -566,7 +568,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1441 funciones, componentes, métodos y rutas en 92 archivos._
+_1460 funciones, componentes, métodos y rutas en 93 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -592,7 +594,7 @@ _1441 funciones, componentes, métodos y rutas en 92 archivos._
 - [`src/deudasSocios.ts`](#srcdeudassociosts) (19)
 - [`src/documentosEmpresa.ts`](#srcdocumentosempresats) (7)
 - [`src/duenos.ts`](#srcduenosts) (1)
-- [`src/excedentes.ts`](#srcexcedentests) (9)
+- [`src/excedentes.ts`](#srcexcedentests) (7)
 - [`src/facturacion.ts`](#srcfacturacionts) (13)
 - [`src/fechas.ts`](#srcfechasts) (1)
 - [`src/flota.ts`](#srcflotats) (1)
@@ -609,7 +611,7 @@ _1441 funciones, componentes, métodos y rutas en 92 archivos._
 - [`src/plataSacada.ts`](#srcplatasacadats) (8)
 - [`src/preoperacional.ts`](#srcpreoperacionalts) (13)
 - [`src/prorrateo.ts`](#srcprorrateots) (13)
-- [`src/proteccion.ts`](#srcproteccionts) (2)
+- [`src/proteccion.ts`](#srcproteccionts) (4)
 - [`src/proteccionMeses.ts`](#srcproteccionmesests) (3)
 - [`src/reglasGastos.ts`](#srcreglasgastosts) (6)
 - [`src/relacionesBomba.ts`](#srcrelacionesbombats) (19)
@@ -635,14 +637,14 @@ _1441 funciones, componentes, métodos y rutas en 92 archivos._
 - [`src/routes/catalogo.ts`](#srcroutescatalogots) (52)
 - [`src/routes/conductores.ts`](#srcroutesconductorests) (24)
 - [`src/routes/control.ts`](#srcroutescontrolts) (5)
-- [`src/routes/cuadro.ts`](#srcroutescuadrots) (58)
+- [`src/routes/cuadro.ts`](#srcroutescuadrots) (62)
 - [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (17)
 - [`src/routes/despacho.ts`](#srcroutesdespachots) (51)
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (46)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
-- [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (34)
+- [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (32)
 - [`src/routes/usuarios.ts`](#srcroutesusuariosts) (5)
 - [`src/routes/utilidades.ts`](#srcroutesutilidadests) (30)
 - [`src/scripts/borrar-viaje.ts`](#srcscriptsborrarviajets) (6)
@@ -655,7 +657,8 @@ _1441 funciones, componentes, métodos y rutas en 92 archivos._
 - [`src/scripts/verificar-rndc.ts`](#srcscriptsverificarrndcts) (5)
 - [`src/seed.ts`](#srcseedts) (1)
 - [`src/seguimiento.ts`](#srcseguimientots) (51)
-- [`src/tarifasFlete.ts`](#srctarifasfletets) (16)
+- [`src/tarifasFlete.ts`](#srctarifasfletets) (19)
+- [`src/tarifasVigencias.ts`](#srctarifasvigenciasts) (14)
 - [`src/terceros.ts`](#srctercerosts) (13)
 - [`src/utilidades.ts`](#srcutilidadests) (44)
 - [`src/valorAcordado.ts`](#srcvaloracordadots) (2)
@@ -2637,8 +2640,9 @@ _1441 funciones, componentes, métodos y rutas en 92 archivos._
 >   cobra). Liquidacion de viajes, Rentabilidad, Utilidades, Reparto, Cuenta
 >   del vehiculo y cuentas de conductores usan el valor ACORDADO (lo que vale
 >   el viaje): ver valorAcordadoDe y FilaCuadro.valorAcordado.
-> - El valor acordado sale de la tarifa del viaje (fletes_acordados, con
->   vigencia: TON por tonelada del peso de la remision, FIJO por viaje), solo
+> - El valor acordado sale de la vigencia de la matriz de fletes que rige en
+>   la fecha del viaje (tarifas_flete_valores.valorAcordado: TON por tonelada
+>   del peso de la remision, FIJO por viaje; ver src/tarifasVigencias.ts), solo
 >   para los viajes del cliente desde que rige su acuerdo; o se escribe a mano
 >   en el viaje (valorAcordadoManual).
 > - Un viaje de cruce no se factura (queda quitado del envio a facturacion y
@@ -2657,11 +2661,14 @@ _1441 funciones, componentes, métodos y rutas en 92 archivos._
   clienteDe: el cliente de un viaje (la razon social de su tarifa o, sin
   tarifa, la empresa del cuadro).
 
-- **`pesos(v, que)`** · _función_
-  Valor en pesos (> 0) o error.
-
 - **`fecha(v, que)`** · _función_
   Fecha AAAA-MM-DD o error.
+
+- **`exigirAcuerdoLibre(cliente, desde, hasta)`** · _función_
+  El acuerdo de un cliente empieza a regir (o cambia de fecha) entre desde y
+  hasta: sus viajes con valor acordado en la matriz pasan a valer otra cosa,
+  asi que no pueden estar ya cerrados (repartidos, mes cerrado o liquidados al
+  dueno; ver viajesCongelados).
 
 - **`excedentes`** · _módulo_
   Repositorio de los acuerdos de excedente.
@@ -2673,12 +2680,6 @@ _1441 funciones, componentes, métodos y rutas en 92 archivos._
   - **`excedentes.guardarAcuerdo(d)`** · _método_
     Crea o cambia el acuerdo de un cliente ({ id?, cliente, desde, saldoInicial, nota }).
     Desde cuando rige no puede caer en un mes cerrado: cambiaria su rentabilidad.
-
-  - **`excedentes.guardarAcordado(d, usuarioId)`** · _método_
-    Guarda el valor acordado de una tarifa desde una fecha ({ tarifaFleteId, valor, tipo TON/FIJO, desde }).
-
-  - **`excedentes.borrarAcordado(id)`** · _método_
-    Borra un valor acordado (no si rige en un mes cerrado).
 
 ### `src/facturacion.ts`
 
@@ -2710,7 +2711,7 @@ _1441 funciones, componentes, métodos y rutas en 92 archivos._
   - **`facturacion.tarifas()`** · _método_
     La matriz de fletes, por nombre (sin las retiradas).
 
-  - **`facturacion.reemplazarTarifas(lista)`** · _método_
+  - **`facturacion.reemplazarTarifas(lista, vigenteDesde)`** · _método_
     Deja la matriz igual a la importada (en una transaccion: si algo falla
     queda la anterior), sin romper lo que cuelga de ella: cada tarifa se busca
     por su nombre y se actualiza en su lugar (conserva su id, asi los viajes
@@ -2719,6 +2720,10 @@ _1441 funciones, componentes, métodos y rutas en 92 archivos._
     la matriz de fletes conductor las usa; si las usan, quedan retiradas (no
     salen en la matriz ni en la deduccion, pero el historial no se pierde).
     Los viajes conservan su valor: cada uno guarda su copia del flete.
+
+    Vigencias: los valores del Excel rigen desde vigenteDesde (hoy si no se
+    dice). Si el de una tarifa cambia, se le agrega una vigencia desde esa
+    fecha (con el acordado que ya tenia); las tarifas nuevas rigen desde siempre.
 
   - **`facturacion.crearTarifa(datos)`** · _método_
     Agrega una tarifa a la matriz sin importar el Excel, y la devuelve.
@@ -3805,6 +3810,17 @@ _1441 funciones, componentes, métodos y rutas en 92 archivos._
   Una matriz de Rentabilidad no puede regir desde una fecha que caiga en un
   mes cerrado o con el reparto aprobado (ni antes de uno): cambiaria cuentas
   ya cerradas.
+
+- **`viajesCongelados(donde, valores)`** · _función_
+  Viajes que ya no pueden cambiar lo que valen (ver src/tarifasVigencias.ts):
+  su mes esta cerrado en Gastos o con el reparto aprobado completo, el reparto
+  de su vehiculo en ese mes esta aprobado, o ya se le liquido al dueno. Asi un
+  valor nuevo puede regir hacia atras (desde septiembre) y solo choca con los
+  viajes que de verdad ya se cerraron, no con meses enteros. `donde` filtra
+  cuadro_viajes (alias c).
+
+- **`exigirSinCongelados(congelados, que)`** · _función_
+  Error si hay viajes congelados: dice cuales (los primeros) y por que.
 
 ### `src/proteccionMeses.ts`
 
@@ -6135,6 +6151,20 @@ _1441 funciones, componentes, métodos y rutas en 92 archivos._
 - **`PUT /tarifas/:tarifaId`** · _ruta HTTP_
   PUT /api/cuadro/tarifas/:tarifaId: cambia una tarifa y la devuelve (404 si no existe).
 
+- **`PUT /tarifas/:tarifaId/vigencias`** · _ruta HTTP_
+  PUT /api/cuadro/tarifas/:tarifaId/vigencias: agrega (o corrige, misma fecha) un
+  valor de la tarifa desde una fecha ({ desde, valor, valorAcordado?, tipoAcordado? }).
+  Devuelve la matriz. Ver src/tarifasVigencias.ts.
+
+- **`DELETE /tarifas/:tarifaId/vigencias/:id`** · _ruta HTTP_
+  DELETE /api/cuadro/tarifas/:tarifaId/vigencias/:id: borra un valor (rige el anterior). Devuelve la matriz.
+
+- **`GET /tarifas/:tarifaId/recalculo`** · _ruta HTTP_
+  GET /api/cuadro/tarifas/:tarifaId/recalculo: viajes de la tarifa con un flete distinto al de la vigencia de su fecha.
+
+- **`POST /tarifas/:tarifaId/recalculo`** · _ruta HTTP_
+  POST /api/cuadro/tarifas/:tarifaId/recalculo: pone en esos viajes ({ ids }) el flete de su vigencia (no los facturados).
+
 - **`POST /por-facturar/:id/quitar`** · _ruta HTTP_
   POST /api/cuadro/por-facturar/:id/quitar: quita el viaje del envio a facturacion ({ motivo }); no se factura.
 
@@ -6899,12 +6929,6 @@ _1441 funciones, componentes, métodos y rutas en 92 archivos._
 - **`PUT /rentabilidad/excedentes/acuerdos`** · _ruta HTTP_
   PUT /api/seguimiento/rentabilidad/excedentes/acuerdos: crea o cambia el acuerdo de un cliente ({ id?, cliente, desde, saldoInicial, nota }).
 
-- **`PUT /rentabilidad/excedentes/acordados`** · _ruta HTTP_
-  PUT /api/seguimiento/rentabilidad/excedentes/acordados: valor acordado de una tarifa desde una fecha ({ tarifaFleteId, valor, tipo TON/FIJO, desde }).
-
-- **`DELETE /rentabilidad/excedentes/acordados/:id`** · _ruta HTTP_
-  DELETE /api/seguimiento/rentabilidad/excedentes/acordados/:id: borra un valor acordado.
-
 - **`GET /rentabilidad/matrices`** · _ruta HTTP_
   GET /api/seguimiento/rentabilidad/matrices?fecha=: comisiones y retenciones por cliente como rigen en esa fecha (hoy si no se da).
 
@@ -7632,6 +7656,14 @@ _1441 funciones, componentes, métodos y rutas en 92 archivos._
 > Porcelatino: no se sabe cuantos clientes lleva). Si no es exacto, el viaje
 > queda manual y se muestran las tarifas posibles para elegir.
 
+- **`vigenciaEn(vigencias, fecha)`** · _función_
+  La vigencia que rige en una fecha (las vigencias, la mas reciente primero); null si la fecha es anterior a todas.
+
+- **`tarifaEn(t, fecha)`** · _función_
+  La tarifa con el valor que regia en la fecha del viaje: un viaje de
+  septiembre se factura con el valor de septiembre aunque se registre hoy.
+  Sin vigencias (o fecha anterior a todas), el valor de hoy.
+
 - **`normalizarNombre(s)`** · _función_
   Nombre comparable: mayusculas, sin tildes, sin puntuacion y sin sufijos legales.
 
@@ -7692,6 +7724,75 @@ _1441 funciones, componentes, métodos y rutas en 92 archivos._
 
 - **`cargarTarifas()`** · _función_
   La matriz de fletes para deducir (sin las observaciones), de memoria si ya se leyo.
+
+- **`vigenciasPorTarifa()`** · _función_
+  Las vigencias de todas las tarifas, por tarifa (la mas reciente primero).
+
+### `src/tarifasVigencias.ts`
+
+> Matriz de fletes con vigencias (tabla tarifas_flete_valores).
+>
+> Cada tarifa guarda su historia de valores: desde una fecha, lo que se
+> factura (valor, como en la matriz: por tonelada, fijo, POR...) y, con un
+> acuerdo de excedente, lo acordado (valorAcordado por tonelada del peso de la
+> remision o fijo por viaje; ver src/excedentes.ts). Rige hasta la siguiente.
+> Cambiar un precio es agregar una vigencia, no sobrescribir: un viaje de
+> septiembre registrado hoy toma el valor de septiembre (ver tarifaEn).
+>
+> - tarifas_flete.valor queda siempre igual al valor vigente hoy (la deduccion,
+>   la lista de tarifas y el Excel lo siguen usando como antes).
+> - Los viajes guardan su copia del flete: una vigencia nueva no los cambia
+>   sola. recalculo() muestra los que quedaron con otro valor y
+>   aplicarRecalculo() los actualiza (nunca los ya facturados).
+> - Lo acordado si se calcula en vivo: una vigencia que lo cambie no puede
+>   tocar viajes ya cerrados (repartidos, mes cerrado o liquidados al dueno);
+>   la proteccion es por viaje (ver viajesCongelados), no por mes entero.
+
+- **`num(x)`** · _función_
+  Numero de la base (null si viene vacio).
+
+- **`fechaDe(v, que)`** · _función_
+  Fecha "AAAA-MM-DD" valida (desde el 2000) o error.
+
+- **`pesosONulo(v, que)`** · _función_
+  Pesos (acepta "120.000"), null si viene vacio.
+
+- **`valorDeFlete(f)`** · _función_
+  Valor del flete como en el cuadro (mapear): fijo, o kilos (los facturados si los hay) x tarifa + adicional.
+
+- **`igual(a, b)`** · _función_
+  Igual hasta centavos de peso por kilo (119.4 == 119400 / 1000).
+
+- **`exigirAcordadoLibre(tarifaId, desde, hasta, que)`** · _función_
+  Lo acordado que rige en un rango de fechas cambia: los viajes de la tarifa
+  en ese rango con acuerdo de excedente (y sin acordado a mano) no pueden
+  estar cerrados.
+
+- **`mismoAcordado(a, b)`** · _función_
+  Lo acordado de dos vigencias es igual (valor y, si hay, tipo).
+
+- **`vigenciasDe(tarifaId)`** · _función_
+  Vigencias de una tarifa (la mas reciente primero), o error si la tarifa no existe.
+
+- **`sincronizarValorHoy(tarifaId)`** · _función_
+  Deja tarifas_flete.valor igual al vigente hoy y vuelve a leer la matriz.
+
+- **`tarifasVigencias`** · _módulo_
+  Vigencias de la matriz de fletes: guardar, borrar y recalcular los viajes.
+
+  - **`tarifasVigencias.guardar(tarifaId, d, usuarioId, puedeAcordado)`** · _método_
+    Agrega (o corrige, si ya hay una con esa fecha) la vigencia de una tarifa:
+    { desde, valor, valorAcordado?, tipoAcordado? }.
+
+  - **`tarifasVigencias.borrar(tarifaId, id, puedeAcordado)`** · _método_
+    Borra una vigencia (no la unica): ese rango vuelve a la anterior.
+
+  - **`tarifasVigencias.recalculo(tarifaId)`** · _método_
+    Viajes de la tarifa cuyo flete guardado no es el de la vigencia que rige
+    en su fecha (despues de agregar o corregir una vigencia), el mas reciente primero.
+
+  - **`tarifasVigencias.aplicarRecalculo(tarifaId, ids)`** · _método_
+    Pone en esos viajes el flete de la vigencia de su fecha (los ya facturados no se tocan). Devuelve cuantos cambio.
 
 ### `src/terceros.ts`
 
@@ -7952,9 +8053,10 @@ _1441 funciones, componentes, métodos y rutas en 92 archivos._
 > importaciones: lo usan el cuadro y las cuentas de conductores.
 
 - **`sqlAcordadoTarifa(c)`** · _función_
-  Valor acordado vigente de la tarifa de un viaje (SQL, alias c = cuadro_viajes),
-  como "TIPO|valor": solo si el cliente de la tarifa tiene un acuerdo que rige en
-  la fecha del viaje. null si no hay.
+  Valor acordado de la tarifa de un viaje (SQL, alias c = cuadro_viajes), como
+  "TIPO|valor": el de la vigencia de la matriz de fletes que rige en la fecha
+  del viaje (tarifas_flete_valores), solo si el cliente de la tarifa tiene un
+  acuerdo que rige en esa fecha. null si no hay (o esa vigencia no tiene acordado).
 
 - **`valorAcordadoDe(v)`** · _función_
   Lo que vale el viaje para liquidar (null = no tiene acuerdo: vale lo de la
