@@ -25,6 +25,7 @@ import { rentabilidad } from "./rentabilidad";
 import { utilidades } from "./utilidades";
 import type { EmpresaVehiculo } from "./roles";
 import type { NominaEnVehiculo } from "./nominaVehiculos";
+import type { EstadoAnticipoEmpresa } from "./cuadro";
 
 /** Centavos exactos. */
 const c2 = (v: number) => Math.round(v * 100 + Number.EPSILON) / 100;
@@ -54,6 +55,10 @@ export interface ViajeCuentaVehiculo {
   fechaPagoSaldo: string | null;
   /** El cliente ya pago la factura (fecha pago factura en el Cuadro): la fila va en verde. */
   pagadoCliente: boolean;
+  /** Anticipo que da la empresa (cliente) en el viaje: valor, fecha de pago y estado. Solo dato. */
+  anticipoEmpresa: number | null;
+  anticipoEmpresaFechaPago: string | null;
+  estadoAnticipoEmpresa: EstadoAnticipoEmpresa | null;
   /** El conductor del viaje (segun la asignacion de vehiculos de Nomina). */
   conductor: string | null;
   /** Flete conductor del viaje (null = sin valor en la matriz). */
@@ -148,6 +153,9 @@ export async function cuentasVehiculos(
         saldo: d.saldoBeneficiario,
         fechaPagoSaldo: r?.fechaPagoBeneficiario ?? null,
         pagadoCliente: !!r?.fechaPagoEmpresa,
+        anticipoEmpresa: r?.anticipoEmpresa ?? null,
+        anticipoEmpresaFechaPago: r?.anticipoEmpresaFechaPago ?? null,
+        estadoAnticipoEmpresa: r?.estadoAnticipoEmpresa ?? null,
         conductor: k?.conductor ?? null,
         fleteConductor,
         integro,

@@ -31,7 +31,7 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { pool } from "./db";
 import { cuadro, dia, ErrorCuadro, hoyColombia } from "./cuadro";
-import type { FilaCuadro } from "./cuadro";
+import type { EstadoAnticipoEmpresa, FilaCuadro } from "./cuadro";
 import { icaSugerido, terceros } from "./terceros";
 import { cambiosDeMatriz, fechaVigencia, vigentesEn } from "./vigencias";
 import { exigirVigenciaLibre } from "./proteccion";
@@ -546,6 +546,13 @@ export interface FilaRentabilidad extends AjustesRentabilidad, CalculoRentabilid
   /** Revisado en el Cuadro pagos por contabilidad y por la gerencia (para el color de la fila). */
   revisadoContabilidad: boolean;
   revisadoGerencia: boolean;
+  /**
+   * Anticipo que da la empresa (cliente) en el viaje, como en el Cuadro pagos:
+   * valor, fecha en que lo pago y estado. Solo dato (para contabilidad).
+   */
+  anticipoEmpresa: number | null;
+  anticipoEmpresaFechaPago: string | null;
+  estadoAnticipoEmpresa: EstadoAnticipoEmpresa;
 }
 
 /**
@@ -801,6 +808,9 @@ export const rentabilidad = {
         rentRevisadoPor: a?.rentRevisadoPor ?? null,
         revisadoContabilidad: !!f.revisadoContabilidadPor,
         revisadoGerencia: !!f.revisadoGerenciaPor,
+        anticipoEmpresa: f.anticipoEmpresa,
+        anticipoEmpresaFechaPago: f.anticipoEmpresaFechaPago,
+        estadoAnticipoEmpresa: f.estadoAnticipoEmpresa,
       };
     });
     return resultado.sort((x, y) => y.fecha.localeCompare(x.fecha) || y.id - x.id);
