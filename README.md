@@ -3370,13 +3370,14 @@ _1471 funciones, componentes, métodos y rutas en 93 archivos._
 
   - **`liquidacionDuenos.registrar(d)`** · _método_
     Registra la liquidacion ({ grupo, nombre?, fecha, ids, conceptos, pagado? })
-    y marca los viajes como pagados al dueno, todo o nada: si un viaje ya se
-    habia pagado no se registra.
+    y les pone a los viajes su fecha de pago al dueno, todo o nada. Un viaje
+    puede traer ya la fecha programada para pagarle (Pago al dueno); lo que no
+    se deja es liquidar uno que ya esta en otra liquidacion.
 
   - **`liquidacionDuenos.anular(id)`** · _método_
     Anula la ultima liquidacion de sus carros (no hay una posterior del grupo
     con alguno de sus carros: se liquida carro por carro) y devuelve sus viajes
-    a sin pagar (solo los que siguen con esa fecha). Las anteriores no: de ellas
+    a la fecha de pago que tenian antes (solo los que siguen con esa fecha). Las anteriores no: de ellas
     sale el saldo pendiente que arrastra la siguiente.
 
 ### `src/nomina.ts`

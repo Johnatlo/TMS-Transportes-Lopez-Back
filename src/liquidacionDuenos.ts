@@ -53,6 +53,8 @@ export interface FilaLiquidacionDueno {
   /** Saldo del viaje sin sus otros descuentos (esos van como conceptos). */
   saldo: number;
   fechaPagoEmpresa: string | null;
+  /** La fecha de pago al dueno que tenia el viaje antes de liquidarlo (vuelve a ella si se anula). */
+  fechaPagoAntes?: string | null;
 }
 
 /** Un concepto: valor con signo (negativo = se le descuenta) y la cuenta escrita, si la hay. */
@@ -161,6 +163,7 @@ export function fotoViaje(f: FilaRentabilidad): FilaLiquidacionDueno {
     anticipo: f.anticipo,
     saldo: f.saldoBeneficiario + f.otrosDescuentos,
     fechaPagoEmpresa: f.fechaPagoEmpresa,
+    fechaPagoAntes: f.fechaPagoBeneficiario,
   };
 }
 
@@ -292,8 +295,9 @@ export const liquidacionDuenos = {
 
   /**
    * Registra la liquidacion ({ grupo, nombre?, fecha, ids, conceptos, pagado? })
-   * y marca los viajes como pagados al dueno, todo o nada: si un viaje ya se
-   * habia pagado no se registra.
+   * y les pone a los viajes su fecha de pago al dueno, todo o nada. Un viaje
+   * puede traer ya la fecha programada para pagarle (Pago al dueno); lo que no
+   * se deja es liquidar uno que ya esta en otra liquidacion.
    */
   async registrar(d: Record<string, unknown>): Promise<LiquidacionDueno> {
     const grupo = String(d.grupo ?? "").trim();
@@ -330,11 +334,13 @@ export const liquidacionDuenos = {
     try {
       await con.beginTransaction();
       if (ids.length) {
-        const [marcados] = await con.query<ResultSetHeader>(
-          "UPDATE cuadro_viajes SET fechaPagoSaldo = ? WHERE id IN (?) AND fechaPagoSaldo IS NULL AND anulado = 0",
-          [fecha, ids],
-        );
-        if (marcados.affectedRows !== ids.length) throw new ErrorCuadro("Algun viaje ya estaba pagado al dueno. Vuelve a abrir la liquidacion.");
+        // Bloquea las liquidaciones mientras tanto: dos al tiempo no pueden llevarse el mismo viaje.
+        const [previas] = await con.query<RowDataPacket[]>("SELECT filas FROM liquidaciones_duenos FOR UPDATE");
+        const liquidados = new Set(previas.flatMap((p) => (JSON.parse(String(p.filas)) as Array<{ id: number }>).map((f) => Number(f.id))));
+        if (ids.some((id) => liquidados.has(id))) throw new ErrorCuadro("Algun viaje ya esta en otra liquidacion. Vuelve a abrir la liquidacion.");
+        const [vivos] = await con.query<RowDataPacket[]>("SELECT id FROM cuadro_viajes WHERE id IN (?) AND anulado = 0 FOR UPDATE", [ids]);
+        if (vivos.length !== ids.length) throw new ErrorCuadro("Algun viaje se anulo. Vuelve a abrir la liquidacion.");
+        await con.query("UPDATE cuadro_viajes SET fechaPagoSaldo = ? WHERE id IN (?)", [fecha, ids]);
       }
       const [res] = await con.query<ResultSetHeader>(
         `INSERT INTO liquidaciones_duenos (grupo, nombre, fecha, filas, conceptos, totalViajes, total, pagado, saldoPendiente, gastosDesde)
@@ -372,7 +378,7 @@ export const liquidacionDuenos = {
   /**
    * Anula la ultima liquidacion de sus carros (no hay una posterior del grupo
    * con alguno de sus carros: se liquida carro por carro) y devuelve sus viajes
-   * a sin pagar (solo los que siguen con esa fecha). Las anteriores no: de ellas
+   * a la fecha de pago que tenian antes (solo los que siguen con esa fecha). Las anteriores no: de ellas
    * sale el saldo pendiente que arrastra la siguiente.
    */
   async anular(id: number): Promise<void> {
@@ -397,8 +403,8 @@ export const liquidacionDuenos = {
     const con = await pool.getConnection();
     try {
       await con.beginTransaction();
-      if (l.filas.length)
-        await con.query("UPDATE cuadro_viajes SET fechaPagoSaldo = NULL WHERE id IN (?) AND fechaPagoSaldo = ?", [l.filas.map((f) => f.id), l.fecha]);
+      for (const f of l.filas)
+        await con.query("UPDATE cuadro_viajes SET fechaPagoSaldo = ? WHERE id = ? AND fechaPagoSaldo = ?", [f.fechaPagoAntes ?? null, f.id, l.fecha]);
       // Sus gastos descontados (liquidaciones_duenos_gastos) se borran en cascada: vuelven a quedar pendientes.
       await con.query("DELETE FROM liquidaciones_duenos WHERE id = ?", [id]);
       await con.commit();
