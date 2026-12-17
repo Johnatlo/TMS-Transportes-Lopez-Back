@@ -879,7 +879,7 @@ export const rentabilidad = {
    * cliente nuevo o cambiado, y marca como quitados los que ya no estan, todo
    * desde esa fecha (hoy si no se da). Los viajes de antes conservan sus
    * valores. Las filas sin cliente se ignoran. En una transaccion. No puede
-   * regir desde un mes cerrado en Gastos o con el reparto aprobado (ni antes).
+   * regir desde un mes cerrado en Gastos o con el reparto completo aprobado (ni antes).
    */
   async guardarMatrices(d: Record<string, unknown>) {
     const desde = fechaVigencia(d.vigenteDesde) ?? hoyColombia();

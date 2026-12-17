@@ -998,18 +998,16 @@ export const gastos = {
     await pool.query("DELETE FROM gastos WHERE cuentaViajeId = ?", [cuentaViajeId]);
   },
 
-  /** Cierra o abre un mes ("AAAA-MM"): con el mes cerrado sus gastos no cambian. */
+  /**
+   * Cierra o abre un mes ("AAAA-MM"): con el mes cerrado sus gastos no cambian.
+   * Es solo contable: no depende del reparto a socios (lo ya repartido es una
+   * foto y no cambia aunque el mes se abra y entren gastos).
+   */
   async cerrarMes(d: Record<string, unknown>, usuarioId: number | null): Promise<string[]> {
     const m = String(d.mes ?? "");
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) throw new ErrorCuadro("Elige el mes.");
-    if (d.cerrado === false) {
-      const [[aprobado]] = await pool.query<RowDataPacket[]>(
-        "SELECT 1 AS si FROM repartos_utilidades WHERE mes = ? UNION SELECT 1 FROM repartos_vehiculos WHERE mes = ?",
-        [m, m],
-      );
-      if (aprobado) throw new ErrorCuadro(`El reparto de utilidades de ${m} esta aprobado: anula la aprobacion en Utilidades para abrir el mes.`);
-      await pool.query("DELETE FROM periodos_cierre WHERE mes = ?", [m]);
-    } else await pool.query("INSERT IGNORE INTO periodos_cierre (mes, cerradoPorId) VALUES (?, ?)", [m, usuarioId]);
+    if (d.cerrado === false) await pool.query("DELETE FROM periodos_cierre WHERE mes = ?", [m]);
+    else await pool.query("INSERT IGNORE INTO periodos_cierre (mes, cerradoPorId) VALUES (?, ?)", [m, usuarioId]);
     return [...(await limites()).cerrados].sort();
   },
 

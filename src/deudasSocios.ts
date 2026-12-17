@@ -21,8 +21,10 @@
  *   quedan como estan.
  * - Las deudas por cuotas de creditos que no se pagaron siguen en Descontar.
  */
-import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { pool } from "./db";
+import { estaRepartido } from "./proteccionMeses";
+import type { RepartosAprobados } from "./proteccionMeses";
 import { dia, ErrorCuadro, hoyColombia } from "./cuadro";
 import { dividirAbono, dividirDeuda, movimientosDelMes } from "./calculoDeudas";
 import type { ParteVehiculo, RepartoDeuda } from "./calculoDeudas";
@@ -100,10 +102,11 @@ export async function cierresReparto(): Promise<Map<string, string>> {
   return new Map(filas.map((f) => [String(f.mes), dia(f.hasta)!]));
 }
 
-/** Meses aprobados en Reparto a socios (completos o con algun carro aprobado). */
-async function mesesAprobados(con: PoolConnection | typeof pool = pool): Promise<Set<string>> {
-  const [filas] = await con.query<RowDataPacket[]>("SELECT mes FROM repartos_utilidades UNION SELECT mes FROM repartos_vehiculos");
-  return new Set(filas.map((f) => String(f.mes)));
+/** Lo aprobado en Reparto a socios: los meses completos y los carros sueltos. */
+export async function repartosAprobados(): Promise<RepartosAprobados> {
+  const [meses] = await pool.query<RowDataPacket[]>("SELECT mes FROM repartos_utilidades");
+  const [carros] = await pool.query<RowDataPacket[]>("SELECT mes, vehiculoId FROM repartos_vehiculos");
+  return { completos: new Set(meses.map((m) => String(m.mes))), carros: new Set(carros.map((c) => `${c.mes}|${c.vehiculoId}`)) };
 }
 
 /** Mes en que arrancan los fondos (el primer periodo completo desde la fecha de inicio de los gastos). */
@@ -112,11 +115,18 @@ async function mesInicio(): Promise<string> {
   return mesInicioReparto(dia(p?.gastosDesde) ?? "2026-08-01", await cierresReparto());
 }
 
-/** Un mes que mueve los fondos: desde el inicio y sin aprobar. */
-async function exigirMesAbierto(mes: string, que: string): Promise<void> {
+/** Un mes que mueve los fondos de esos carros: desde el inicio y sin aprobar el reparto de ninguno de ellos. */
+async function exigirMesAbierto(mes: string, que: string, vehiculos: Array<{ vehiculoId: number }>): Promise<void> {
   const inicio = await mesInicio();
   if (mes < inicio) throw new ErrorCuadro(`${que}: los fondos arrancan en ${inicio}; elige ese mes o uno posterior.`);
-  if ((await mesesAprobados()).has(mes)) throw new ErrorCuadro(`${que}: el reparto de ${mes} ya esta aprobado (anula la aprobacion en Reparto a socios).`);
+  if (
+    estaRepartido(
+      await repartosAprobados(),
+      mes,
+      vehiculos.map((v) => v.vehiculoId),
+    )
+  )
+    throw new ErrorCuadro(`${que}: el reparto de esos vehiculos en ${mes} ya esta aprobado (anula la aprobacion en Reparto a socios).`);
 }
 
 /** Participaciones de todos los vehiculos (con su vigencia). */
@@ -201,7 +211,7 @@ export const deudasSocios = {
    */
   async crear(d: Record<string, unknown>, usuarioId: number | null): Promise<number> {
     const x = await leerDeuda(d);
-    if (x.tipo === "APLAZADO") await exigirMesAbierto(mesDelReparto(x.fecha, await cierresReparto()), "El gasto aplazado");
+    if (x.tipo === "APLAZADO") await exigirMesAbierto(mesDelReparto(x.fecha, await cierresReparto()), "El gasto aplazado", x.partes);
     const con = await pool.getConnection();
     try {
       await con.beginTransaction();
@@ -248,7 +258,7 @@ export const deudasSocios = {
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) throw new ErrorCuadro("Elige el mes del reparto en que se descuenta.");
       if (deuda.tipo === "APLAZADO" && mes < mesDelReparto(deuda.fecha, await cierresReparto()))
         throw new ErrorCuadro("Un aplazado se descuenta en el reparto de su mes o despues.");
-      await exigirMesAbierto(mes, "El descuento");
+      await exigirMesAbierto(mes, "El descuento", deuda.vehiculos);
       fecha = `${mes}-01`;
     } else fecha = fechaDe(d.fecha, "la fecha del pago");
     const partes = tipo === "REPARTO" ? dividirAbono(monto, deuda.vehiculos) : [];
@@ -278,7 +288,15 @@ export const deudasSocios = {
   async quitarAbono(abonoId: number): Promise<void> {
     const [[a]] = await pool.query<RowDataPacket[]>("SELECT tipo, mes FROM deudas_socios_abonos WHERE id = ?", [abonoId]);
     if (!a) throw new ErrorCuadro("Ese abono no existe.");
-    if (a.tipo === "REPARTO" && (await mesesAprobados()).has(String(a.mes)))
+    const [suyos] = await pool.query<RowDataPacket[]>("SELECT vehiculoId FROM deudas_socios_abonos_vehiculos WHERE abonoId = ?", [abonoId]);
+    if (
+      a.tipo === "REPARTO" &&
+      estaRepartido(
+        await repartosAprobados(),
+        String(a.mes),
+        suyos.map((v) => Number(v.vehiculoId)),
+      )
+    )
       throw new ErrorCuadro(`El reparto de ${a.mes} ya esta aprobado: el descuento no se puede quitar.`);
     await pool.query("DELETE FROM deudas_socios_abonos_vehiculos WHERE abonoId = ?", [abonoId]);
     await pool.query("DELETE FROM deudas_socios_abonos WHERE id = ?", [abonoId]);
@@ -305,7 +323,8 @@ export const deudasSocios = {
           [abonos.map((a) => a.id)],
         )
       : [[] as RowDataPacket[]];
-    const aprobados = await mesesAprobados();
+    const aprobados = await repartosAprobados();
+    const idsDe = (lista: RowDataPacket[]) => lista.map((v) => Number(v.vehiculoId));
     const cierres = await cierresReparto();
     return deudas.map((d) => {
       const suyos = abonos
@@ -318,7 +337,7 @@ export const deudasSocios = {
           monto: Number(a.monto),
           nota: a.nota ?? null,
           vehiculos: abVehs.filter((v) => v.abonoId === a.id).map((v) => ({ vehiculoId: v.vehiculoId, placa: v.placa, monto: Number(v.monto) })),
-          bloqueado: a.tipo === "REPARTO" && aprobados.has(String(a.mes)),
+          bloqueado: a.tipo === "REPARTO" && estaRepartido(aprobados, String(a.mes), idsDe(abVehs.filter((v) => v.abonoId === a.id))),
         }));
       const monto = Number(d.monto);
       const abonado = aPesos(suyos.reduce((t, a) => t + aCentavos(a.monto), 0));
@@ -341,7 +360,7 @@ export const deudasSocios = {
         saldo: d.anulada ? 0 : aPesos(aCentavos(monto) - aCentavos(abonado)),
         anulada: !!d.anulada,
         creadoPor: d.creadoPor ?? null,
-        bloqueada: d.tipo === "APLAZADO" && aprobados.has(mesDelReparto(fecha, cierres)),
+        bloqueada: d.tipo === "APLAZADO" && estaRepartido(aprobados, mesDelReparto(fecha, cierres), idsDe(vehs.filter((v) => v.deudaId === d.id))),
       };
     });
   },

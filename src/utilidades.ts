@@ -20,8 +20,9 @@
  *   por la fecha de pago) y lo que se reparte. La base
  *   (10.000.000 por defecto) no se reparte. Todo editable (fondos_vehiculo).
  * - Aprobar: carro por carro (repartos_vehiculos) con lo que de verdad se le
- *   repartio (puede ser 0); el mes debe estar cerrado en Gastos y ese carro
- *   aprobado en el mes anterior. Un carro sin aprobar no repartio nada: todo
+ *   repartio (puede ser 0); ese carro debe estar aprobado en el mes
+ *   anterior. No depende del cierre de Gastos: lo aprobado es una foto, y un
+ *   gasto que entre despues no la cambia. Un carro sin aprobar no repartio nada: todo
  *   lo que tenia antes de repartir pasa al mes siguiente. Con todos los carros
  *   aprobados se guarda tambien la foto del mes (repartos_utilidades). Solo se
  *   anula el ultimo mes aprobado de cada carro.
@@ -793,12 +794,10 @@ export const utilidades = {
     return saldos;
   },
 
-  /** Revisa que un mes se pueda aprobar: desde el inicio y cerrado en Gastos. */
+  /** Revisa que un mes se pueda aprobar: desde el inicio (no hace falta cerrarlo en Gastos). */
   async exigirAprobable(mes: string): Promise<void> {
     const { inicio } = await parametros();
     if (mes < inicio) throw new ErrorCuadro(`Los repartos empiezan en ${inicio} (el primer periodo desde la fecha de inicio de los gastos).`);
-    const [[cierre]] = await pool.query<RowDataPacket[]>("SELECT 1 AS si FROM periodos_cierre WHERE mes = ?", [mes]);
-    if (!cierre) throw new ErrorCuadro(`Primero cierra el mes ${mes} en Gastos (Mas > Cierre de meses): asi sus gastos ya no cambian.`);
   },
 
   /** Guarda la aprobacion de unos carros del mes con lo que reparte cada uno (y la foto del mes si ya estan todos). */
@@ -898,12 +897,15 @@ export const utilidades = {
   /**
    * Cambia el dia de cierre del reparto de un mes ({ hasta: "AAAA-MM-DD" }, o
    * null = el dia por defecto). El periodo del mes siguiente arranca al dia
-   * siguiente. No se cambia si este mes o el siguiente ya estan aprobados.
+   * siguiente. No se cambia si este mes o el siguiente ya estan aprobados (aunque sea un solo carro).
    */
   async fijarCierre(mesTexto: unknown, hastaTexto: unknown): Promise<void> {
     const mes = mesDe(mesTexto);
     const siguiente = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 1)).toISOString().slice(0, 7);
-    const [aprobados] = await pool.query<RowDataPacket[]>("SELECT mes FROM repartos_utilidades WHERE mes IN (?, ?)", [mes, siguiente]);
+    const [aprobados] = await pool.query<RowDataPacket[]>(
+      "SELECT mes FROM repartos_utilidades WHERE mes IN (?, ?) UNION SELECT mes FROM repartos_vehiculos WHERE mes IN (?, ?)",
+      [mes, siguiente, mes, siguiente],
+    );
     if (aprobados.length)
       throw new ErrorCuadro(`El reparto de ${aprobados.map((a) => a.mes).join(" y ")} ya esta aprobado: el cierre no se cambia (anula la aprobacion primero).`);
     if (hastaTexto === null || hastaTexto === undefined || hastaTexto === "") {
@@ -967,7 +969,10 @@ export const utilidades = {
     if (!Number.isFinite(base) || base < 0) throw new ErrorCuadro("La base debe ser un valor de cero o mas.");
     const saldoInicial = Number(d.saldoInicial ?? 0);
     if (!Number.isFinite(saldoInicial)) throw new ErrorCuadro("Revisa el saldo inicial.");
-    const [[aprob]] = await pool.query<RowDataPacket[]>("SELECT COUNT(*) AS n FROM repartos_utilidades");
+    const [[aprob]] = await pool.query<RowDataPacket[]>(
+      "SELECT (SELECT COUNT(*) FROM repartos_utilidades) + (SELECT COUNT(*) FROM repartos_vehiculos WHERE vehiculoId = ?) AS n",
+      [vehiculoId],
+    );
     const [[actual]] = await pool.query<RowDataPacket[]>("SELECT saldoInicial FROM fondos_vehiculo WHERE vehiculoId = ?", [vehiculoId]);
     if (aprob.n > 0 && Number(actual?.saldoInicial ?? 0) !== saldoInicial)
       throw new ErrorCuadro("Ya hay meses aprobados: el saldo inicial no se cambia (anula las aprobaciones primero).");
@@ -1043,7 +1048,10 @@ export const utilidades = {
     if (new Set(limpias.map((p) => p.socioId)).size !== limpias.length) throw new ErrorCuadro("Un socio esta repetido.");
     const suma = limpias.reduce((s, p) => s + p.porcentaje, 0);
     if (Math.abs(suma - 100) > 0.001) throw new ErrorCuadro(`Los porcentajes suman ${suma} %: deben sumar 100 %.`);
-    const [[aprob]] = await pool.query<RowDataPacket[]>("SELECT MAX(mes) AS mes FROM repartos_utilidades");
+    const [[aprob]] = await pool.query<RowDataPacket[]>(
+      "SELECT MAX(mes) AS mes FROM (SELECT mes FROM repartos_utilidades UNION SELECT mes FROM repartos_vehiculos WHERE vehiculoId = ?) x",
+      [vehiculoId],
+    );
     if (aprob?.mes && desde <= cierreDe(String(aprob.mes), await cierresReparto()))
       throw new ErrorCuadro(`El reparto de ${aprob.mes} ya esta aprobado: la nueva participacion debe empezar despues.`);
     await pool.query("DELETE FROM participaciones WHERE vehiculoId = ? AND desde >= ?", [vehiculoId, desde]);

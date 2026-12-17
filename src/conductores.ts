@@ -52,7 +52,7 @@ import { finDeMes } from "./calculoUtilidades";
 import { conductorDelViaje, diasPorVehiculo, nombreNormal, reconocerConductor } from "./calculoNomina";
 import type { CalculoLinea, EmpleadoIdentidad } from "./calculoNomina";
 import { gastos } from "./gastos";
-import { mesesCerrados } from "./proteccion";
+import { mesesCerrados, repartidoEn } from "./proteccion";
 import { viajesBloqueados } from "./proteccionMeses";
 import type { EmpresaVehiculo } from "./roles";
 import { sqlAcordadoTarifa, valorAcordadoDe } from "./valorAcordado";
@@ -525,7 +525,7 @@ async function fletesConductor(): Promise<FleteConductor[]> {
 /**
  * Un valor de la matriz de fletes conductor desde `desde` (nuevo, corregido o
  * borrado) no puede cambiar el producido de viajes de meses congelados
- * (cerrados, con nomina aprobada o liquidacion pagada). Llenar un tramo que no
+ * (cerrados, con su carro repartido, nomina aprobada o liquidacion pagada). Llenar un tramo que no
  * tenia valor si se deja (no cambia nada ya calculado con la matriz).
  */
 async function exigirFleteLibre(tarifaFleteId: number, desde: string, accion: "nuevo" | "borrar"): Promise<void> {
@@ -545,8 +545,10 @@ async function exigirFleteLibre(tarifaFleteId: number, desde: string, accion: "n
     "SELECT COALESCE(producidoDesde, desde) AS desde, COALESCE(producidoHasta, hasta) AS hasta FROM nominas WHERE estado = 'APROBADA'",
   );
   const [pagadas] = await pool.query<RowDataPacket[]>("SELECT empleadoId, mes, vehiculoId FROM liquidaciones_conductor");
+  const repartido = await repartidoEn();
   const bloqueados = viajesBloqueados(viajes, {
     mesesCerrados: await mesesCerrados(),
+    repartido: (v) => !!repartido(v.fecha, v.vehiculoId),
     nominasAprobadas: nominas.map((n) => ({ desde: dia(n.desde)!, hasta: dia(n.hasta)! })),
     // Liquidado completo (conductor|mes) o en un carro (conductor|mes|carro).
     liquidados: new Set(pagadas.map((p) => `${p.empleadoId}|${p.mes}${Number(p.vehiculoId) ? `|${p.vehiculoId}` : ""}`)),

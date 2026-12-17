@@ -569,7 +569,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1469 funciones, componentes, métodos y rutas en 93 archivos._
+_1471 funciones, componentes, métodos y rutas en 93 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -612,8 +612,8 @@ _1469 funciones, componentes, métodos y rutas en 93 archivos._
 - [`src/plataSacada.ts`](#srcplatasacadats) (8)
 - [`src/preoperacional.ts`](#srcpreoperacionalts) (13)
 - [`src/prorrateo.ts`](#srcprorrateots) (13)
-- [`src/proteccion.ts`](#srcproteccionts) (4)
-- [`src/proteccionMeses.ts`](#srcproteccionmesests) (3)
+- [`src/proteccion.ts`](#srcproteccionts) (5)
+- [`src/proteccionMeses.ts`](#srcproteccionmesests) (4)
 - [`src/reglasGastos.ts`](#srcreglasgastosts) (6)
 - [`src/relacionesBomba.ts`](#srcrelacionesbombats) (19)
 - [`src/rentabilidad.ts`](#srcrentabilidadts) (17)
@@ -1691,7 +1691,7 @@ _1469 funciones, componentes, métodos y rutas en 93 archivos._
 - **`exigirFleteLibre(tarifaFleteId, desde, accion)`** · _función_
   Un valor de la matriz de fletes conductor desde `desde` (nuevo, corregido o
   borrado) no puede cambiar el producido de viajes de meses congelados
-  (cerrados, con nomina aprobada o liquidacion pagada). Llenar un tramo que no
+  (cerrados, con su carro repartido, nomina aprobada o liquidacion pagada). Llenar un tramo que no
   tenia valor si se deja (no cambia nada ya calculado con la matriz).
 
 - **`viajeDeFlota(cuadroViajeId, empresa)`** · _función_
@@ -2540,14 +2540,14 @@ _1469 funciones, componentes, métodos y rutas en 93 archivos._
 - **`cierresReparto()`** · _función_
   Fechas de cierre del reparto escritas a mano ({ "AAAA-MM": "AAAA-MM-DD" }).
 
-- **`mesesAprobados(con)`** · _función_
-  Meses aprobados en Reparto a socios (completos o con algun carro aprobado).
+- **`repartosAprobados()`** · _función_
+  Lo aprobado en Reparto a socios: los meses completos y los carros sueltos.
 
 - **`mesInicio()`** · _función_
   Mes en que arrancan los fondos (el primer periodo completo desde la fecha de inicio de los gastos).
 
-- **`exigirMesAbierto(mes, que)`** · _función_
-  Un mes que mueve los fondos: desde el inicio y sin aprobar.
+- **`exigirMesAbierto(mes, que, vehiculos)`** · _función_
+  Un mes que mueve los fondos de esos carros: desde el inicio y sin aprobar el reparto de ninguno de ellos.
 
 - **`participaciones()`** · _función_
   Participaciones de todos los vehiculos (con su vigencia).
@@ -2948,6 +2948,8 @@ _1469 funciones, componentes, métodos y rutas en 93 archivos._
 
   - **`gastos.cerrarMes(d, usuarioId)`** · _método_
     Cierra o abre un mes ("AAAA-MM"): con el mes cerrado sus gastos no cambian.
+    Es solo contable: no depende del reparto a socios (lo ya repartido es una
+    foto y no cambia aunque el mes se abra y entren gastos).
 
   - **`gastos.fijarCorte(d)`** · _método_
     Cambia la fecha desde la que se registran gastos.
@@ -3828,27 +3830,36 @@ _1469 funciones, componentes, métodos y rutas en 93 archivos._
 > Meses congelados: los que ya se cerraron o se pagaron, y que una matriz no
 > puede cambiar hacia atras (las reglas, sin base de datos, en proteccionMeses.ts).
 >
-> - Cerrados en Gastos (periodos_cierre) o con el reparto de utilidades
->   aprobado (repartos_utilidades, o el de algun carro: repartos_vehiculos): congelan las matrices de Rentabilidad
->   (comisiones y ReteICA por cliente).
-> - La matriz de fletes conductor se protege por viaje (viajesBloqueados):
->   mes cerrado, nomina aprobada o su conductor ya liquidado en ese mes.
+> El cierre de Gastos y el reparto a socios son independientes:
+> - El cierre (periodos_cierre) es contable y va por mes calendario: congela los
+>   gastos, las matrices y los viajes de ese mes.
+> - El reparto va por su periodo (del 27 al 26, ver periodoReparto) y carro por
+>   carro (repartos_vehiculos): solo congela los viajes de ese carro. Lo
+>   repartido es una foto: un gasto o una comision que cambie despues no la mueve.
+> - Las matrices de Rentabilidad (comisiones y ReteICA por cliente) las congelan
+>   los meses cerrados y los repartos completos (todos los carros:
+>   repartos_utilidades), no el de un solo carro.
+> - La matriz de fletes conductor se protege por viaje (viajesBloqueados): mes
+>   cerrado, su carro ya repartido, nomina aprobada o su conductor ya liquidado.
 >
 > Un cambio de una matriz que rija desde una fecha no puede tocar viajes de un
 > mes congelado: el valor nuevo debe empezar despues del ultimo de esos meses.
 
 - **`mesesCerrados()`** · _función_
-  Meses ("AAAA-MM") cerrados en Gastos o con el reparto de utilidades aprobado.
+  Meses ("AAAA-MM") cerrados en Gastos (los repartos van aparte: ver repartidoEn).
+
+- **`repartidoEn()`** · _función_
+  Dice si un viaje (su fecha y su carro) cae en un reparto aprobado, por el periodo del reparto: el mes, o null.
 
 - **`exigirVigenciaLibre(desde, que)`** · _función_
   Una matriz de Rentabilidad no puede regir desde una fecha que caiga en un
-  mes cerrado o con el reparto aprobado (ni antes de uno): cambiaria cuentas
-  ya cerradas.
+  mes cerrado o en un periodo con el reparto completo aprobado (ni antes de
+  uno): cambiaria cuentas ya cerradas.
 
 - **`viajesCongelados(donde, valores)`** · _función_
   Viajes que ya no pueden cambiar lo que valen (ver src/tarifasVigencias.ts):
-  su mes esta cerrado en Gastos o con el reparto aprobado completo, el reparto
-  de su vehiculo en ese mes esta aprobado, o ya se le liquido al dueno. Asi un
+  su mes esta cerrado en Gastos, el reparto de su vehiculo en ese periodo esta
+  aprobado (solo o con el mes completo), o ya se le liquido al dueno. Asi un
   valor nuevo puede regir hacia atras (desde septiembre) y solo choca con los
   viajes que de verdad ya se cerraron, no con meses enteros. `donde` filtra
   cuadro_viajes (alias c).
@@ -3864,15 +3875,19 @@ _1469 funciones, componentes, métodos y rutas en 93 archivos._
 - **`primeroDelSiguiente(mes)`** · _función_
   "2026-10" -> "2026-11-01".
 
-- **`primerDiaLibre(congelados, desde)`** · _función_
-  Si un valor que rige desde `desde` tocaria un mes congelado (ese mes o uno
-  posterior), el primer dia desde el que si podria regir (el 1 del mes
-  siguiente al ultimo congelado); null si no toca ninguno.
+- **`primerDiaLibre(cerrados, desde, finesReparto)`** · _función_
+  Si un valor que rige desde `desde` tocaria un mes cerrado o un periodo
+  repartido (o va antes de uno), el primer dia desde el que si podria regir;
+  null si no toca ninguno. El cierre de Gastos va por mes calendario; el
+  reparto, por su periodo (`finesReparto`: el ultimo dia de cada uno).
+
+- **`estaRepartido(r, mes, vehiculos)`** · _función_
+  El reparto de ese mes ya esta aprobado para alguno de esos carros (o el mes completo). Los demas carros siguen libres.
 
 - **`viajesBloqueados(viajes, c)`** · _función_
   Los viajes que un cambio de la matriz de fletes conductor no puede tocar,
-  con el motivo: su mes esta cerrado en Gastos (o con el reparto aprobado),
-  esta dentro del producido de una nomina aprobada, o su conductor ya se
+  con el motivo: su mes esta cerrado en Gastos, el reparto de su carro en ese
+  periodo esta aprobado (`repartido`), esta dentro del producido de una nomina aprobada, o su conductor ya se
   liquido en ese mes de Cuentas conductores. Es por viaje: una liquidacion
   pagada solo protege los viajes de ese conductor (antes congelaba el mes
   entero para todas las tarifas y no dejaba corregir valores mal puestos).
@@ -4112,7 +4127,7 @@ _1469 funciones, componentes, métodos y rutas en 93 archivos._
     cliente nuevo o cambiado, y marca como quitados los que ya no estan, todo
     desde esa fecha (hoy si no se da). Los viajes de antes conservan sus
     valores. Las filas sin cliente se ignoran. En una transaccion. No puede
-    regir desde un mes cerrado en Gastos o con el reparto aprobado (ni antes).
+    regir desde un mes cerrado en Gastos o con el reparto completo aprobado (ni antes).
 
 ### `src/repo.ts`
 
@@ -7926,8 +7941,9 @@ _1469 funciones, componentes, métodos y rutas en 93 archivos._
 >   por la fecha de pago) y lo que se reparte. La base
 >   (10.000.000 por defecto) no se reparte. Todo editable (fondos_vehiculo).
 > - Aprobar: carro por carro (repartos_vehiculos) con lo que de verdad se le
->   repartio (puede ser 0); el mes debe estar cerrado en Gastos y ese carro
->   aprobado en el mes anterior. Un carro sin aprobar no repartio nada: todo
+>   repartio (puede ser 0); ese carro debe estar aprobado en el mes
+>   anterior. No depende del cierre de Gastos: lo aprobado es una foto, y un
+>   gasto que entre despues no la cambia. Un carro sin aprobar no repartio nada: todo
 >   lo que tenia antes de repartir pasa al mes siguiente. Con todos los carros
 >   aprobados se guarda tambien la foto del mes (repartos_utilidades). Solo se
 >   anula el ultimo mes aprobado de cada carro.
@@ -8017,7 +8033,7 @@ _1469 funciones, componentes, métodos y rutas en 93 archivos._
     repartio nada (pasa todo lo que tenia antes de repartir).
 
   - **`utilidades.exigirAprobable(mes)`** · _método_
-    Revisa que un mes se pueda aprobar: desde el inicio y cerrado en Gastos.
+    Revisa que un mes se pueda aprobar: desde el inicio (no hace falta cerrarlo en Gastos).
 
   - **`utilidades.guardarAprobados(mes, ids, repartimos, usuarioId)`** · _método_
     Guarda la aprobacion de unos carros del mes con lo que reparte cada uno (y la foto del mes si ya estan todos).
@@ -8040,7 +8056,7 @@ _1469 funciones, componentes, métodos y rutas en 93 archivos._
   - **`utilidades.fijarCierre(mesTexto, hastaTexto)`** · _método_
     Cambia el dia de cierre del reparto de un mes ({ hasta: "AAAA-MM-DD" }, o
     null = el dia por defecto). El periodo del mes siguiente arranca al dia
-    siguiente. No se cambia si este mes o el siguiente ya estan aprobados.
+    siguiente. No se cambia si este mes o el siguiente ya estan aprobados (aunque sea un solo carro).
 
   - **`utilidades.fondos()`** · _método_
     Configuracion del fondo de cada vehiculo de la flota propia (base y saldo inicial).
