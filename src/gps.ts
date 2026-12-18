@@ -28,7 +28,7 @@ const URL_UBICACION = "https://locationintegrationapi.satrack.com/api/location";
 
 /** Campos que se piden a Satrack (solo los que se usan). */
 const CAMPOS =
-  "serviceCode,latitude,longitude,address,town,state,direction,generationDateEpochGMT,unifiedEventCode,description,speed,odometer,ignition,vehicleStatus,locationStatus,samePlaceMinutes";
+  "serviceCode,latitude,longitude,address,town,state,direction,generationDateEpochGMT,unifiedEventCode,description,speed,odometer,ignition,vehicleStatus,locationStatus,samePlaceMinutes,customerPointName";
 
 /** Minimo entre dos "Actualizar ahora" de la misma placa. */
 export const ESPERA_MANUAL_MS = 30_000;
@@ -38,6 +38,8 @@ export const HORAS_SIN_REPORTE = 2;
 export const DIAS_HISTORIAL = Number(process.env.GPS_DIAS_HISTORIAL ?? 90);
 /** Un viaje esta "en curso" desde estas horas antes de la cita de cargue hasta estas despues de la de descargue. */
 export const VENTANA_VIAJE_HORAS = 12;
+/** Distancia (metros) hasta la que un carro esta "en" uno de nuestros sitios. */
+export const METROS_CERCA = 1500;
 /** Velocidad (km/h) desde la que el carro se cuenta en movimiento. */
 const VELOCIDAD_MOVIMIENTO = 5;
 
@@ -75,6 +77,8 @@ export interface LecturaGps {
   estadoVehiculo: string | null;
   estadoUnidad: string | null;
   minutosMismoSitio: number | null;
+  /** Punto cliente de Satrack donde esta (si la cuenta los tiene definidos). */
+  puntoSatrack: string | null;
 }
 
 /** Estado del carro para el color del mapa. */
@@ -140,6 +144,7 @@ export function leerUnidad(u: Record<string, unknown>): LecturaGps | null {
     estadoVehiculo: texto(u.vehicleStatus, 40),
     estadoUnidad: texto(u.locationStatus, 40),
     minutosMismoSitio: num(u.samePlaceMinutes),
+    puntoSatrack: texto(u.customerPointName, 150),
   };
 }
 
@@ -153,6 +158,71 @@ export function estadoGps(l: Pick<LecturaGps, "fechaEvento" | "velocidad" | "enc
   if (!(edad <= HORAS_SIN_REPORTE * 3_600_000) || /sin\s*reporte/i.test(l.estadoUnidad ?? "")) return "SIN_REPORTE";
   if ((l.velocidad ?? 0) > VELOCIDAD_MOVIMIENTO) return "MOVIMIENTO";
   return l.encendido ? "DETENIDO" : "APAGADO";
+}
+
+/** Rumbo en grados (0 = norte, sentido del reloj) del "sentido" de Satrack ("Sur-Occidente"); null si no se reconoce. */
+export function rumboDe(sentido: string | null | undefined): number | null {
+  const s = String(sentido ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z]/g, "");
+  const r: Record<string, number> = {
+    norte: 0,
+    nororiente: 45,
+    noreste: 45,
+    oriente: 90,
+    este: 90,
+    suroriente: 135,
+    sureste: 135,
+    sur: 180,
+    suroccidente: 225,
+    suroeste: 225,
+    occidente: 270,
+    oeste: 270,
+    noroccidente: 315,
+    noroeste: 315,
+  };
+  return s in r ? r[s] : null;
+}
+
+/** Metros entre dos puntos (haversine). */
+export function metrosEntre(a: [number, number], b: [number, number]): number {
+  const rad = Math.PI / 180;
+  const dLat = (b[0] - a[0]) * rad;
+  const dLon = (b[1] - a[1]) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6_371_000 * Math.asin(Math.sqrt(h));
+}
+
+/** Un sitio nuestro (remitente o destinatario con coordenadas). */
+export interface SitioGps {
+  id: number;
+  nombre: string;
+  ciudad: string | null;
+  latitud: number;
+  longitud: number;
+}
+
+/**
+ * El sitio nuestro mas cercano a menos de METROS_CERCA. Si el carro tiene
+ * viaje en curso y esta en su remitente o su destinatario, gana ese (y se
+ * marca cargue o descargue).
+ */
+export function sitioCercano(
+  pos: [number, number],
+  sitios: SitioGps[],
+  viaje: { remitenteId: number | null; destinatarioId: number | null } | null,
+): UnidadGps["cerca"] {
+  let mejor: { s: SitioGps; m: number; papel: "CARGUE" | "DESCARGUE" | null } | null = null;
+  for (const s of sitios) {
+    const m = metrosEntre(pos, [s.latitud, s.longitud]);
+    if (m > METROS_CERCA) continue;
+    const papel = viaje?.remitenteId === s.id ? "CARGUE" : viaje?.destinatarioId === s.id ? "DESCARGUE" : null;
+    // Gana el del viaje; entre iguales, el mas cercano.
+    if (!mejor || (papel && !mejor.papel) || (!!papel === !!mejor.papel && m < mejor.m)) mejor = { s, m, papel };
+  }
+  return mejor ? { nombre: mejor.s.nombre, metros: Math.round(mejor.m), papel: mejor.papel } : null;
 }
 
 /** Consulta GraphQL de la ultima ubicacion (placas vacio = toda la flota). */
@@ -252,6 +322,7 @@ async function simular(placas: string[]): Promise<LecturaGps[]> {
       estadoVehiculo: enMovimiento ? "Movimiento" : "Apagado",
       estadoUnidad: "Report",
       minutosMismoSitio: enMovimiento ? 0 : 30 + i * 7,
+      puntoSatrack: null,
     };
   });
 }
@@ -283,15 +354,16 @@ async function guardar(lecturas: LecturaGps[]): Promise<void> {
     l.estadoUnidad,
     l.minutosMismoSitio,
     leidoEn,
+    l.puntoSatrack,
   ]);
   await pool.query(
     `INSERT INTO gps_ultima (placa, vehiculoId, latitud, longitud, direccion, ciudad, departamento, sentido, fechaEvento, codigoEvento, evento,
-       velocidad, odometroKm, encendido, estadoVehiculo, estadoUnidad, minutosMismoSitio, leidoEn) VALUES ?
+       velocidad, odometroKm, encendido, estadoVehiculo, estadoUnidad, minutosMismoSitio, leidoEn, puntoSatrack) VALUES ?
      ON DUPLICATE KEY UPDATE vehiculoId = VALUES(vehiculoId), latitud = VALUES(latitud), longitud = VALUES(longitud), direccion = VALUES(direccion),
        ciudad = VALUES(ciudad), departamento = VALUES(departamento), sentido = VALUES(sentido), fechaEvento = VALUES(fechaEvento),
        codigoEvento = VALUES(codigoEvento), evento = VALUES(evento), velocidad = VALUES(velocidad), odometroKm = VALUES(odometroKm),
        encendido = VALUES(encendido), estadoVehiculo = VALUES(estadoVehiculo), estadoUnidad = VALUES(estadoUnidad),
-       minutosMismoSitio = VALUES(minutosMismoSitio), leidoEn = VALUES(leidoEn)`,
+       minutosMismoSitio = VALUES(minutosMismoSitio), leidoEn = VALUES(leidoEn), puntoSatrack = VALUES(puntoSatrack)`,
     [filas],
   );
   // Historial: solo los eventos que no se tenian (misma placa y fecha = el mismo evento).
@@ -371,6 +443,12 @@ export interface UnidadGps {
   leidoEn: string;
   /** El viaje en curso del carro, si tiene. */
   viaje: { id: number; manifiesto: string | null; ruta: string | null; cliente: string | null; conductor: string | null } | null;
+  /** Rumbo en grados (0 = norte), del sentido de Satrack. */
+  rumbo: number | null;
+  /** Uno de nuestros sitios a menos de METROS_CERCA (cargue o descargue si es el de su viaje). */
+  cerca: { nombre: string; metros: number; papel: "CARGUE" | "DESCARGUE" | null } | null;
+  /** Punto cliente de Satrack, si la cuenta los tiene. */
+  puntoSatrack: string | null;
 }
 
 /** Estado de la conexion con Satrack para la pantalla. */
@@ -386,16 +464,19 @@ export interface EstadoConexionGps {
 /** Fecha de la base en ISO UTC ("...Z"), o vacio. */
 const iso = (f: unknown) => (f ? `${fechaDeBase(f).replace(" ", "T")}Z` : "");
 
+/** El viaje en curso con su remitente y destinatario (para saber si el carro esta en su cargue o descargue). */
+type ViajeEnCurso = NonNullable<UnidadGps["viaje"]> & { remitenteId: number | null; destinatarioId: number | null };
+
 /**
  * Viaje en curso de cada vehiculo: manifiesto confirmado entre
  * VENTANA_VIAJE_HORAS antes de la cita de cargue y despues de la de
  * descargue (el mas reciente si hay varios).
  */
-async function viajesEnCurso(vehiculoIds: number[]): Promise<Map<number, UnidadGps["viaje"]>> {
-  const r = new Map<number, UnidadGps["viaje"]>();
+async function viajesEnCurso(vehiculoIds: number[]): Promise<Map<number, ViajeEnCurso>> {
+  const r = new Map<number, ViajeEnCurso>();
   if (!vehiculoIds.length) return r;
   const [filas] = await pool.query<RowDataPacket[]>(
-    `SELECT v.id, v.vehiculoId, v.consecutivoManifiesto, v.numeroManifiestoRndc,
+    `SELECT v.id, v.vehiculoId, v.consecutivoManifiesto, v.numeroManifiestoRndc, p.remitenteId, p.destinatarioId,
             rem.ciudad AS origen, des.ciudad AS destino, con.nombre AS cliente, c.nombre AS conductor
        FROM viajes v
        JOIN plantillas_viaje p ON p.id = v.plantillaId
@@ -416,8 +497,25 @@ async function viajesEnCurso(vehiculoIds: number[]): Promise<Map<number, UnidadG
       ruta: f.origen || f.destino ? `${f.origen ?? "?"} - ${f.destino ?? "?"}` : null,
       cliente: f.cliente ?? null,
       conductor: f.conductor ?? null,
+      remitenteId: f.remitenteId ?? null,
+      destinatarioId: f.destinatarioId ?? null,
     });
   return r;
+}
+
+/**
+ * Nuestros sitios con coordenadas: los remitentes y destinatarios de las
+ * plantillas (descarta coordenadas fuera de Colombia, como las de relleno).
+ */
+async function sitios(): Promise<SitioGps[]> {
+  const [filas] = await pool.query<RowDataPacket[]>(
+    `SELECT t.id, t.nombre, t.ciudad, t.latitud, t.longitud FROM terceros t
+      WHERE t.latitud IS NOT NULL AND t.longitud IS NOT NULL
+        AND t.id IN (SELECT remitenteId FROM plantillas_viaje UNION SELECT destinatarioId FROM plantillas_viaje)`,
+  );
+  return filas
+    .map((f) => ({ id: Number(f.id), nombre: String(f.nombre), ciudad: f.ciudad ?? null, latitud: Number(f.latitud), longitud: Number(f.longitud) }))
+    .filter((s) => s.latitud > -5 && s.latitud < 14 && s.longitud > -80 && s.longitud < -66);
 }
 
 /**
@@ -432,11 +530,13 @@ async function unidades(vehiculoId?: number): Promise<UnidadGps[]> {
     vehiculoId ? [vehiculoId] : [],
   );
   const viajes = await viajesEnCurso(filas.map((f) => Number(f.vehiculoId)));
+  const lugares = await sitios();
   const ahora = new Date();
   return filas.flatMap((f): UnidadGps[] => {
     const tercero = String(f.flota ?? "").toUpperCase() === "TERCERO";
-    const viaje = viajes.get(Number(f.vehiculoId)) ?? null;
-    if (tercero && !viaje) return [];
+    const enCurso = viajes.get(Number(f.vehiculoId)) ?? null;
+    if (tercero && !enCurso) return [];
+    const viaje = enCurso && { id: enCurso.id, manifiesto: enCurso.manifiesto, ruta: enCurso.ruta, cliente: enCurso.cliente, conductor: enCurso.conductor };
     const l = {
       fechaEvento: fechaDeBase(f.fechaEvento),
       velocidad: num(f.velocidad),
@@ -464,6 +564,9 @@ async function unidades(vehiculoId?: number): Promise<UnidadGps[]> {
         estado: estadoGps(l, ahora),
         leidoEn: iso(f.leidoEn),
         viaje,
+        rumbo: rumboDe(f.sentido),
+        cerca: sitioCercano([Number(f.latitud), Number(f.longitud)], lugares, enCurso),
+        puntoSatrack: f.puntoSatrack ?? null,
       },
     ];
   });
@@ -509,8 +612,8 @@ async function frecuencia(placa: string): Promise<number | null> {
 /** El GPS para las rutas (/api/gps) y el temporizador. */
 export const gps = {
   /** La flota en el mapa y el estado de la conexion. */
-  async flota(): Promise<{ conexion: EstadoConexionGps; unidades: UnidadGps[] }> {
-    return { conexion: await estadoConexion(), unidades: await unidades() };
+  async flota(): Promise<{ conexion: EstadoConexionGps; unidades: UnidadGps[]; sitios: SitioGps[] }> {
+    return { conexion: await estadoConexion(), unidades: await unidades(), sitios: await sitios() };
   },
 
   /** Un vehiculo (null si no tiene GPS de Satrack o es un tercero sin viaje en curso). */

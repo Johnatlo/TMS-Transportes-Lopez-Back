@@ -2244,9 +2244,18 @@ export async function initSchema(): Promise<void> {
       estadoUnidad VARCHAR(40),
       minutosMismoSitio DECIMAL(10,1),
       leidoEn DATETIME NOT NULL,
+      puntoSatrack VARCHAR(150),
       INDEX idx_gps_ultima_vehiculo (vehiculoId)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  // Columnas que llegaron despues de crear gps_ultima (la tabla se crea despues de la lista general de columnas).
+  for (const [columna, definicion] of [["puntoSatrack", "VARCHAR(150)"]]) {
+    const [hay] = await pool.query<RowDataPacket[]>(
+      "SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'gps_ultima' AND COLUMN_NAME = ?",
+      [columna],
+    );
+    if (!hay.length) await pool.query(`ALTER TABLE gps_ultima ADD COLUMN \`${columna}\` ${definicion}`);
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS gps_posiciones (
       id BIGINT AUTO_INCREMENT PRIMARY KEY,

@@ -569,7 +569,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1502 funciones, componentes, métodos y rutas en 95 archivos._
+_1506 funciones, componentes, métodos y rutas en 95 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -600,7 +600,7 @@ _1502 funciones, componentes, métodos y rutas en 95 archivos._
 - [`src/fechas.ts`](#srcfechasts) (1)
 - [`src/flota.ts`](#srcflotats) (1)
 - [`src/gastos.ts`](#srcgastosts) (52)
-- [`src/gps.ts`](#srcgpsts) (28)
+- [`src/gps.ts`](#srcgpsts) (32)
 - [`src/importaciones.ts`](#srcimportacionests) (14)
 - [`src/importarPagos.ts`](#srcimportarpagosts) (14)
 - [`src/index.ts`](#srcindexts) (1)
@@ -3067,6 +3067,17 @@ _1502 funciones, componentes, métodos y rutas en 95 archivos._
   dice que no reporta), en movimiento, detenido con el motor encendido o
   apagado.
 
+- **`rumboDe(sentido)`** · _función_
+  Rumbo en grados (0 = norte, sentido del reloj) del "sentido" de Satrack ("Sur-Occidente"); null si no se reconoce.
+
+- **`metrosEntre(a, b)`** · _función_
+  Metros entre dos puntos (haversine).
+
+- **`sitioCercano(pos, sitios, viaje)`** · _función_
+  El sitio nuestro mas cercano a menos de METROS_CERCA. Si el carro tiene
+  viaje en curso y esta en su remitente o su destinatario, gana ese (y se
+  marca cargue o descargue).
+
 - **`consultaUltima(placas)`** · _función_
   Consulta GraphQL de la ultima ubicacion (placas vacio = toda la flota).
 
@@ -3098,6 +3109,10 @@ _1502 funciones, componentes, métodos y rutas en 95 archivos._
   Viaje en curso de cada vehiculo: manifiesto confirmado entre
   VENTANA_VIAJE_HORAS antes de la cita de cargue y despues de la de
   descargue (el mas reciente si hay varios).
+
+- **`sitios()`** · _función_
+  Nuestros sitios con coordenadas: los remitentes y destinatarios de las
+  plantillas (descarta coordenadas fuera de Colombia, como las de relleno).
 
 - **`unidades(vehiculoId)`** · _función_
   Los carros con su ultima posicion: los propios siempre; los terceros solo

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { consultaUltima, estadoGps, leerUnidad } from "./gps";
+import { consultaUltima, estadoGps, leerUnidad, rumboDe, sitioCercano } from "./gps";
 
 /** Unidad como la devuelve Satrack (formato real del 18/12/2026, valores de ejemplo). */
 const unidad = (extra: Record<string, unknown> = {}) => ({
@@ -71,5 +71,32 @@ describe("consultaUltima", () => {
   it("lista de placas vacia = toda la flota", () => {
     expect(consultaUltima([])).toMatch(/^\{last\(serviceCodes:\[\]\)\{serviceCode,/);
     expect(consultaUltima(["JTY221"])).toContain('serviceCodes:["JTY221"]');
+  });
+});
+
+describe("rumboDe", () => {
+  it("traduce el sentido de Satrack a grados", () => {
+    expect(rumboDe("Norte")).toBe(0);
+    expect(rumboDe("Nor-Oriente")).toBe(45);
+    expect(rumboDe("Sur-Occidente")).toBe(225);
+    expect(rumboDe("Occidente")).toBe(270);
+    expect(rumboDe(null)).toBeNull();
+    expect(rumboDe("Detenido")).toBeNull();
+  });
+});
+
+describe("sitioCercano", () => {
+  const sitios = [
+    { id: 1, nombre: "Planta A", ciudad: "Itagui", latitud: 6.172, longitud: -75.611 },
+    { id: 2, nombre: "Bodega B", ciudad: "Itagui", latitud: 6.1725, longitud: -75.6115 },
+    { id: 3, nombre: "Lejos", ciudad: "Cali", latitud: 3.45, longitud: -76.53 },
+  ];
+  it("el mas cercano a menos de 1,5 km", () => {
+    expect(sitioCercano([6.1726, -75.6116], sitios, null)).toEqual({ nombre: "Bodega B", metros: 16, papel: null });
+    expect(sitioCercano([6.3, -75.6], sitios, null)).toBeNull();
+  });
+  it("gana el sitio de su viaje y dice si es cargue o descargue", () => {
+    expect(sitioCercano([6.1726, -75.6116], sitios, { remitenteId: 1, destinatarioId: 3 })).toMatchObject({ nombre: "Planta A", papel: "CARGUE" });
+    expect(sitioCercano([3.4501, -76.5301], sitios, { remitenteId: 1, destinatarioId: 3 })).toMatchObject({ nombre: "Lejos", papel: "DESCARGUE" });
   });
 });
