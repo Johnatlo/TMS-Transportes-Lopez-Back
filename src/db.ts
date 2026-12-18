@@ -2220,6 +2220,63 @@ export async function initSchema(): Promise<void> {
     );
   }
 
+  // GPS de la flota con Satrack (ver src/gps.ts): la ultima posicion de cada
+  // unidad, el historial de eventos (solo los nuevos; se guardan
+  // GPS_DIAS_HISTORIAL dias) y cuantas consultas se le hacen por dia. Fechas
+  // en UTC.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS gps_ultima (
+      placa VARCHAR(30) PRIMARY KEY,
+      vehiculoId INT NULL,
+      latitud DECIMAL(10,7) NOT NULL,
+      longitud DECIMAL(10,7) NOT NULL,
+      direccion VARCHAR(250),
+      ciudad VARCHAR(100),
+      departamento VARCHAR(100),
+      sentido VARCHAR(40),
+      fechaEvento DATETIME NOT NULL,
+      codigoEvento VARCHAR(10),
+      evento VARCHAR(150),
+      velocidad INT,
+      odometroKm DECIMAL(12,2),
+      encendido TINYINT(1),
+      estadoVehiculo VARCHAR(40),
+      estadoUnidad VARCHAR(40),
+      minutosMismoSitio DECIMAL(10,1),
+      leidoEn DATETIME NOT NULL,
+      INDEX idx_gps_ultima_vehiculo (vehiculoId)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS gps_posiciones (
+      id BIGINT AUTO_INCREMENT PRIMARY KEY,
+      placa VARCHAR(30) NOT NULL,
+      vehiculoId INT NULL,
+      latitud DECIMAL(10,7) NOT NULL,
+      longitud DECIMAL(10,7) NOT NULL,
+      ciudad VARCHAR(100),
+      departamento VARCHAR(100),
+      fechaEvento DATETIME NOT NULL,
+      codigoEvento VARCHAR(10),
+      evento VARCHAR(150),
+      velocidad INT,
+      odometroKm DECIMAL(12,2),
+      encendido TINYINT(1),
+      UNIQUE KEY uk_gps_evento (placa, fechaEvento),
+      INDEX idx_gps_vehiculo_fecha (vehiculoId, fechaEvento),
+      INDEX idx_gps_fecha (fechaEvento)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS gps_consultas (
+      dia DATE NOT NULL,
+      tipo VARCHAR(10) NOT NULL,
+      consultas INT NOT NULL DEFAULT 0,
+      fallidas INT NOT NULL DEFAULT 0,
+      PRIMARY KEY (dia, tipo)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
   // Correcciones de datos que se hacen una sola vez (su nombre queda aqui).
   await pool.query(`
     CREATE TABLE IF NOT EXISTS correcciones_datos (

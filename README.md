@@ -569,7 +569,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1471 funciones, componentes, métodos y rutas en 93 archivos._
+_1502 funciones, componentes, métodos y rutas en 95 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -600,6 +600,7 @@ _1471 funciones, componentes, métodos y rutas en 93 archivos._
 - [`src/fechas.ts`](#srcfechasts) (1)
 - [`src/flota.ts`](#srcflotats) (1)
 - [`src/gastos.ts`](#srcgastosts) (52)
+- [`src/gps.ts`](#srcgpsts) (28)
 - [`src/importaciones.ts`](#srcimportacionests) (14)
 - [`src/importarPagos.ts`](#srcimportarpagosts) (14)
 - [`src/index.ts`](#srcindexts) (1)
@@ -642,6 +643,7 @@ _1471 funciones, componentes, métodos y rutas en 93 archivos._
 - [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (17)
 - [`src/routes/despacho.ts`](#srcroutesdespachots) (51)
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (46)
+- [`src/routes/gps.ts`](#srcroutesgpsts) (3)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
@@ -3013,6 +3015,126 @@ _1471 funciones, componentes, métodos y rutas en 93 archivos._
   del gasto o el del credito) y su parte la cubren los demas carros. Sin nadie
   que sacar vuelve al reparto original. Devuelve lo que le tocaba a cada uno
   de los que se sacan (centavos, por "TIPO|id").
+
+### `src/gps.ts`
+
+> GPS de la flota con Satrack (fase 1: ver donde esta cada carro).
+>
+> - Cada SATRACK_MINUTOS (5 por defecto) se pide a Satrack la ultima ubicacion
+>   de toda la flota en una sola consulta y se guarda en gps_ultima.
+> - Cada evento nuevo (una fecha de generacion que no se tenia) va tambien a
+>   gps_posiciones, el historial propio (Satrack solo guarda 5 dias). Se
+>   borra lo de mas de GPS_DIAS_HISTORIAL dias.
+> - "Actualizar ahora": consulta una sola placa, maximo una vez cada 30
+>   segundos por placa; si varios la piden a la vez, va una sola consulta.
+> - gps_consultas cuenta las consultas del dia (automaticas y manuales).
+>
+> Las credenciales van solo en el .env del servidor (SATRACK_CLIENT_ID,
+> SATRACK_CLIENT_SECRET, SATRACK_GRANT_TYPE). Sin ellas, o con
+> SATRACK_SIMULAR=true, se simulan posiciones (para el equipo local). Ojo: si
+> el token falla, Satrack devuelve el secreto en el cuerpo del error; por eso
+> nunca se registra ni se muestra ese cuerpo, solo el codigo HTTP.
+>
+> Los terceros solo se muestran mientras tienen un viaje en curso con la
+> empresa (ver VENTANA_VIAJE_HORAS).
+
+- **`leerConfig()`** · _función_
+  Credenciales y opciones de Satrack del .env (se leen en cada uso: no se guardan en el modulo).
+
+- **`fechaSql(ms)`** · _función_
+  Fecha UTC en el formato de MySQL.
+
+- **`fechaDeBase(f)`** · _función_
+  Una fecha de la base (el pool la entrega como Date en UTC) en "AAAA-MM-DD HH:MM:SS" UTC.
+
+- **`hoyColombia()`** · _función_
+  "AAAA-MM-DD" de hoy en Colombia (el dia de los contadores).
+
+- **`num(v)`** · _función_
+  Numero o null (vacio o no numerico).
+
+- **`texto(v, max)`** · _función_
+  Texto recortado a max caracteres, o null si viene vacio.
+
+- **`leerUnidad(u)`** · _función_
+  Traduce una unidad de la respuesta de Satrack. Descarta las que no traen
+  placa, coordenadas validas o fecha. La placa queda sin guion; la unidad de
+  video de un carro ("SZX826_VIDEO") conserva el sufijo y no casa con ningun
+  vehiculo.
+
+- **`estadoGps(l, ahora)`** · _función_
+  Color del carro: sin reportar (mas de HORAS_SIN_REPORTE horas o la unidad
+  dice que no reporta), en movimiento, detenido con el motor encendido o
+  apagado.
+
+- **`consultaUltima(placas)`** · _función_
+  Consulta GraphQL de la ultima ubicacion (placas vacio = toda la flota).
+
+- **`ErrorSatrack`** · _clase_
+  Error de Satrack sin el cuerpo de la respuesta (puede traer el secreto).
+
+- **`pedirToken()`** · _función_
+  Token de Satrack: el guardado mientras no venza, o uno nuevo.
+
+- **`consultarSatrack(placas, reintento)`** · _función_
+  Ultima ubicacion de esas placas (vacio = toda la flota); con un 401 pide token nuevo y reintenta una vez.
+
+- **`simular(placas)`** · _función_
+  Posiciones simuladas de los vehiculos registrados (se mueven un poco en cada lectura).
+
+- **`guardar(lecturas)`** · _función_
+  Guarda las lecturas: la ultima de cada placa y los eventos nuevos en el historial.
+
+- **`contar(tipo, fallida)`** · _función_
+  Suma una consulta (automatica o manual, y si fallo) al contador del dia en Colombia.
+
+- **`leer(placas, tipo)`** · _función_
+  Lee de Satrack (o simula), guarda y cuenta la consulta. Devuelve las lecturas.
+
+- **`iso(f)`** · _función_
+  Fecha de la base en ISO UTC ("...Z"), o vacio.
+
+- **`viajesEnCurso(vehiculoIds)`** · _función_
+  Viaje en curso de cada vehiculo: manifiesto confirmado entre
+  VENTANA_VIAJE_HORAS antes de la cita de cargue y despues de la de
+  descargue (el mas reciente si hay varios).
+
+- **`unidades(vehiculoId)`** · _función_
+  Los carros con su ultima posicion: los propios siempre; los terceros solo
+  con un viaje en curso. Las unidades que no casan con ningun vehiculo (como
+  la de video) no salen.
+
+- **`estadoConexion()`** · _función_
+  Si se simula, la ultima lectura o error y las consultas de hoy.
+
+- **`frecuencia(placa)`** · _función_
+  Cada cuanto reporta el carro: la mediana de minutos entre sus eventos de las ultimas 24 horas.
+
+- **`gps`** · _módulo_
+  El GPS para las rutas (/api/gps) y el temporizador.
+
+  - **`gps.flota()`** · _método_
+    La flota en el mapa y el estado de la conexion.
+
+  - **`gps.vehiculo(vehiculoId)`** · _método_
+    Un vehiculo (null si no tiene GPS de Satrack o es un tercero sin viaje en curso).
+
+  - **`gps.actualizar(vehiculoId)`** · _método_
+    "Actualizar ahora" de un vehiculo: consulta solo su placa, maximo una vez
+    cada ESPERA_MANUAL_MS; si ya hay una consulta reciente o en curso, se
+    espera esa. Los errores de Satrack se devuelven como aviso (la ultima
+    posicion guardada sigue sirviendo).
+
+  - **`gps.leerFlota()`** · _método_
+    Una lectura automatica de toda la flota (la llama el temporizador).
+
+  - **`gps.limpiar()`** · _método_
+    Borra el historial viejo y los contadores de mas de un ano.
+
+- **`iniciarLecturaGps()`** · _función_
+  Arranca la lectura automatica: la primera al minuto de arrancar y luego
+  cada SATRACK_MINUTOS; la limpieza del historial, una vez al dia. Un error
+  (sin internet, Satrack caido) solo se anota: la siguiente vuelta reintenta.
 
 ### `src/importaciones.ts`
 
@@ -6829,6 +6951,19 @@ _1471 funciones, componentes, métodos y rutas en 93 archivos._
 
 - **`DELETE /deudas-socios/abonos/:id`** · _ruta HTTP_
   DELETE /api/gastos/deudas-socios/abonos/:id: quita un abono.
+
+### `src/routes/gps.ts`
+
+- **`GET /flota`** · _ruta HTTP_
+  GET /api/gps/flota: los carros en el mapa y el estado de la conexion con Satrack.
+
+- **`GET /vehiculos/:id`** · _ruta HTTP_
+  GET /api/gps/vehiculos/:id: la ultima posicion de un vehiculo y cada cuanto reporta.
+
+- **`POST /vehiculos/:id/actualizar`** · _ruta HTTP_
+  POST /api/gps/vehiculos/:id/actualizar: "Actualizar ahora" (una consulta a
+  Satrack de esa placa, maximo una cada 30 segundos). Devuelve la posicion y
+  un aviso si Satrack no respondio.
 
 ### `src/routes/inicio.ts`
 

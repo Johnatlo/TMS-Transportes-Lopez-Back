@@ -1,0 +1,586 @@
+/**
+ * GPS de la flota con Satrack (fase 1: ver donde esta cada carro).
+ *
+ * - Cada SATRACK_MINUTOS (5 por defecto) se pide a Satrack la ultima ubicacion
+ *   de toda la flota en una sola consulta y se guarda en gps_ultima.
+ * - Cada evento nuevo (una fecha de generacion que no se tenia) va tambien a
+ *   gps_posiciones, el historial propio (Satrack solo guarda 5 dias). Se
+ *   borra lo de mas de GPS_DIAS_HISTORIAL dias.
+ * - "Actualizar ahora": consulta una sola placa, maximo una vez cada 30
+ *   segundos por placa; si varios la piden a la vez, va una sola consulta.
+ * - gps_consultas cuenta las consultas del dia (automaticas y manuales).
+ *
+ * Las credenciales van solo en el .env del servidor (SATRACK_CLIENT_ID,
+ * SATRACK_CLIENT_SECRET, SATRACK_GRANT_TYPE). Sin ellas, o con
+ * SATRACK_SIMULAR=true, se simulan posiciones (para el equipo local). Ojo: si
+ * el token falla, Satrack devuelve el secreto en el cuerpo del error; por eso
+ * nunca se registra ni se muestra ese cuerpo, solo el codigo HTTP.
+ *
+ * Los terceros solo se muestran mientras tienen un viaje en curso con la
+ * empresa (ver VENTANA_VIAJE_HORAS).
+ */
+import type { ResultSetHeader, RowDataPacket } from "mysql2";
+import { pool } from "./db";
+import { placaClave } from "./roles";
+
+const URL_TOKEN = "https://externalsecurityapi.satrack.com/api/v1/Keycloak/authenticate";
+const URL_UBICACION = "https://locationintegrationapi.satrack.com/api/location";
+
+/** Campos que se piden a Satrack (solo los que se usan). */
+const CAMPOS =
+  "serviceCode,latitude,longitude,address,town,state,direction,generationDateEpochGMT,unifiedEventCode,description,speed,odometer,ignition,vehicleStatus,locationStatus,samePlaceMinutes";
+
+/** Minimo entre dos "Actualizar ahora" de la misma placa. */
+export const ESPERA_MANUAL_MS = 30_000;
+/** Sin reportar hace mas de esto: en rojo. */
+export const HORAS_SIN_REPORTE = 2;
+/** Dias que se guardan en gps_posiciones. */
+export const DIAS_HISTORIAL = Number(process.env.GPS_DIAS_HISTORIAL ?? 90);
+/** Un viaje esta "en curso" desde estas horas antes de la cita de cargue hasta estas despues de la de descargue. */
+export const VENTANA_VIAJE_HORAS = 12;
+/** Velocidad (km/h) desde la que el carro se cuenta en movimiento. */
+const VELOCIDAD_MOVIMIENTO = 5;
+
+/** Credenciales y opciones de Satrack del .env (se leen en cada uso: no se guardan en el modulo). */
+const leerConfig = () => {
+  const clientId = process.env.SATRACK_CLIENT_ID ?? "";
+  const clientSecret = process.env.SATRACK_CLIENT_SECRET ?? "";
+  const grantType = process.env.SATRACK_GRANT_TYPE || "client_credentials";
+  const sinCredenciales = !clientId || !clientSecret;
+  return {
+    clientId,
+    clientSecret,
+    grantType,
+    simular: (process.env.SATRACK_SIMULAR ?? "").toLowerCase() === "true" || sinCredenciales,
+    minutos: Math.max(1, Number(process.env.SATRACK_MINUTOS ?? 5) || 5),
+  };
+};
+
+/** Una lectura de Satrack ya traducida (fechas en UTC). */
+export interface LecturaGps {
+  placa: string;
+  latitud: number;
+  longitud: number;
+  direccion: string | null;
+  ciudad: string | null;
+  departamento: string | null;
+  sentido: string | null;
+  /** Cuando el equipo genero el evento ("AAAA-MM-DD HH:MM:SS" en UTC). */
+  fechaEvento: string;
+  codigoEvento: string | null;
+  evento: string | null;
+  velocidad: number | null;
+  odometroKm: number | null;
+  encendido: boolean | null;
+  estadoVehiculo: string | null;
+  estadoUnidad: string | null;
+  minutosMismoSitio: number | null;
+}
+
+/** Estado del carro para el color del mapa. */
+export type EstadoGps = "MOVIMIENTO" | "DETENIDO" | "APAGADO" | "SIN_REPORTE";
+
+/** Fecha UTC en el formato de MySQL. */
+const fechaSql = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+
+/** Una fecha de la base (el pool la entrega como Date en UTC) en "AAAA-MM-DD HH:MM:SS" UTC. */
+const fechaDeBase = (f: unknown): string =>
+  f instanceof Date
+    ? fechaSql(f.getTime())
+    : String(f ?? "")
+        .replace("T", " ")
+        .slice(0, 19);
+
+/** "AAAA-MM-DD" de hoy en Colombia (el dia de los contadores). */
+const hoyColombia = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota" }).format(new Date());
+
+/** Numero o null (vacio o no numerico). */
+const num = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+/** Texto recortado a max caracteres, o null si viene vacio. */
+const texto = (v: unknown, max = 250): string | null => {
+  const t = String(v ?? "").trim();
+  return t ? t.slice(0, max) : null;
+};
+
+/**
+ * Traduce una unidad de la respuesta de Satrack. Descarta las que no traen
+ * placa, coordenadas validas o fecha. La placa queda sin guion; la unidad de
+ * video de un carro ("SZX826_VIDEO") conserva el sufijo y no casa con ningun
+ * vehiculo.
+ */
+export function leerUnidad(u: Record<string, unknown>): LecturaGps | null {
+  const placa = String(u.serviceCode ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]/g, "");
+  const latitud = num(u.latitude);
+  const longitud = num(u.longitude);
+  const epoch = num(u.generationDateEpochGMT);
+  if (!placa || latitud === null || longitud === null || epoch === null || epoch <= 0) return null;
+  if (Math.abs(latitud) > 90 || Math.abs(longitud) > 180 || (latitud === 0 && longitud === 0)) return null;
+  const ignicion = num(u.ignition);
+  return {
+    placa,
+    latitud,
+    longitud,
+    direccion: texto(u.address),
+    ciudad: texto(u.town, 100),
+    departamento: texto(u.state, 100),
+    sentido: texto(u.direction, 40),
+    fechaEvento: fechaSql(epoch * 1000),
+    codigoEvento: texto(u.unifiedEventCode, 10),
+    evento: texto(u.description, 150),
+    velocidad: num(u.speed),
+    odometroKm: num(u.odometer),
+    encendido: ignicion === null ? null : ignicion === 1,
+    estadoVehiculo: texto(u.vehicleStatus, 40),
+    estadoUnidad: texto(u.locationStatus, 40),
+    minutosMismoSitio: num(u.samePlaceMinutes),
+  };
+}
+
+/**
+ * Color del carro: sin reportar (mas de HORAS_SIN_REPORTE horas o la unidad
+ * dice que no reporta), en movimiento, detenido con el motor encendido o
+ * apagado.
+ */
+export function estadoGps(l: Pick<LecturaGps, "fechaEvento" | "velocidad" | "encendido" | "estadoUnidad">, ahora: Date): EstadoGps {
+  const edad = ahora.getTime() - Date.parse(`${l.fechaEvento.replace(" ", "T")}Z`);
+  if (!(edad <= HORAS_SIN_REPORTE * 3_600_000) || /sin\s*reporte/i.test(l.estadoUnidad ?? "")) return "SIN_REPORTE";
+  if ((l.velocidad ?? 0) > VELOCIDAD_MOVIMIENTO) return "MOVIMIENTO";
+  return l.encendido ? "DETENIDO" : "APAGADO";
+}
+
+/** Consulta GraphQL de la ultima ubicacion (placas vacio = toda la flota). */
+export function consultaUltima(placas: string[]): string {
+  return `{last(serviceCodes:${JSON.stringify(placas)}){${CAMPOS}}}`;
+}
+
+// ---------------------------------------------------------------- Satrack
+
+let token: { valor: string; vence: number } | null = null;
+
+/** Error de Satrack sin el cuerpo de la respuesta (puede traer el secreto). */
+class ErrorSatrack extends Error {}
+
+/** Token de Satrack: el guardado mientras no venza, o uno nuevo. */
+async function pedirToken(): Promise<string> {
+  if (token && token.vence > Date.now()) return token.valor;
+  const c = leerConfig();
+  const r = await fetch(URL_TOKEN, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: c.clientId, client_secret: c.clientSecret, grant_type: c.grantType }).toString(),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!r.ok) {
+    await r.body?.cancel().catch(() => undefined);
+    throw new ErrorSatrack(`Satrack no entrego el token (HTTP ${r.status}).`);
+  }
+  const d = (await r.json()) as { access_token?: string; expires_in?: number };
+  if (!d.access_token) throw new ErrorSatrack("Satrack no entrego el token.");
+  // Se renueva 5 minutos antes de que venza (dura 2 horas).
+  token = { valor: d.access_token, vence: Date.now() + Math.max(60, (d.expires_in ?? 7200) - 300) * 1000 };
+  return token.valor;
+}
+
+/** Ultima ubicacion de esas placas (vacio = toda la flota); con un 401 pide token nuevo y reintenta una vez. */
+async function consultarSatrack(placas: string[], reintento = true): Promise<LecturaGps[]> {
+  const r = await fetch(URL_UBICACION, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${await pedirToken()}` },
+    body: JSON.stringify({ query: consultaUltima(placas) }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (r.status === 401 && reintento) {
+    await r.body?.cancel().catch(() => undefined);
+    token = null;
+    return consultarSatrack(placas, false);
+  }
+  if (!r.ok) {
+    await r.body?.cancel().catch(() => undefined);
+    throw new ErrorSatrack(
+      r.status === 400 ? "Satrack dice que esa placa no pertenece a la cuenta (HTTP 400)." : `Satrack no respondio la ubicacion (HTTP ${r.status}).`,
+    );
+  }
+  const d = (await r.json()) as { data?: { last?: Array<Record<string, unknown>> }; errors?: unknown[] };
+  if (!d.data?.last) throw new ErrorSatrack(d.errors?.length ? "Satrack respondio con errores a la consulta." : "Satrack no devolvio ubicaciones.");
+  return d.data.last.map(leerUnidad).filter((x): x is LecturaGps => !!x);
+}
+
+// ---------------------------------------------------------------- Simulacion
+
+/** Ciudades de la operacion, para repartir los carros simulados. */
+const CIUDADES: Array<[string, string, number, number]> = [
+  ["Itagui", "Antioquia", 6.172, -75.611],
+  ["Yumbo", "Valle del Cauca", 3.585, -76.495],
+  ["Bogota", "Cundinamarca", 4.65, -74.1],
+  ["Buga", "Valle del Cauca", 3.9, -76.3],
+  ["La Tebaida", "Quindio", 4.452, -75.787],
+  ["Ibague", "Tolima", 4.438, -75.232],
+  ["Mosquera", "Cundinamarca", 4.706, -74.23],
+];
+
+/** Posiciones simuladas de los vehiculos registrados (se mueven un poco en cada lectura). */
+async function simular(placas: string[]): Promise<LecturaGps[]> {
+  const [filas] = await pool.query<RowDataPacket[]>("SELECT placa FROM vehiculos WHERE eliminado = 0 ORDER BY id");
+  const ahora = Date.now();
+  const lista = filas.map((f) => placaClave(f.placa)).filter((p) => !placas.length || placas.includes(p));
+  return lista.map((placa, i) => {
+    const [ciudad, departamento, lat, lon] = CIUDADES[i % CIUDADES.length];
+    const fase = ahora / 600_000 + i;
+    const enMovimiento = i % 3 === 0;
+    const sinReporte = i % 7 === 6;
+    return {
+      placa,
+      latitud: lat + (enMovimiento ? Math.sin(fase) * 0.2 : 0.01 * (i % 5)),
+      longitud: lon + (enMovimiento ? Math.cos(fase) * 0.2 : 0.01 * (i % 4)),
+      direccion: enMovimiento ? "Via simulada Km 12" : "Calle simulada # 10-20",
+      ciudad,
+      departamento,
+      sentido: enMovimiento ? "Sur-Occidente" : null,
+      fechaEvento: fechaSql(sinReporte ? ahora - 5 * 3_600_000 : ahora - (i % 4) * 60_000),
+      codigoEvento: "21",
+      evento: enMovimiento ? "Tiempo vehiculo encendido (simulado)" : "Tiempo vehiculo apagado (simulado)",
+      velocidad: enMovimiento ? 55 + (i % 20) : 0,
+      odometroKm: 150_000 + i * 10_000 + (Math.round(ahora / 60_000) % 1000),
+      encendido: enMovimiento || i % 3 === 1,
+      estadoVehiculo: enMovimiento ? "Movimiento" : "Apagado",
+      estadoUnidad: "Report",
+      minutosMismoSitio: enMovimiento ? 0 : 30 + i * 7,
+    };
+  });
+}
+
+// ---------------------------------------------------------------- Guardar
+
+/** Guarda las lecturas: la ultima de cada placa y los eventos nuevos en el historial. */
+async function guardar(lecturas: LecturaGps[]): Promise<void> {
+  if (!lecturas.length) return;
+  const [vehiculos] = await pool.query<RowDataPacket[]>("SELECT id, placa FROM vehiculos WHERE eliminado = 0");
+  const idDe = new Map(vehiculos.map((v) => [placaClave(v.placa), Number(v.id)]));
+  const leidoEn = fechaSql(Date.now());
+  const filas = lecturas.map((l) => [
+    l.placa,
+    idDe.get(l.placa) ?? null,
+    l.latitud,
+    l.longitud,
+    l.direccion,
+    l.ciudad,
+    l.departamento,
+    l.sentido,
+    l.fechaEvento,
+    l.codigoEvento,
+    l.evento,
+    l.velocidad,
+    l.odometroKm,
+    l.encendido === null ? null : l.encendido ? 1 : 0,
+    l.estadoVehiculo,
+    l.estadoUnidad,
+    l.minutosMismoSitio,
+    leidoEn,
+  ]);
+  await pool.query(
+    `INSERT INTO gps_ultima (placa, vehiculoId, latitud, longitud, direccion, ciudad, departamento, sentido, fechaEvento, codigoEvento, evento,
+       velocidad, odometroKm, encendido, estadoVehiculo, estadoUnidad, minutosMismoSitio, leidoEn) VALUES ?
+     ON DUPLICATE KEY UPDATE vehiculoId = VALUES(vehiculoId), latitud = VALUES(latitud), longitud = VALUES(longitud), direccion = VALUES(direccion),
+       ciudad = VALUES(ciudad), departamento = VALUES(departamento), sentido = VALUES(sentido), fechaEvento = VALUES(fechaEvento),
+       codigoEvento = VALUES(codigoEvento), evento = VALUES(evento), velocidad = VALUES(velocidad), odometroKm = VALUES(odometroKm),
+       encendido = VALUES(encendido), estadoVehiculo = VALUES(estadoVehiculo), estadoUnidad = VALUES(estadoUnidad),
+       minutosMismoSitio = VALUES(minutosMismoSitio), leidoEn = VALUES(leidoEn)`,
+    [filas],
+  );
+  // Historial: solo los eventos que no se tenian (misma placa y fecha = el mismo evento).
+  await pool.query(
+    `INSERT IGNORE INTO gps_posiciones (placa, vehiculoId, latitud, longitud, ciudad, departamento, fechaEvento, codigoEvento, evento, velocidad, odometroKm, encendido)
+     VALUES ?`,
+    [filas.map((f) => [f[0], f[1], f[2], f[3], f[5], f[6], f[8], f[9], f[10], f[11], f[12], f[13]])],
+  );
+}
+
+/** Suma una consulta (automatica o manual, y si fallo) al contador del dia en Colombia. */
+async function contar(tipo: "AUTO" | "MANUAL", fallida: boolean): Promise<void> {
+  await pool.query(
+    `INSERT INTO gps_consultas (dia, tipo, consultas, fallidas) VALUES (?, ?, 1, ?)
+     ON DUPLICATE KEY UPDATE consultas = consultas + 1, fallidas = fallidas + VALUES(fallidas)`,
+    [hoyColombia(), tipo, fallida ? 1 : 0],
+  );
+}
+
+/** Ultima lectura (buena o mala) de Satrack, para el aviso de la pantalla. */
+const estado: { ultimaLectura: string | null; ultimoError: string | null; errorDesde: string | null } = {
+  ultimaLectura: null,
+  ultimoError: null,
+  errorDesde: null,
+};
+
+/** Lee de Satrack (o simula), guarda y cuenta la consulta. Devuelve las lecturas. */
+async function leer(placas: string[], tipo: "AUTO" | "MANUAL"): Promise<LecturaGps[]> {
+  const c = leerConfig();
+  try {
+    const lecturas = c.simular ? await simular(placas) : await consultarSatrack(placas);
+    await guardar(lecturas);
+    await contar(tipo, false);
+    estado.ultimaLectura = new Date().toISOString();
+    estado.ultimoError = null;
+    estado.errorDesde = null;
+    return lecturas;
+  } catch (err) {
+    await contar(tipo, true).catch(() => undefined);
+    // Sin internet (fetch failed), tiempo agotado o un error propio: nunca el cuerpo de Satrack.
+    const msg =
+      err instanceof ErrorSatrack
+        ? err.message
+        : /timeout|abort/i.test(String((err as Error)?.name) + String((err as Error)?.message))
+          ? "Satrack no respondio a tiempo."
+          : "No hay conexion con Satrack.";
+    estado.ultimoError = msg;
+    estado.errorDesde ??= new Date().toISOString();
+    throw new ErrorSatrack(msg);
+  }
+}
+
+// ---------------------------------------------------------------- Consultas para la pantalla
+
+/** Un carro en el mapa. */
+export interface UnidadGps {
+  placa: string;
+  vehiculoId: number | null;
+  /** LOPEZ, MYC o TERCERO (null si la placa no esta en la flota). */
+  flota: string | null;
+  tercero: boolean;
+  latitud: number;
+  longitud: number;
+  direccion: string | null;
+  ciudad: string | null;
+  departamento: string | null;
+  sentido: string | null;
+  /** ISO en UTC. */
+  fechaEvento: string;
+  evento: string | null;
+  velocidad: number | null;
+  odometroKm: number | null;
+  encendido: boolean | null;
+  minutosMismoSitio: number | null;
+  estado: EstadoGps;
+  /** ISO en UTC: cuando SOFI la pidio a Satrack. */
+  leidoEn: string;
+  /** El viaje en curso del carro, si tiene. */
+  viaje: { id: number; manifiesto: string | null; ruta: string | null; cliente: string | null; conductor: string | null } | null;
+}
+
+/** Estado de la conexion con Satrack para la pantalla. */
+export interface EstadoConexionGps {
+  simulado: boolean;
+  minutos: number;
+  ultimaLectura: string | null;
+  ultimoError: string | null;
+  errorDesde: string | null;
+  consultasHoy: { automaticas: number; manuales: number; fallidas: number };
+}
+
+/** Fecha de la base en ISO UTC ("...Z"), o vacio. */
+const iso = (f: unknown) => (f ? `${fechaDeBase(f).replace(" ", "T")}Z` : "");
+
+/**
+ * Viaje en curso de cada vehiculo: manifiesto confirmado entre
+ * VENTANA_VIAJE_HORAS antes de la cita de cargue y despues de la de
+ * descargue (el mas reciente si hay varios).
+ */
+async function viajesEnCurso(vehiculoIds: number[]): Promise<Map<number, UnidadGps["viaje"]>> {
+  const r = new Map<number, UnidadGps["viaje"]>();
+  if (!vehiculoIds.length) return r;
+  const [filas] = await pool.query<RowDataPacket[]>(
+    `SELECT v.id, v.vehiculoId, v.consecutivoManifiesto, v.numeroManifiestoRndc,
+            rem.ciudad AS origen, des.ciudad AS destino, con.nombre AS cliente, c.nombre AS conductor
+       FROM viajes v
+       JOIN plantillas_viaje p ON p.id = v.plantillaId
+       LEFT JOIN terceros rem ON rem.id = p.remitenteId
+       LEFT JOIN terceros des ON des.id = p.destinatarioId
+       LEFT JOIN terceros con ON con.id = p.contratanteId
+       LEFT JOIN conductores c ON c.id = v.conductorId
+      WHERE v.vehiculoId IN (?) AND v.estado = 'CONFIRMADO'
+        AND v.fechaHoraCargue <= UTC_TIMESTAMP() + INTERVAL ? HOUR
+        AND COALESCE(v.fechaHoraDescargue, v.fechaHoraCargue) >= UTC_TIMESTAMP() - INTERVAL ? HOUR
+      ORDER BY v.fechaHoraCargue`,
+    [vehiculoIds, VENTANA_VIAJE_HORAS, VENTANA_VIAJE_HORAS],
+  );
+  for (const f of filas)
+    r.set(Number(f.vehiculoId), {
+      id: Number(f.id),
+      manifiesto: f.consecutivoManifiesto ?? f.numeroManifiestoRndc ?? null,
+      ruta: f.origen || f.destino ? `${f.origen ?? "?"} - ${f.destino ?? "?"}` : null,
+      cliente: f.cliente ?? null,
+      conductor: f.conductor ?? null,
+    });
+  return r;
+}
+
+/**
+ * Los carros con su ultima posicion: los propios siempre; los terceros solo
+ * con un viaje en curso. Las unidades que no casan con ningun vehiculo (como
+ * la de video) no salen.
+ */
+async function unidades(vehiculoId?: number): Promise<UnidadGps[]> {
+  const [filas] = await pool.query<RowDataPacket[]>(
+    `SELECT g.*, ve.flota FROM gps_ultima g JOIN vehiculos ve ON ve.id = g.vehiculoId AND ve.eliminado = 0
+      ${vehiculoId ? "WHERE g.vehiculoId = ?" : ""} ORDER BY g.placa`,
+    vehiculoId ? [vehiculoId] : [],
+  );
+  const viajes = await viajesEnCurso(filas.map((f) => Number(f.vehiculoId)));
+  const ahora = new Date();
+  return filas.flatMap((f): UnidadGps[] => {
+    const tercero = String(f.flota ?? "").toUpperCase() === "TERCERO";
+    const viaje = viajes.get(Number(f.vehiculoId)) ?? null;
+    if (tercero && !viaje) return [];
+    const l = {
+      fechaEvento: fechaDeBase(f.fechaEvento),
+      velocidad: num(f.velocidad),
+      encendido: f.encendido === null ? null : !!f.encendido,
+      estadoUnidad: f.estadoUnidad ?? null,
+    };
+    return [
+      {
+        placa: f.placa,
+        vehiculoId: Number(f.vehiculoId),
+        flota: f.flota ?? null,
+        tercero,
+        latitud: Number(f.latitud),
+        longitud: Number(f.longitud),
+        direccion: f.direccion ?? null,
+        ciudad: f.ciudad ?? null,
+        departamento: f.departamento ?? null,
+        sentido: f.sentido ?? null,
+        fechaEvento: iso(f.fechaEvento),
+        evento: f.evento ?? null,
+        velocidad: l.velocidad,
+        odometroKm: num(f.odometroKm),
+        encendido: l.encendido,
+        minutosMismoSitio: num(f.minutosMismoSitio),
+        estado: estadoGps(l, ahora),
+        leidoEn: iso(f.leidoEn),
+        viaje,
+      },
+    ];
+  });
+}
+
+/** Si se simula, la ultima lectura o error y las consultas de hoy. */
+async function estadoConexion(): Promise<EstadoConexionGps> {
+  const c = leerConfig();
+  const [filas] = await pool.query<RowDataPacket[]>("SELECT tipo, consultas, fallidas FROM gps_consultas WHERE dia = ?", [hoyColombia()]);
+  const de = (t: string) => filas.find((f) => f.tipo === t);
+  // La ultima lectura buena sale de la base (sobrevive a un reinicio del servidor).
+  const [[ultima]] = await pool.query<RowDataPacket[]>("SELECT MAX(leidoEn) AS leidoEn FROM gps_ultima");
+  return {
+    simulado: c.simular,
+    minutos: c.minutos,
+    ...estado,
+    ultimaLectura: ultima?.leidoEn ? iso(ultima.leidoEn) : estado.ultimaLectura,
+    consultasHoy: {
+      automaticas: Number(de("AUTO")?.consultas ?? 0),
+      manuales: Number(de("MANUAL")?.consultas ?? 0),
+      fallidas: filas.reduce((s, f) => s + Number(f.fallidas), 0),
+    },
+  };
+}
+
+/** "Actualizar ahora" en curso o reciente, por placa. */
+const manuales = new Map<string, { cuando: number; promesa: Promise<void> }>();
+
+/** Cada cuanto reporta el carro: la mediana de minutos entre sus eventos de las ultimas 24 horas. */
+async function frecuencia(placa: string): Promise<number | null> {
+  const [filas] = await pool.query<RowDataPacket[]>(
+    `SELECT TIMESTAMPDIFF(SECOND, LAG(fechaEvento) OVER (ORDER BY fechaEvento), fechaEvento) AS s
+       FROM gps_posiciones WHERE placa = ? AND fechaEvento >= UTC_TIMESTAMP() - INTERVAL 1 DAY`,
+    [placa],
+  );
+  const s = filas
+    .map((f) => Number(f.s))
+    .filter((x) => x > 0)
+    .sort((a, b) => a - b);
+  return s.length >= 3 ? Math.round(s[Math.floor(s.length / 2)] / 60) : null;
+}
+
+/** El GPS para las rutas (/api/gps) y el temporizador. */
+export const gps = {
+  /** La flota en el mapa y el estado de la conexion. */
+  async flota(): Promise<{ conexion: EstadoConexionGps; unidades: UnidadGps[] }> {
+    return { conexion: await estadoConexion(), unidades: await unidades() };
+  },
+
+  /** Un vehiculo (null si no tiene GPS de Satrack o es un tercero sin viaje en curso). */
+  async vehiculo(vehiculoId: number): Promise<{ conexion: EstadoConexionGps; unidad: UnidadGps | null; reportaCadaMin: number | null }> {
+    const [u] = await unidades(vehiculoId);
+    return { conexion: await estadoConexion(), unidad: u ?? null, reportaCadaMin: u ? await frecuencia(u.placa) : null };
+  },
+
+  /**
+   * "Actualizar ahora" de un vehiculo: consulta solo su placa, maximo una vez
+   * cada ESPERA_MANUAL_MS; si ya hay una consulta reciente o en curso, se
+   * espera esa. Los errores de Satrack se devuelven como aviso (la ultima
+   * posicion guardada sigue sirviendo).
+   */
+  async actualizar(vehiculoId: number): Promise<{ aviso: string | null }> {
+    const [[v]] = await pool.query<RowDataPacket[]>("SELECT placa FROM vehiculos WHERE id = ? AND eliminado = 0", [vehiculoId]);
+    if (!v) return { aviso: "El vehiculo no existe." };
+    const placa = placaClave(v.placa);
+    const previa = manuales.get(placa);
+    let promesa = previa && Date.now() - previa.cuando < ESPERA_MANUAL_MS ? previa.promesa : null;
+    if (!promesa) {
+      promesa = leer([placa], "MANUAL").then(() => undefined);
+      manuales.set(placa, { cuando: Date.now(), promesa });
+    }
+    try {
+      await promesa;
+      return { aviso: null };
+    } catch (err) {
+      return { aviso: (err as Error).message };
+    }
+  },
+
+  /** Una lectura automatica de toda la flota (la llama el temporizador). */
+  async leerFlota(): Promise<number> {
+    return (await leer([], "AUTO")).length;
+  },
+
+  /** Borra el historial viejo y los contadores de mas de un ano. */
+  async limpiar(): Promise<number> {
+    const [r] = await pool.query<ResultSetHeader>("DELETE FROM gps_posiciones WHERE fechaEvento < UTC_TIMESTAMP() - INTERVAL ? DAY", [DIAS_HISTORIAL]);
+    await pool.query("DELETE FROM gps_consultas WHERE dia < ? - INTERVAL 1 YEAR", [hoyColombia()]);
+    return r.affectedRows;
+  },
+};
+
+/**
+ * Arranca la lectura automatica: la primera al minuto de arrancar y luego
+ * cada SATRACK_MINUTOS; la limpieza del historial, una vez al dia. Un error
+ * (sin internet, Satrack caido) solo se anota: la siguiente vuelta reintenta.
+ */
+export function iniciarLecturaGps(): void {
+  const c = leerConfig();
+  let ultimoAviso = "";
+  const correr = () =>
+    gps
+      .leerFlota()
+      .then(() => {
+        if (ultimoAviso) console.log("GPS Satrack: conexion recuperada.");
+        ultimoAviso = "";
+      })
+      .catch((err) => {
+        // Se avisa una vez por cada error distinto, no en cada vuelta.
+        const msg = (err as Error).message;
+        if (msg !== ultimoAviso) console.warn("GPS Satrack:", msg);
+        ultimoAviso = msg;
+      });
+  setTimeout(correr, 60_000);
+  setInterval(correr, c.minutos * 60_000);
+  const limpiar = () => gps.limpiar().catch((err) => console.warn("GPS: no se pudo limpiar el historial:", (err as Error).message));
+  setTimeout(limpiar, 5 * 60_000);
+  setInterval(limpiar, 24 * 3_600_000);
+  console.log(`GPS Satrack: ${c.simular ? "SIMULADO (sin credenciales o SATRACK_SIMULAR=true)" : "real"}, cada ${c.minutos} minutos.`);
+}

@@ -32,6 +32,8 @@ import { seguimientoRouter } from "./routes/seguimiento";
 import { preoperacionalRouter } from "./routes/preoperacional";
 import { exigirSesion } from "./auth";
 import { iniciarSincronizacionAutomatica } from "./rndc/sincronizacion";
+import { iniciarLecturaGps } from "./gps";
+import { gpsRouter } from "./routes/gps";
 import { cuadro, MANTENIMIENTO_CADA_MS } from "./cuadro";
 
 /**
@@ -95,6 +97,7 @@ async function main() {
   app.use("/api/utilidades", exigirSesion, exigirArea("LIQUIDACION"), utilidadesRouter);
   app.use("/api/control", exigirSesion, exigirArea("CONTROL"), controlRouter);
   app.use("/api/inicio", exigirSesion, inicioRouter);
+  app.use("/api/gps", exigirSesion, exigirArea("RNDC"), gpsRouter);
 
   /**
    * Frontend compilado (despliegue).
@@ -152,6 +155,9 @@ async function main() {
 
   // Trae del RNDC lo hecho en el portal y los cambios de estado (cada 10 min).
   iniciarSincronizacionAutomatica();
+
+  // Ubicacion de la flota en Satrack (cada SATRACK_MINUTOS; ver src/gps.ts).
+  iniciarLecturaGps();
 
   // Mantenimiento del cuadro aparte de las lecturas (manifiestos nuevos,
   // reconocidos, vueltas de anticipos y fletes de la matriz): al arrancar,
