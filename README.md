@@ -569,7 +569,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1506 funciones, componentes, métodos y rutas en 95 archivos._
+_1510 funciones, componentes, métodos y rutas en 95 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -600,7 +600,7 @@ _1506 funciones, componentes, métodos y rutas en 95 archivos._
 - [`src/fechas.ts`](#srcfechasts) (1)
 - [`src/flota.ts`](#srcflotats) (1)
 - [`src/gastos.ts`](#srcgastosts) (52)
-- [`src/gps.ts`](#srcgpsts) (32)
+- [`src/gps.ts`](#srcgpsts) (35)
 - [`src/importaciones.ts`](#srcimportacionests) (14)
 - [`src/importarPagos.ts`](#srcimportarpagosts) (14)
 - [`src/index.ts`](#srcindexts) (1)
@@ -643,7 +643,7 @@ _1506 funciones, componentes, métodos y rutas en 95 archivos._
 - [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (17)
 - [`src/routes/despacho.ts`](#srcroutesdespachots) (51)
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (46)
-- [`src/routes/gps.ts`](#srcroutesgpsts) (3)
+- [`src/routes/gps.ts`](#srcroutesgpsts) (4)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
@@ -3078,6 +3078,14 @@ _1506 funciones, componentes, métodos y rutas en 95 archivos._
   viaje en curso y esta en su remitente o su destinatario, gana ese (y se
   marca cargue o descargue).
 
+- **`estaQuieto(p)`** · _función_
+  Si la lectura es de un carro quieto.
+
+- **`paradasDe(puntos, minimoMin, sitios, viaje)`** · _función_
+  Las paradas de un trayecto (puntos en orden de fecha): lecturas quietas
+  seguidas a menos de RADIO_PARADA_M de la primera, de al menos minimoMin
+  minutos. La que no tiene lectura en movimiento despues sigue en curso.
+
 - **`consultaUltima(placas)`** · _función_
   Consulta GraphQL de la ultima ubicacion (placas vacio = toda la flota).
 
@@ -3139,6 +3147,12 @@ _1506 funciones, componentes, métodos y rutas en 95 archivos._
     cada ESPERA_MANUAL_MS; si ya hay una consulta reciente o en curso, se
     espera esa. Los errores de Satrack se devuelven como aviso (la ultima
     posicion guardada sigue sirviendo).
+
+  - **`gps.trayecto(vehiculoId, desde, hasta, minimoMin)`** · _método_
+    El trayecto de un vehiculo entre dos fechas (del historial que guarda
+    SOFI; no consulta a Satrack) con sus paradas de al menos minimoMin
+    minutos. null si el vehiculo no se puede ver (sin GPS, o tercero sin
+    viaje en curso).
 
   - **`gps.leerFlota()`** · _método_
     Una lectura automatica de toda la flota (la llama el temporizador).
@@ -6974,6 +6988,11 @@ _1506 funciones, componentes, métodos y rutas en 95 archivos._
 
 - **`GET /vehiculos/:id`** · _ruta HTTP_
   GET /api/gps/vehiculos/:id: la ultima posicion de un vehiculo y cada cuanto reporta.
+
+- **`GET /vehiculos/:id/trayecto`** · _ruta HTTP_
+  GET /api/gps/vehiculos/:id/trayecto?desde=ISO&hasta=ISO&minimo=10: el
+  recorrido y las paradas (del historial de SOFI, no consulta a Satrack).
+  Por defecto las ultimas 24 horas; maximo HORAS_MAX_TRAYECTO.
 
 - **`POST /vehiculos/:id/actualizar`** · _ruta HTTP_
   POST /api/gps/vehiculos/:id/actualizar: "Actualizar ahora" (una consulta a

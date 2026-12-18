@@ -2248,14 +2248,6 @@ export async function initSchema(): Promise<void> {
       INDEX idx_gps_ultima_vehiculo (vehiculoId)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
-  // Columnas que llegaron despues de crear gps_ultima (la tabla se crea despues de la lista general de columnas).
-  for (const [columna, definicion] of [["puntoSatrack", "VARCHAR(150)"]]) {
-    const [hay] = await pool.query<RowDataPacket[]>(
-      "SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'gps_ultima' AND COLUMN_NAME = ?",
-      [columna],
-    );
-    if (!hay.length) await pool.query(`ALTER TABLE gps_ultima ADD COLUMN \`${columna}\` ${definicion}`);
-  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS gps_posiciones (
       id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -2271,11 +2263,25 @@ export async function initSchema(): Promise<void> {
       velocidad INT,
       odometroKm DECIMAL(12,2),
       encendido TINYINT(1),
+      direccion VARCHAR(200),
+      minutosMismoSitio DECIMAL(10,1),
       UNIQUE KEY uk_gps_evento (placa, fechaEvento),
       INDEX idx_gps_vehiculo_fecha (vehiculoId, fechaEvento),
       INDEX idx_gps_fecha (fechaEvento)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  // Columnas de las tablas del GPS que llegaron despues de crearlas (se crean despues de la lista general de columnas).
+  for (const [tabla, columna, definicion] of [
+    ["gps_ultima", "puntoSatrack", "VARCHAR(150)"],
+    ["gps_posiciones", "direccion", "VARCHAR(200)"],
+    ["gps_posiciones", "minutosMismoSitio", "DECIMAL(10,1)"],
+  ]) {
+    const [hay] = await pool.query<RowDataPacket[]>(
+      "SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?",
+      [tabla, columna],
+    );
+    if (!hay.length) await pool.query(`ALTER TABLE \`${tabla}\` ADD COLUMN \`${columna}\` ${definicion}`);
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS gps_consultas (
       dia DATE NOT NULL,

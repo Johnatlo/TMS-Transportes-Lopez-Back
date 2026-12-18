@@ -225,6 +225,111 @@ export function sitioCercano(
   return mejor ? { nombre: mejor.s.nombre, metros: Math.round(mejor.m), papel: mejor.papel } : null;
 }
 
+// ---------------------------------------------------------------- Trayecto
+
+/** Metros dentro de los que varias lecturas quietas cuentan como la misma parada. */
+export const RADIO_PARADA_M = 300;
+/** Mas de esto entre dos lecturas seguidas es un salto del odometro, no recorrido. */
+const KM_MAX_ENTRE_LECTURAS = 300;
+/** Rango maximo (horas) que se puede pedir de trayecto. */
+export const HORAS_MAX_TRAYECTO = 24 * 7;
+
+/** Una posicion del historial, para el trayecto. */
+export interface PuntoGps {
+  latitud: number;
+  longitud: number;
+  fecha: string;
+  velocidad: number | null;
+  encendido: boolean | null;
+  minutosMismoSitio: number | null;
+  odometroKm: number | null;
+  ciudad: string | null;
+  direccion: string | null;
+}
+
+/**
+ * Una parada del trayecto. Satrack reporta cada 5 minutos o mas (y menos con
+ * el motor apagado), asi que el arranque se da como una ventana: entre la
+ * ultima lectura quieta y la primera en movimiento.
+ */
+export interface ParadaGps {
+  latitud: number;
+  longitud: number;
+  ciudad: string | null;
+  direccion: string | null;
+  /** Desde cuando estaba ahi (con los minutos en el mismo sitio de Satrack si los hay; si no, la primera lectura quieta). */
+  llegada: string;
+  /** Si la llegada sale de los minutos en el mismo sitio de Satrack (precisa) o de la primera lectura quieta. */
+  llegadaPrecisa: boolean;
+  /** Ultima lectura quieta: arranco despues de esta hora. */
+  arranqueDesde: string;
+  /** Primera lectura en movimiento: arranco antes de esta hora (null si sigue ahi). */
+  arranqueHasta: string | null;
+  /** Minutos detenido (de la llegada a la ultima lectura quieta). */
+  minutos: number;
+  /** Si apago el motor en algun momento de la parada. */
+  apagado: boolean;
+  /** Uno de nuestros sitios a menos de METROS_CERCA. */
+  cerca: UnidadGps["cerca"];
+}
+
+/** Si la lectura es de un carro quieto. */
+const estaQuieto = (p: PuntoGps) => (p.velocidad ?? 0) <= VELOCIDAD_MOVIMIENTO;
+
+/**
+ * Las paradas de un trayecto (puntos en orden de fecha): lecturas quietas
+ * seguidas a menos de RADIO_PARADA_M de la primera, de al menos minimoMin
+ * minutos. La que no tiene lectura en movimiento despues sigue en curso.
+ */
+export function paradasDe(puntos: PuntoGps[], minimoMin: number, sitios: SitioGps[] = [], viaje: Parameters<typeof sitioCercano>[2] = null): ParadaGps[] {
+  const r: ParadaGps[] = [];
+  let i = 0;
+  while (i < puntos.length) {
+    if (!estaQuieto(puntos[i])) {
+      i++;
+      continue;
+    }
+    const primero = puntos[i];
+    let j = i;
+    while (
+      j + 1 < puntos.length &&
+      estaQuieto(puntos[j + 1]) &&
+      metrosEntre([primero.latitud, primero.longitud], [puntos[j + 1].latitud, puntos[j + 1].longitud]) <= RADIO_PARADA_M
+    )
+      j++;
+    const ultimo = puntos[j];
+    const antes = i > 0 ? puntos[i - 1] : null;
+    const despues = j + 1 < puntos.length ? puntos[j + 1] : null;
+    // Llegada: lo que diga Satrack del tiempo en el mismo sitio, sin pasar de la lectura anterior en movimiento.
+    let llegada = Date.parse(primero.fecha);
+    let precisa = false;
+    if (primero.minutosMismoSitio !== null && primero.minutosMismoSitio > 0) {
+      llegada -= primero.minutosMismoSitio * 60_000;
+      precisa = true;
+      if (antes && llegada < Date.parse(antes.fecha)) llegada = Date.parse(antes.fecha);
+    }
+    const minutos = Math.round((Date.parse(ultimo.fecha) - llegada) / 60_000);
+    if (minutos >= minimoMin) {
+      const tramo = puntos.slice(i, j + 1);
+      r.push({
+        latitud: primero.latitud,
+        longitud: primero.longitud,
+        ciudad: tramo.find((p) => p.ciudad)?.ciudad ?? null,
+        direccion: tramo.find((p) => p.direccion)?.direccion ?? null,
+        llegada: new Date(llegada).toISOString(),
+        llegadaPrecisa: precisa,
+        arranqueDesde: ultimo.fecha,
+        arranqueHasta: despues?.fecha ?? null,
+        minutos,
+        apagado: tramo.some((p) => p.encendido === false),
+        cerca: sitioCercano([primero.latitud, primero.longitud], sitios, viaje),
+      });
+    }
+    i = j + 1;
+  }
+  return r;
+}
+
 /** Consulta GraphQL de la ultima ubicacion (placas vacio = toda la flota). */
 export function consultaUltima(placas: string[]): string {
   return `{last(serviceCodes:${JSON.stringify(placas)}){${CAMPOS}}}`;
@@ -368,9 +473,9 @@ async function guardar(lecturas: LecturaGps[]): Promise<void> {
   );
   // Historial: solo los eventos que no se tenian (misma placa y fecha = el mismo evento).
   await pool.query(
-    `INSERT IGNORE INTO gps_posiciones (placa, vehiculoId, latitud, longitud, ciudad, departamento, fechaEvento, codigoEvento, evento, velocidad, odometroKm, encendido)
-     VALUES ?`,
-    [filas.map((f) => [f[0], f[1], f[2], f[3], f[5], f[6], f[8], f[9], f[10], f[11], f[12], f[13]])],
+    `INSERT IGNORE INTO gps_posiciones (placa, vehiculoId, latitud, longitud, ciudad, departamento, fechaEvento, codigoEvento, evento, velocidad, odometroKm,
+       encendido, direccion, minutosMismoSitio) VALUES ?`,
+    [filas.map((f) => [f[0], f[1], f[2], f[3], f[5], f[6], f[8], f[9], f[10], f[11], f[12], f[13], f[4], f[16]])],
   );
 }
 
@@ -465,7 +570,7 @@ export interface EstadoConexionGps {
 const iso = (f: unknown) => (f ? `${fechaDeBase(f).replace(" ", "T")}Z` : "");
 
 /** El viaje en curso con su remitente y destinatario (para saber si el carro esta en su cargue o descargue). */
-type ViajeEnCurso = NonNullable<UnidadGps["viaje"]> & { remitenteId: number | null; destinatarioId: number | null };
+type ViajeEnCurso = NonNullable<UnidadGps["viaje"]> & { remitenteId: number | null; destinatarioId: number | null; cargue: Date | null };
 
 /**
  * Viaje en curso de cada vehiculo: manifiesto confirmado entre
@@ -476,7 +581,7 @@ async function viajesEnCurso(vehiculoIds: number[]): Promise<Map<number, ViajeEn
   const r = new Map<number, ViajeEnCurso>();
   if (!vehiculoIds.length) return r;
   const [filas] = await pool.query<RowDataPacket[]>(
-    `SELECT v.id, v.vehiculoId, v.consecutivoManifiesto, v.numeroManifiestoRndc, p.remitenteId, p.destinatarioId,
+    `SELECT v.id, v.vehiculoId, v.consecutivoManifiesto, v.numeroManifiestoRndc, p.remitenteId, p.destinatarioId, v.fechaHoraCargue,
             rem.ciudad AS origen, des.ciudad AS destino, con.nombre AS cliente, c.nombre AS conductor
        FROM viajes v
        JOIN plantillas_viaje p ON p.id = v.plantillaId
@@ -499,6 +604,7 @@ async function viajesEnCurso(vehiculoIds: number[]): Promise<Map<number, ViajeEn
       conductor: f.conductor ?? null,
       remitenteId: f.remitenteId ?? null,
       destinatarioId: f.destinatarioId ?? null,
+      cargue: f.fechaHoraCargue ? new Date(`${fechaDeBase(f.fechaHoraCargue).replace(" ", "T")}Z`) : null,
     });
   return r;
 }
@@ -644,6 +750,60 @@ export const gps = {
     } catch (err) {
       return { aviso: (err as Error).message };
     }
+  },
+
+  /**
+   * El trayecto de un vehiculo entre dos fechas (del historial que guarda
+   * SOFI; no consulta a Satrack) con sus paradas de al menos minimoMin
+   * minutos. null si el vehiculo no se puede ver (sin GPS, o tercero sin
+   * viaje en curso).
+   */
+  async trayecto(
+    vehiculoId: number,
+    desde: Date,
+    hasta: Date,
+    minimoMin: number,
+  ): Promise<{ placa: string; desde: string; hasta: string; puntos: PuntoGps[]; paradas: ParadaGps[]; km: number | null } | null> {
+    const [u] = await unidades(vehiculoId);
+    if (!u) return null;
+    const [viaje] = [...(await viajesEnCurso([vehiculoId])).values()];
+    // De un tercero solo se ve el recorrido de su viaje con nosotros.
+    if (u.tercero && viaje?.cargue) {
+      const inicio = new Date(viaje.cargue.getTime() - VENTANA_VIAJE_HORAS * 3_600_000);
+      if (desde < inicio) desde = inicio;
+      if (desde >= hasta) return { placa: u.placa, desde: desde.toISOString(), hasta: hasta.toISOString(), puntos: [], paradas: [], km: null };
+    }
+    const [filas] = await pool.query<RowDataPacket[]>(
+      `SELECT latitud, longitud, fechaEvento, velocidad, encendido, minutosMismoSitio, odometroKm, ciudad, direccion FROM gps_posiciones
+        WHERE placa = ? AND fechaEvento BETWEEN ? AND ? ORDER BY fechaEvento`,
+      [u.placa, fechaSql(desde.getTime()), fechaSql(hasta.getTime())],
+    );
+    const puntos: PuntoGps[] = filas.map((f) => ({
+      latitud: Number(f.latitud),
+      longitud: Number(f.longitud),
+      fecha: iso(f.fechaEvento),
+      velocidad: num(f.velocidad),
+      encendido: f.encendido === null ? null : !!f.encendido,
+      minutosMismoSitio: num(f.minutosMismoSitio),
+      odometroKm: num(f.odometroKm),
+      ciudad: f.ciudad ?? null,
+      direccion: f.direccion ?? null,
+    }));
+    const odometros = puntos.map((p) => p.odometroKm).filter((k): k is number => k !== null && k > 0);
+    // Km recorridos: la suma de los avances del odometro entre lecturas seguidas (sin saltos raros, como un cambio de equipo).
+    let km = 0;
+    for (let i = 1; i < odometros.length; i++) {
+      const paso = odometros[i] - odometros[i - 1];
+      if (paso >= 0 && paso <= KM_MAX_ENTRE_LECTURAS) km += paso;
+    }
+    return {
+      placa: u.placa,
+      desde: desde.toISOString(),
+      hasta: hasta.toISOString(),
+      puntos,
+      paradas: paradasDe(puntos, minimoMin, await sitios(), viaje ?? null),
+      km: odometros.length > 1 ? Math.round(km) : null,
+    };
   },
 
   /** Una lectura automatica de toda la flota (la llama el temporizador). */

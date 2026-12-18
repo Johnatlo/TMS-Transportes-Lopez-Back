@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { consultaUltima, estadoGps, leerUnidad, rumboDe, sitioCercano } from "./gps";
+import { consultaUltima, estadoGps, leerUnidad, paradasDe, rumboDe, sitioCercano, type PuntoGps } from "./gps";
 
 /** Unidad como la devuelve Satrack (formato real del 18/12/2026, valores de ejemplo). */
 const unidad = (extra: Record<string, unknown> = {}) => ({
@@ -98,5 +98,62 @@ describe("sitioCercano", () => {
   it("gana el sitio de su viaje y dice si es cargue o descargue", () => {
     expect(sitioCercano([6.1726, -75.6116], sitios, { remitenteId: 1, destinatarioId: 3 })).toMatchObject({ nombre: "Planta A", papel: "CARGUE" });
     expect(sitioCercano([3.4501, -76.5301], sitios, { remitenteId: 1, destinatarioId: 3 })).toMatchObject({ nombre: "Lejos", papel: "DESCARGUE" });
+  });
+});
+
+describe("paradasDe", () => {
+  // Cajamarca: anda, se apaga 11:56, sigue apagado, arranca entre 13:01 y 13:24.
+  const p = (hora: string, velocidad: number, extra: Partial<PuntoGps> = {}): PuntoGps => ({
+    latitud: 4.44,
+    longitud: -75.43,
+    fecha: `2026-12-18T${hora}:00.000Z`,
+    velocidad,
+    encendido: velocidad > 0,
+    minutosMismoSitio: null,
+    odometroKm: null,
+    ciudad: "Cajamarca",
+    direccion: null,
+    ...extra,
+  });
+  const lejos = { latitud: 4.47, longitud: -75.3 };
+  const puntos = [
+    p("11:45", 26, lejos),
+    p("11:50", 40, lejos),
+    p("11:54", 0),
+    p("11:56", 0),
+    p("12:24", 0),
+    p("13:01", 0),
+    p("13:24", 9, { latitud: 4.441 }),
+    p("13:29", 28, lejos),
+  ];
+
+  it("una parada: llega en la primera lectura quieta y arranca entre la ultima quieta y la primera en movimiento", () => {
+    const [r, ...otras] = paradasDe(puntos, 10);
+    expect(otras).toEqual([]);
+    expect(r).toMatchObject({
+      llegada: "2026-12-18T11:54:00.000Z",
+      llegadaPrecisa: false,
+      arranqueDesde: "2026-12-18T13:01:00.000Z",
+      arranqueHasta: "2026-12-18T13:24:00.000Z",
+      minutos: 67,
+      apagado: true,
+      ciudad: "Cajamarca",
+    });
+  });
+
+  it("con los minutos en el mismo sitio de Satrack la llegada es precisa, sin pasar de la lectura anterior", () => {
+    const [r] = paradasDe([p("11:50", 40, lejos), p("11:58", 0, { minutosMismoSitio: 5 }), p("12:30", 0), p("12:35", 30, lejos)], 10);
+    expect(r).toMatchObject({ llegada: "2026-12-18T11:53:00.000Z", llegadaPrecisa: true, minutos: 37 });
+    const [s] = paradasDe([p("11:50", 40, lejos), p("11:58", 0, { minutosMismoSitio: 60 }), p("12:30", 0)], 10);
+    expect(s.llegada).toBe("2026-12-18T11:50:00.000Z");
+  });
+
+  it("descarta las paradas cortas, separa sitios distintos y deja en curso la ultima", () => {
+    expect(paradasDe([p("10:00", 30, lejos), p("10:05", 0), p("10:10", 30, lejos)], 10)).toEqual([]);
+    const r = paradasDe([p("10:00", 0), p("10:30", 0), p("10:35", 0, lejos), p("11:20", 0, lejos)], 10);
+    expect(r.map((x) => [x.minutos, x.arranqueHasta])).toEqual([
+      [30, "2026-12-18T10:35:00.000Z"],
+      [45, null],
+    ]);
   });
 });
