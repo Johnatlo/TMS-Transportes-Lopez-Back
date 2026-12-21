@@ -569,7 +569,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1510 funciones, componentes, métodos y rutas en 95 archivos._
+_1519 funciones, componentes, métodos y rutas en 95 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -600,7 +600,7 @@ _1510 funciones, componentes, métodos y rutas en 95 archivos._
 - [`src/fechas.ts`](#srcfechasts) (1)
 - [`src/flota.ts`](#srcflotats) (1)
 - [`src/gastos.ts`](#srcgastosts) (52)
-- [`src/gps.ts`](#srcgpsts) (35)
+- [`src/gps.ts`](#srcgpsts) (44)
 - [`src/importaciones.ts`](#srcimportacionests) (14)
 - [`src/importarPagos.ts`](#srcimportarpagosts) (14)
 - [`src/index.ts`](#srcindexts) (1)
@@ -3027,7 +3027,12 @@ _1510 funciones, componentes, métodos y rutas en 95 archivos._
 >   borra lo de mas de GPS_DIAS_HISTORIAL dias.
 > - "Actualizar ahora": consulta una sola placa, maximo una vez cada 30
 >   segundos por placa; si varios la piden a la vez, va una sola consulta.
-> - gps_consultas cuenta las consultas del dia (automaticas y manuales).
+> - El recorrido (trayecto) de los ultimos dias se pide a Satrack con byDate
+>   (todos los eventos, mas o menos cada 2 minutos) solo cuando alguien lo
+>   abre, guardado HISTORIAL_CACHE_MS en memoria. Si Satrack no tiene
+>   historial de esa placa (no todas lo tienen activo) o el rango es de hace
+>   mas de DIAS_SATRACK dias, sale de gps_posiciones (cada 5 minutos).
+> - gps_consultas cuenta las consultas del dia (automaticas, manuales e historial).
 >
 > Las credenciales van solo en el .env del servidor (SATRACK_CLIENT_ID,
 > SATRACK_CLIENT_SECRET, SATRACK_GRANT_TYPE). Sin ellas, o con
@@ -3086,6 +3091,21 @@ _1510 funciones, componentes, métodos y rutas en 95 archivos._
   seguidas a menos de RADIO_PARADA_M de la primera, de al menos minimoMin
   minutos. La que no tiene lectura en movimiento despues sigue en curso.
 
+- **`hayHueco(a, b)`** · _función_
+  Si entre dos lecturas seguidas hay un hueco sin reportes.
+
+- **`tipoDe(p)`** · _función_
+  Tipo de tramo de una lectura: andando, quieto con el motor prendido (o sin dato) o apagado.
+
+- **`kmEntre(a, b)`** · _función_
+  Km del odometro entre dos lecturas; null si falta o es un salto raro.
+
+- **`tramosDe(puntos, sitios, viaje)`** · _función_
+  Los tramos del recorrido (puntos en orden de fecha).
+
+- **`resumenDe(puntos, tramos)`** · _función_
+  Los totales del recorrido a partir de sus tramos.
+
 - **`consultaUltima(placas)`** · _función_
   Consulta GraphQL de la ultima ubicacion (placas vacio = toda la flota).
 
@@ -3097,6 +3117,21 @@ _1510 funciones, componentes, métodos y rutas en 95 archivos._
 
 - **`consultarSatrack(placas, reintento)`** · _función_
   Ultima ubicacion de esas placas (vacio = toda la flota); con un 401 pide token nuevo y reintenta una vez.
+
+- **`fechaSatrack(d)`** · _función_
+  Fecha para byDate: hora de Colombia (UTC-5) en "AAAA/MM/DD HH:MM:SS".
+
+- **`puntoDe(l)`** · _función_
+  Una lectura de Satrack como punto del trayecto.
+
+- **`historialSatrack(placa, desde, hasta)`** · _función_
+  Todos los eventos de una placa entre dos fechas segun Satrack (byDate), en
+  orden. null si no hay (placa sin historial activo, rango de hace mas de
+  DIAS_SATRACK dias, simulacion o error: el trayecto usa entonces lo que
+  guardo SOFI). El mismo pedido en el ultimo minuto no se repite.
+
+- **`pedirHistorial(placa, desde, hasta, reintento)`** · _función_
+  Pide a Satrack el historial (hasta 4 paginas); con un 401 pide token nuevo y reintenta una vez. Nunca registra el cuerpo de un error.
 
 - **`simular(placas)`** · _función_
   Posiciones simuladas de los vehiculos registrados (se mueven un poco en cada lectura).
@@ -3149,8 +3184,9 @@ _1510 funciones, componentes, métodos y rutas en 95 archivos._
     posicion guardada sigue sirviendo).
 
   - **`gps.trayecto(vehiculoId, desde, hasta, minimoMin)`** · _método_
-    El trayecto de un vehiculo entre dos fechas (del historial que guarda
-    SOFI; no consulta a Satrack) con sus paradas de al menos minimoMin
+    El trayecto de un vehiculo entre dos fechas (de Satrack si tiene el
+    historial, si no de lo que guarda SOFI) con sus tramos (en movimiento,
+    detenido, apagado), los totales y las paradas de al menos minimoMin
     minutos. null si el vehiculo no se puede ver (sin GPS, o tercero sin
     viaje en curso).
 

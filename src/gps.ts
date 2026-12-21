@@ -8,7 +8,12 @@
  *   borra lo de mas de GPS_DIAS_HISTORIAL dias.
  * - "Actualizar ahora": consulta una sola placa, maximo una vez cada 30
  *   segundos por placa; si varios la piden a la vez, va una sola consulta.
- * - gps_consultas cuenta las consultas del dia (automaticas y manuales).
+ * - El recorrido (trayecto) de los ultimos dias se pide a Satrack con byDate
+ *   (todos los eventos, mas o menos cada 2 minutos) solo cuando alguien lo
+ *   abre, guardado HISTORIAL_CACHE_MS en memoria. Si Satrack no tiene
+ *   historial de esa placa (no todas lo tienen activo) o el rango es de hace
+ *   mas de DIAS_SATRACK dias, sale de gps_posiciones (cada 5 minutos).
+ * - gps_consultas cuenta las consultas del dia (automaticas, manuales e historial).
  *
  * Las credenciales van solo en el .env del servidor (SATRACK_CLIENT_ID,
  * SATRACK_CLIENT_SECRET, SATRACK_GRANT_TYPE). Sin ellas, o con
@@ -330,6 +335,125 @@ export function paradasDe(puntos: PuntoGps[], minimoMin: number, sitios: SitioGp
   return r;
 }
 
+/** Que hacia el carro en un tramo del recorrido (como lo muestra Satrack). */
+export type TipoTramo = "MOVIMIENTO" | "RALENTI" | "APAGADO";
+
+/**
+ * Un tramo del recorrido: lecturas seguidas del mismo tipo. Va desde su
+ * primera lectura hasta la primera del tramo siguiente (asi los tramos no
+ * dejan huecos); el ultimo, o el que sigue de un rato sin reportes
+ * (HUECO_MS), hasta su ultima lectura.
+ */
+export interface TramoGps {
+  tipo: TipoTramo;
+  desde: string;
+  hasta: string;
+  segundos: number;
+  /** El ultimo del rango: puede seguir asi. */
+  enCurso: boolean;
+  /** Km recorridos (solo en movimiento): odometro, o la distancia entre lecturas si no hay. */
+  km: number | null;
+  /** Velocidad maxima (solo en movimiento). */
+  velMax: number | null;
+  /** Donde empezo (en una detencion, donde estuvo). */
+  latitud: number;
+  longitud: number;
+  ciudad: string | null;
+  direccion: string | null;
+  cerca: UnidadGps["cerca"];
+  /** Posiciones del tramo en los puntos del trayecto (de inicio a fin, incluido), para dibujarlo. */
+  inicio: number;
+  fin: number;
+}
+
+/** Totales del recorrido (la cabecera de Satrack). */
+export interface ResumenRecorrido {
+  /** Primera vez que encendio el motor en el rango (null si ya venia encendido o no encendio). */
+  primerEncendido: string | null;
+  km: number | null;
+  velMax: number | null;
+  segundosMovimiento: number;
+  segundosRalenti: number;
+  segundosApagado: number;
+}
+
+/** Mas de esto sin reportes es un hueco (sin senal): corta el tramo y no cuenta como ningun tipo (apagado reporta cada 30 min). */
+const HUECO_MS = 65 * 60_000;
+
+/** Si entre dos lecturas seguidas hay un hueco sin reportes. */
+const hayHueco = (a: PuntoGps, b: PuntoGps) => Date.parse(b.fecha) - Date.parse(a.fecha) > HUECO_MS;
+
+/** Tipo de tramo de una lectura: andando, quieto con el motor prendido (o sin dato) o apagado. */
+const tipoDe = (p: PuntoGps): TipoTramo => (!estaQuieto(p) ? "MOVIMIENTO" : p.encendido === false ? "APAGADO" : "RALENTI");
+
+/** Km del odometro entre dos lecturas; null si falta o es un salto raro. */
+function kmEntre(a: PuntoGps, b: PuntoGps): number | null {
+  if (!a.odometroKm || !b.odometroKm) return null;
+  const paso = b.odometroKm - a.odometroKm;
+  return paso >= 0 && paso <= KM_MAX_ENTRE_LECTURAS ? paso : null;
+}
+
+/** Los tramos del recorrido (puntos en orden de fecha). */
+export function tramosDe(puntos: PuntoGps[], sitios: SitioGps[] = [], viaje: Parameters<typeof sitioCercano>[2] = null): TramoGps[] {
+  const r: TramoGps[] = [];
+  let i = 0;
+  while (i < puntos.length) {
+    const tipo = tipoDe(puntos[i]);
+    let j = i;
+    while (j + 1 < puntos.length && tipoDe(puntos[j + 1]) === tipo && !hayHueco(puntos[j], puntos[j + 1])) j++;
+    // Va hasta la primera lectura del siguiente, salvo que en medio haya un hueco sin reportes.
+    const ultimo = j + 1 < puntos.length && !hayHueco(puntos[j], puntos[j + 1]) ? j + 1 : j;
+    const p = puntos[i];
+    let km: number | null = null;
+    let velMax: number | null = null;
+    if (tipo === "MOVIMIENTO") {
+      km = kmEntre(p, puntos[ultimo]);
+      if (km === null) {
+        km = 0;
+        for (let k = i + 1; k <= ultimo; k++)
+          km += metrosEntre([puntos[k - 1].latitud, puntos[k - 1].longitud], [puntos[k].latitud, puntos[k].longitud]) / 1000;
+      }
+      km = Math.round(km * 10) / 10;
+      velMax = Math.max(...puntos.slice(i, j + 1).map((x) => x.velocidad ?? 0));
+    }
+    const tramo = puntos.slice(i, j + 1);
+    r.push({
+      tipo,
+      desde: p.fecha,
+      hasta: puntos[ultimo].fecha,
+      segundos: Math.round((Date.parse(puntos[ultimo].fecha) - Date.parse(p.fecha)) / 1000),
+      enCurso: j + 1 >= puntos.length,
+      km,
+      velMax,
+      latitud: p.latitud,
+      longitud: p.longitud,
+      ciudad: tramo.find((x) => x.ciudad)?.ciudad ?? null,
+      direccion: tramo.find((x) => x.direccion)?.direccion ?? null,
+      cerca: tipo === "MOVIMIENTO" ? null : sitioCercano([p.latitud, p.longitud], sitios, viaje),
+      inicio: i,
+      fin: ultimo,
+    });
+    i = j + 1;
+  }
+  return r;
+}
+
+/** Los totales del recorrido a partir de sus tramos. */
+export function resumenDe(puntos: PuntoGps[], tramos: TramoGps[]): ResumenRecorrido {
+  const suma = (t: TipoTramo) => tramos.filter((x) => x.tipo === t).reduce((s, x) => s + x.segundos, 0);
+  let primerEncendido: string | null = null;
+  for (let i = 1; i < puntos.length && !primerEncendido; i++) if (puntos[i - 1].encendido === false && puntos[i].encendido) primerEncendido = puntos[i].fecha;
+  const enMovimiento = tramos.filter((x) => x.tipo === "MOVIMIENTO");
+  return {
+    primerEncendido,
+    km: enMovimiento.length ? Math.round(enMovimiento.reduce((s, x) => s + (x.km ?? 0), 0) * 10) / 10 : puntos.length > 1 ? 0 : null,
+    velMax: enMovimiento.length ? Math.max(...enMovimiento.map((x) => x.velMax ?? 0)) : null,
+    segundosMovimiento: suma("MOVIMIENTO"),
+    segundosRalenti: suma("RALENTI"),
+    segundosApagado: suma("APAGADO"),
+  };
+}
+
 /** Consulta GraphQL de la ultima ubicacion (placas vacio = toda la flota). */
 export function consultaUltima(placas: string[]): string {
   return `{last(serviceCodes:${JSON.stringify(placas)}){${CAMPOS}}}`;
@@ -385,6 +509,89 @@ async function consultarSatrack(placas: string[], reintento = true): Promise<Lec
   const d = (await r.json()) as { data?: { last?: Array<Record<string, unknown>> }; errors?: unknown[] };
   if (!d.data?.last) throw new ErrorSatrack(d.errors?.length ? "Satrack respondio con errores a la consulta." : "Satrack no devolvio ubicaciones.");
   return d.data.last.map(leerUnidad).filter((x): x is LecturaGps => !!x);
+}
+
+/** Dias de historial que guarda Satrack (lo mas viejo sale de gps_posiciones). */
+const DIAS_SATRACK = 5;
+/** Cuanto se guarda en memoria un recorrido pedido a Satrack. */
+const HISTORIAL_CACHE_MS = 60_000;
+/** Eventos por pagina de byDate (un carro hace unos 500 al dia). */
+const EVENTOS_POR_PAGINA = 5000;
+const historiales = new Map<string, { vence: number; puntos: Promise<PuntoGps[] | null> }>();
+
+/** Fecha para byDate: hora de Colombia (UTC-5) en "AAAA/MM/DD HH:MM:SS". */
+const fechaSatrack = (d: Date) => new Date(d.getTime() - 5 * 3_600_000).toISOString().slice(0, 19).replace("T", " ").replace(/-/g, "/");
+
+/** Una lectura de Satrack como punto del trayecto. */
+const puntoDe = (l: LecturaGps): PuntoGps => ({
+  latitud: l.latitud,
+  longitud: l.longitud,
+  fecha: `${l.fechaEvento.replace(" ", "T")}Z`,
+  velocidad: l.velocidad,
+  encendido: l.encendido,
+  minutosMismoSitio: l.minutosMismoSitio,
+  odometroKm: l.odometroKm,
+  ciudad: l.ciudad,
+  direccion: l.direccion,
+});
+
+/**
+ * Todos los eventos de una placa entre dos fechas segun Satrack (byDate), en
+ * orden. null si no hay (placa sin historial activo, rango de hace mas de
+ * DIAS_SATRACK dias, simulacion o error: el trayecto usa entonces lo que
+ * guardo SOFI). El mismo pedido en el ultimo minuto no se repite.
+ */
+async function historialSatrack(placa: string, desde: Date, hasta: Date): Promise<PuntoGps[] | null> {
+  if (leerConfig().simular || desde.getTime() < Date.now() - DIAS_SATRACK * 86_400_000) return null;
+  const clave = `${placa}|${Math.floor(desde.getTime() / 60_000)}|${Math.floor(hasta.getTime() / 60_000)}`;
+  const ahora = Date.now();
+  for (const [k, v] of historiales) if (v.vence < ahora) historiales.delete(k);
+  const guardado = historiales.get(clave);
+  if (guardado) return guardado.puntos;
+  const puntos = pedirHistorial(placa, desde, hasta);
+  historiales.set(clave, { vence: ahora + HISTORIAL_CACHE_MS, puntos });
+  return puntos;
+}
+
+/** Pide a Satrack el historial (hasta 4 paginas); con un 401 pide token nuevo y reintenta una vez. Nunca registra el cuerpo de un error. */
+async function pedirHistorial(placa: string, desde: Date, hasta: Date, reintento = true): Promise<PuntoGps[] | null> {
+  try {
+    const eventos: Array<Record<string, unknown>> = [];
+    for (let pagina = 1; pagina <= 4; pagina++) {
+      const consulta = `{byDate(serviceCodes:${JSON.stringify([placa])},currentPage:${pagina},itemsPerPage:${EVENTOS_POR_PAGINA},initialDate:"${fechaSatrack(desde)}",endDate:"${fechaSatrack(hasta)}"){events{${CAMPOS}}}}`;
+      const r = await fetch(URL_UBICACION, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${await pedirToken()}` },
+        body: JSON.stringify({ query: consulta }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (r.status === 401 && reintento) {
+        await r.body?.cancel().catch(() => undefined);
+        token = null;
+        return pedirHistorial(placa, desde, hasta, false);
+      }
+      if (!r.ok) {
+        await r.body?.cancel().catch(() => undefined);
+        throw new ErrorSatrack(`Satrack no respondio el historial (HTTP ${r.status}).`);
+      }
+      const d = (await r.json()) as { data?: { byDate?: { events?: Array<Record<string, unknown>> } } };
+      const lote = d.data?.byDate?.events ?? [];
+      eventos.push(...lote);
+      if (lote.length < EVENTOS_POR_PAGINA) break;
+    }
+    await contar("HISTORIAL", false);
+    // En byDate la fecha viene en milisegundos (en last, en segundos).
+    const puntos = eventos
+      .map((e) => leerUnidad({ ...e, generationDateEpochGMT: Number(e.generationDateEpochGMT) / 1000 }))
+      .filter((x): x is LecturaGps => !!x)
+      .map(puntoDe)
+      .sort((a, b) => a.fecha.localeCompare(b.fecha));
+    return puntos.length ? puntos : null;
+  } catch (err) {
+    await contar("HISTORIAL", true).catch(() => undefined);
+    console.warn(`GPS: historial de ${placa} no disponible: ${err instanceof ErrorSatrack ? err.message : "error de conexion"}`);
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------- Simulacion
@@ -480,7 +687,7 @@ async function guardar(lecturas: LecturaGps[]): Promise<void> {
 }
 
 /** Suma una consulta (automatica o manual, y si fallo) al contador del dia en Colombia. */
-async function contar(tipo: "AUTO" | "MANUAL", fallida: boolean): Promise<void> {
+async function contar(tipo: "AUTO" | "MANUAL" | "HISTORIAL", fallida: boolean): Promise<void> {
   await pool.query(
     `INSERT INTO gps_consultas (dia, tipo, consultas, fallidas) VALUES (?, ?, 1, ?)
      ON DUPLICATE KEY UPDATE consultas = consultas + 1, fallidas = fallidas + VALUES(fallidas)`,
@@ -563,7 +770,7 @@ export interface EstadoConexionGps {
   ultimaLectura: string | null;
   ultimoError: string | null;
   errorDesde: string | null;
-  consultasHoy: { automaticas: number; manuales: number; fallidas: number };
+  consultasHoy: { automaticas: number; manuales: number; historial: number; fallidas: number };
 }
 
 /** Fecha de la base en ISO UTC ("...Z"), o vacio. */
@@ -693,6 +900,7 @@ async function estadoConexion(): Promise<EstadoConexionGps> {
     consultasHoy: {
       automaticas: Number(de("AUTO")?.consultas ?? 0),
       manuales: Number(de("MANUAL")?.consultas ?? 0),
+      historial: Number(de("HISTORIAL")?.consultas ?? 0),
       fallidas: filas.reduce((s, f) => s + Number(f.fallidas), 0),
     },
   };
@@ -753,8 +961,9 @@ export const gps = {
   },
 
   /**
-   * El trayecto de un vehiculo entre dos fechas (del historial que guarda
-   * SOFI; no consulta a Satrack) con sus paradas de al menos minimoMin
+   * El trayecto de un vehiculo entre dos fechas (de Satrack si tiene el
+   * historial, si no de lo que guarda SOFI) con sus tramos (en movimiento,
+   * detenido, apagado), los totales y las paradas de al menos minimoMin
    * minutos. null si el vehiculo no se puede ver (sin GPS, o tercero sin
    * viaje en curso).
    */
@@ -763,7 +972,18 @@ export const gps = {
     desde: Date,
     hasta: Date,
     minimoMin: number,
-  ): Promise<{ placa: string; desde: string; hasta: string; puntos: PuntoGps[]; paradas: ParadaGps[]; km: number | null } | null> {
+  ): Promise<{
+    placa: string;
+    desde: string;
+    hasta: string;
+    /** SATRACK: todos los eventos (unos cada 2 minutos); SOFI: lo guardado cada 5 minutos. */
+    fuente: "SATRACK" | "SOFI";
+    puntos: PuntoGps[];
+    paradas: ParadaGps[];
+    tramos: TramoGps[];
+    resumen: ResumenRecorrido;
+    km: number | null;
+  } | null> {
     const [u] = await unidades(vehiculoId);
     if (!u) return null;
     const [viaje] = [...(await viajesEnCurso([vehiculoId])).values()];
@@ -771,24 +991,40 @@ export const gps = {
     if (u.tercero && viaje?.cargue) {
       const inicio = new Date(viaje.cargue.getTime() - VENTANA_VIAJE_HORAS * 3_600_000);
       if (desde < inicio) desde = inicio;
-      if (desde >= hasta) return { placa: u.placa, desde: desde.toISOString(), hasta: hasta.toISOString(), puntos: [], paradas: [], km: null };
+      if (desde >= hasta)
+        return {
+          placa: u.placa,
+          desde: desde.toISOString(),
+          hasta: hasta.toISOString(),
+          fuente: "SOFI",
+          puntos: [],
+          paradas: [],
+          tramos: [],
+          resumen: resumenDe([], []),
+          km: null,
+        };
     }
-    const [filas] = await pool.query<RowDataPacket[]>(
-      `SELECT latitud, longitud, fechaEvento, velocidad, encendido, minutosMismoSitio, odometroKm, ciudad, direccion FROM gps_posiciones
+    const deSatrack = await historialSatrack(u.placa, desde, hasta);
+    const [filas] = deSatrack
+      ? [[] as RowDataPacket[]]
+      : await pool.query<RowDataPacket[]>(
+          `SELECT latitud, longitud, fechaEvento, velocidad, encendido, minutosMismoSitio, odometroKm, ciudad, direccion FROM gps_posiciones
         WHERE placa = ? AND fechaEvento BETWEEN ? AND ? ORDER BY fechaEvento`,
-      [u.placa, fechaSql(desde.getTime()), fechaSql(hasta.getTime())],
-    );
-    const puntos: PuntoGps[] = filas.map((f) => ({
-      latitud: Number(f.latitud),
-      longitud: Number(f.longitud),
-      fecha: iso(f.fechaEvento),
-      velocidad: num(f.velocidad),
-      encendido: f.encendido === null ? null : !!f.encendido,
-      minutosMismoSitio: num(f.minutosMismoSitio),
-      odometroKm: num(f.odometroKm),
-      ciudad: f.ciudad ?? null,
-      direccion: f.direccion ?? null,
-    }));
+          [u.placa, fechaSql(desde.getTime()), fechaSql(hasta.getTime())],
+        );
+    const puntos: PuntoGps[] =
+      deSatrack ??
+      filas.map((f) => ({
+        latitud: Number(f.latitud),
+        longitud: Number(f.longitud),
+        fecha: iso(f.fechaEvento),
+        velocidad: num(f.velocidad),
+        encendido: f.encendido === null ? null : !!f.encendido,
+        minutosMismoSitio: num(f.minutosMismoSitio),
+        odometroKm: num(f.odometroKm),
+        ciudad: f.ciudad ?? null,
+        direccion: f.direccion ?? null,
+      }));
     const odometros = puntos.map((p) => p.odometroKm).filter((k): k is number => k !== null && k > 0);
     // Km recorridos: la suma de los avances del odometro entre lecturas seguidas (sin saltos raros, como un cambio de equipo).
     let km = 0;
@@ -796,12 +1032,17 @@ export const gps = {
       const paso = odometros[i] - odometros[i - 1];
       if (paso >= 0 && paso <= KM_MAX_ENTRE_LECTURAS) km += paso;
     }
+    const lugares = await sitios();
+    const tramos = tramosDe(puntos, lugares, viaje ?? null);
     return {
       placa: u.placa,
       desde: desde.toISOString(),
       hasta: hasta.toISOString(),
+      fuente: deSatrack ? "SATRACK" : "SOFI",
       puntos,
-      paradas: paradasDe(puntos, minimoMin, await sitios(), viaje ?? null),
+      paradas: paradasDe(puntos, minimoMin, lugares, viaje ?? null),
+      tramos,
+      resumen: resumenDe(puntos, tramos),
       km: odometros.length > 1 ? Math.round(km) : null,
     };
   },

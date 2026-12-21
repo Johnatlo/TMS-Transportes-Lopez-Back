@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { consultaUltima, estadoGps, leerUnidad, paradasDe, rumboDe, sitioCercano, type PuntoGps } from "./gps";
+import { consultaUltima, estadoGps, leerUnidad, paradasDe, resumenDe, rumboDe, sitioCercano, tramosDe, type PuntoGps } from "./gps";
 
 /** Unidad como la devuelve Satrack (formato real del 18/12/2026, valores de ejemplo). */
 const unidad = (extra: Record<string, unknown> = {}) => ({
@@ -154,6 +154,93 @@ describe("paradasDe", () => {
     expect(r.map((x) => [x.minutos, x.arranqueHasta])).toEqual([
       [30, "2026-12-18T10:35:00.000Z"],
       [45, null],
+    ]);
+  });
+});
+
+describe("tramosDe y resumenDe", () => {
+  // Apagado en el cargue, enciende 10:01, ralenti, sale 10:03, anda hasta 10:07 y se detiene con el motor prendido.
+  const p = (hora: string, velocidad: number, encendido: boolean | null, odometroKm: number | null, latitud = 4.7): PuntoGps => ({
+    latitud,
+    longitud: -74.2,
+    fecha: `2026-12-21T${hora}.000Z`,
+    velocidad,
+    encendido,
+    minutosMismoSitio: null,
+    odometroKm,
+    ciudad: "Mosquera",
+    direccion: "Calle 3",
+  });
+  const puntos = [
+    p("09:50:00", 0, false, 100),
+    p("10:01:04", 0, true, 100),
+    p("10:02:00", 0, true, 100),
+    p("10:02:56", 18, true, 100.1, 4.701),
+    p("10:05:00", 52, true, 100.9, 4.705),
+    p("10:07:00", 3, true, 101.4, 4.71),
+    p("10:10:00", 0, true, 101.4, 4.71),
+  ];
+
+  it("parte el recorrido en apagado, ralenti y movimiento, sin huecos entre tramos", () => {
+    const t = tramosDe(puntos);
+    expect(t.map((x) => x.tipo)).toEqual(["APAGADO", "RALENTI", "MOVIMIENTO", "RALENTI"]);
+    expect(t.map((x) => [x.desde.slice(11, 19), x.hasta.slice(11, 19)])).toEqual([
+      ["09:50:00", "10:01:04"],
+      ["10:01:04", "10:02:56"],
+      ["10:02:56", "10:07:00"],
+      ["10:07:00", "10:10:00"],
+    ]);
+    expect(t[1].segundos).toBe(112);
+    expect(t[2]).toMatchObject({ km: 1.3, velMax: 52, cerca: null, enCurso: false, inicio: 3, fin: 5 });
+    expect(t[3].enCurso).toBe(true);
+  });
+
+  it("sin odometro, los km salen de la distancia entre lecturas", () => {
+    const [, , mov] = tramosDe(puntos.map((x) => ({ ...x, odometroKm: null })));
+    expect(mov.km).toBeGreaterThan(0.9);
+    expect(mov.km).toBeLessThan(1.1);
+  });
+
+  it("resume el primer encendido, los km, la velocidad maxima y el tiempo de cada tipo", () => {
+    expect(resumenDe(puntos, tramosDe(puntos))).toEqual({
+      primerEncendido: "2026-12-21T10:01:04.000Z",
+      km: 1.3,
+      velMax: 52,
+      segundosMovimiento: 244,
+      segundosRalenti: 112 + 180,
+      segundosApagado: 664,
+    });
+    expect(resumenDe([], [])).toMatchObject({ primerEncendido: null, km: null, velMax: null, segundosMovimiento: 0 });
+  });
+});
+
+describe("tramosDe con huecos sin reportes", () => {
+  const p = (hora: string, velocidad: number, encendido: boolean): PuntoGps => ({
+    latitud: 4.7,
+    longitud: -74.2,
+    fecha: `2026-12-21T${hora}:00.000Z`,
+    velocidad,
+    encendido,
+    minutosMismoSitio: null,
+    odometroKm: null,
+    ciudad: null,
+    direccion: null,
+  });
+
+  it("un rato largo sin reportes corta el tramo y no se cuenta", () => {
+    const t = tramosDe([p("05:00", 40, true), p("05:05", 40, true), p("09:00", 50, true), p("09:05", 0, true)]);
+    expect(t.map((x) => [x.tipo, x.desde.slice(11, 16), x.hasta.slice(11, 16)])).toEqual([
+      ["MOVIMIENTO", "05:00", "05:05"],
+      ["MOVIMIENTO", "09:00", "09:05"],
+      ["RALENTI", "09:05", "09:05"],
+    ]);
+  });
+
+  it("apagado reportando cada 30 minutos sigue siendo un solo tramo", () => {
+    const t = tramosDe([p("01:00", 0, false), p("01:30", 0, false), p("02:00", 0, false), p("02:10", 30, true)]);
+    expect(t.map((x) => [x.tipo, x.segundos])).toEqual([
+      ["APAGADO", 70 * 60],
+      ["MOVIMIENTO", 0],
     ]);
   });
 });
