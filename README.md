@@ -569,11 +569,11 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1519 funciones, componentes, métodos y rutas en 95 archivos._
+_1520 funciones, componentes, métodos y rutas en 95 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
-- [`src/anticipos.ts`](#srcanticiposts) (38)
+- [`src/anticipos.ts`](#srcanticiposts) (39)
 - [`src/auth.ts`](#srcauthts) (38)
 - [`src/bitacora.ts`](#srcbitacorats) (13)
 - [`src/calculoConductores.ts`](#srccalculoconductorests) (24)
@@ -836,6 +836,16 @@ _1519 funciones, componentes, métodos y rutas en 95 archivos._
   columna COMBUST. del Excel): round(galones x precio - descuento).
   Ej.: 100,182 galones x 11.230 - 25.044 = 1.100.000.
 
+- **`abonosPorDescontar(abonos)`** · _función_
+  Lo que aun hay que restar de la deuda por los abonos del socio cruzados a
+  mano (sin pago a la bomba). De cada viaje del abono solo cuenta lo que
+  sigue sin pagar en la bomba: si sus tramos ya quedaron pagados (p. ej. se
+  pago suelta la factura de la bomba que los trae), ya estan en lo pagado y
+  restarlos otra vez los descontaria dos veces. Lo del abono que no se
+  repartio en viajes se resta completo.
+  Ej.: abono de 4.400.000 en dos viajes de 2.200.000; uno ya pagado en la
+  bomba y el otro no: solo se restan 2.200.000.
+
 - **`resumirBomba(tramos, abonadoSocio, p, abonosSinUsar, abonadoPorCruzar)`** · _función_
   Cuentas con la bomba a partir de los tramos: solo cuentan los entregados en
   una bomba (los de solo efectivo sin bomba no son deuda con ella).
@@ -843,7 +853,7 @@ _1519 funciones, componentes, métodos y rutas en 95 archivos._
   Los abonos de los socios solo cuentan cuando se cruzan. Los cruzados en un
   pago a la bomba estan dentro de lo pagado (sus tramos quedaron pagados): a
   la deuda solo se le restan los cruzados a mano que aun no estan en un pago
-  (`abonosSinUsar`; por defecto, todos los cruzados).
+  (`abonosSinUsar`, ver abonosPorDescontar; por defecto, todos los cruzados).
 
 - **`anticipos`** · _módulo_
   Anticipos por tanqueo y por tramo: registrar, asignar vueltas, listar y corregir.

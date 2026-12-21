@@ -428,13 +428,33 @@ export interface ResumenBomba extends ParametrosBomba {
 }
 
 /**
+ * Lo que aun hay que restar de la deuda por los abonos del socio cruzados a
+ * mano (sin pago a la bomba). De cada viaje del abono solo cuenta lo que
+ * sigue sin pagar en la bomba: si sus tramos ya quedaron pagados (p. ej. se
+ * pago suelta la factura de la bomba que los trae), ya estan en lo pagado y
+ * restarlos otra vez los descontaria dos veces. Lo del abono que no se
+ * repartio en viajes se resta completo.
+ * Ej.: abono de 4.400.000 en dos viajes de 2.200.000; uno ya pagado en la
+ * bomba y el otro no: solo se restan 2.200.000.
+ */
+export function abonosPorDescontar(abonos: Array<{ valor: number; viajes: Array<{ valor: number; sinPagarEnBomba: number }> }>): number {
+  let total = 0;
+  for (const a of abonos) {
+    const repartido = a.viajes.reduce((s, v) => s + v.valor, 0);
+    total += Math.max(0, a.valor - repartido);
+    for (const v of a.viajes) total += Math.max(0, Math.min(v.valor, v.sinPagarEnBomba));
+  }
+  return Math.round(total);
+}
+
+/**
  * Cuentas con la bomba a partir de los tramos: solo cuentan los entregados en
  * una bomba (los de solo efectivo sin bomba no son deuda con ella).
  *
  * Los abonos de los socios solo cuentan cuando se cruzan. Los cruzados en un
  * pago a la bomba estan dentro de lo pagado (sus tramos quedaron pagados): a
  * la deuda solo se le restan los cruzados a mano que aun no estan en un pago
- * (`abonosSinUsar`; por defecto, todos los cruzados).
+ * (`abonosSinUsar`, ver abonosPorDescontar; por defecto, todos los cruzados).
  */
 export function resumirBomba(
   tramos: Pick<FilaAnticipo, "bombaId" | "valor" | "fechaPago">[],
@@ -939,15 +959,31 @@ export const anticipos = {
     // Solo cuentan los abonos cruzados (en un pago o a mano); los demas quedan por cruzar.
     const [[abonos]] = await pool.query<RowDataPacket[]>(
       `SELECT COALESCE(SUM(IF(pagoId IS NOT NULL OR cruzadoFecha IS NOT NULL, valor, 0)), 0) AS cruzado,
-              COALESCE(SUM(IF(pagoId IS NULL AND cruzadoFecha IS NOT NULL, valor, 0)), 0) AS sinUsar,
               COALESCE(SUM(IF(pagoId IS NULL AND cruzadoFecha IS NULL, valor, 0)), 0) AS porCruzar
          FROM abonos_socio`,
+    );
+    // Cruzados a mano: de cada viaje, lo que sigue sin pagar en la bomba.
+    const [aMano] = await pool.query<RowDataPacket[]>("SELECT id, valor FROM abonos_socio WHERE pagoId IS NULL AND cruzadoFecha IS NOT NULL");
+    const [viajesAMano] = aMano.length
+      ? await pool.query<RowDataPacket[]>(
+          `SELECT av.abonoId, av.valor,
+                  (SELECT COALESCE(SUM(t.valor), 0) FROM cuadro_anticipos t
+                    WHERE t.cuadroViajeId = av.cuadroViajeId AND t.bombaId IS NOT NULL AND t.fechaPago IS NULL) AS sinPagar
+             FROM abonos_socio_viajes av WHERE av.abonoId IN (?)`,
+          [aMano.map((a) => a.id)],
+        )
+      : [[] as RowDataPacket[]];
+    const sinUsar = abonosPorDescontar(
+      aMano.map((a) => ({
+        valor: Number(a.valor),
+        viajes: viajesAMano.filter((v) => v.abonoId === a.id).map((v) => ({ valor: Number(v.valor), sinPagarEnBomba: Number(v.sinPagar) })),
+      })),
     );
     return resumirBomba(
       tramos.map((t) => ({ bombaId: t.bombaId ?? null, valor: Number(t.valor), fechaPago: dia(t.fechaPago) })),
       Number(abonos.cruzado),
       await this.parametrosBomba(),
-      Number(abonos.sinUsar),
+      sinUsar,
       Number(abonos.porCruzar),
     );
   },

@@ -4,7 +4,16 @@ import { describe, expect, test, vi } from "vitest";
 vi.mock("./db", () => ({ pool: {} }));
 
 import { ErrorCuadro } from "./cuadro";
-import { avisosRepetido, combustibleSegunFormula, descuentoSugerido, placaNormal, resumirBomba, validarAnticipo, avisoFechaLejana } from "./anticipos";
+import {
+  abonosPorDescontar,
+  avisosRepetido,
+  combustibleSegunFormula,
+  descuentoSugerido,
+  placaNormal,
+  resumirBomba,
+  validarAnticipo,
+  avisoFechaLejana,
+} from "./anticipos";
 
 describe("anticipo que se registra en un viaje", () => {
   test("un solo recorrido: efectivo y combustible, sin vuelta", () => {
@@ -90,6 +99,28 @@ describe("cuentas con la bomba", () => {
       0,
     );
     expect(r).toMatchObject({ abonadoSocio: 1_000_000, pendiente: 1_800_000 });
+  });
+
+  test("abono cruzado a mano cuyos tramos ya se pagaron sueltos en la bomba: no se resta dos veces", () => {
+    // Caso real del 08/12/2026: las facturas de la bomba se pagaron una por una
+    // (sus tramos quedaron pagados) y el abono se cruzo a mano el mismo dia.
+    expect(
+      abonosPorDescontar([
+        {
+          valor: 6_600_000,
+          viajes: [
+            { valor: 2_200_000, sinPagarEnBomba: 0 },
+            { valor: 2_200_000, sinPagarEnBomba: 0 },
+            { valor: 2_200_000, sinPagarEnBomba: 2_200_000 },
+          ],
+        },
+      ]),
+    ).toBe(2_200_000);
+  });
+
+  test("abono cruzado a mano: lo no repartido en viajes se resta completo y nunca mas de lo que falta", () => {
+    expect(abonosPorDescontar([{ valor: 3_000_000, viajes: [{ valor: 2_200_000, sinPagarEnBomba: 1_800_000 }] }])).toBe(800_000 + 1_800_000);
+    expect(abonosPorDescontar([{ valor: 1_000_000, viajes: [] }])).toBe(1_000_000);
   });
 
   test("los abonos del socio sin cruzar no se descuentan de la deuda", () => {
