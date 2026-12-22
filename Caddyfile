@@ -34,3 +34,15 @@
 	}
 	header @resto Cache-Control "no-cache"
 }
+
+# Pagina publica de firma de contratos de los terceros: lo UNICO que sale a
+# internet, por Tailscale Funnel (https puerto 8443 -> 127.0.0.1:8081). Solo
+# deja pasar /f/* (ver backend src/routes/firma.ts); todo lo demas, 404.
+:8081 {
+	handle /f/* {
+		reverse_proxy backend:3000
+	}
+	handle {
+		respond 404
+	}
+}

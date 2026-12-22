@@ -20,6 +20,7 @@ import { inicioRouter } from "./routes/inicio";
 import { catalogoRouter } from "./routes/catalogo";
 import { despachoRouter } from "./routes/despacho";
 import { authRouter } from "./routes/auth";
+import { firmaRouter } from "./routes/firma";
 import { usuariosRouter } from "./routes/usuarios";
 import { accesoCuadro, accesoSeguimiento, exigirArea } from "./accesos";
 import { gastosRouter } from "./routes/gastos";
@@ -74,6 +75,11 @@ async function main() {
       ambiente: config.rndc.nombreAmbiente,
     });
   });
+
+  // Firma de contratos por los terceros: la unica pagina publica (sin sesion;
+  // el codigo del enlace es la llave). En produccion solo esta ruta sale a
+  // internet, por un puerto aparte (ver Caddyfile y DEPLOY.md).
+  app.use("/f", firmaRouter);
 
   // Login, logout y "quien soy": abiertos (cada ruta decide si pide sesion).
   app.use("/api/auth", authRouter);

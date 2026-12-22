@@ -420,6 +420,8 @@ Todas las rutas, salvo login y recuperación de contraseña, exigen sesión.
 | `GET` | `/api/catalogo/alertas` | El RNDC valida SOAT, tecnomecanica y licencia contra la fecha de descargue, no contra hoy: conviene ver lo que vence pronto y no solo lo vencido. |
 | `GET` | `/api/catalogo/parametros` | Parametros de la empresa, sus datos fijos (nombre, NIT) y el aviso de vigencia de la poliza de carga. |
 | `PUT` | `/api/catalogo/parametros` | Guarda los parametros de la empresa. Solo cambian los campos que llegan: un guardado parcial no borra la poliza. |
+| `GET` | `/api/catalogo/contrato-terceros` | La plantilla vigente del contrato de transporte con los terceros y sus marcadores. |
+| `PUT` | `/api/catalogo/contrato-terceros` | PUT /api/catalogo/contrato-terceros { texto }: guarda una version nueva de la plantilla (los contratos ya mandados conservan la suya). |
 | `GET` | `/api/catalogo/documentos-empresa` | Documentos con vencimiento de Transportes Lopez y M&C. |
 | `POST` | `/api/catalogo/documentos-empresa` | Agrega uno ({ empresa, nombre, numero?, fechaVencimiento?, nota? }). Devuelve la lista. |
 | `PUT` | `/api/catalogo/documentos-empresa/:id` | Lo cambia (por ejemplo, la fecha al renovarlo). Devuelve la lista. |
@@ -508,6 +510,10 @@ Todas las rutas, salvo login y recuperación de contraseña, exigen sesión.
 | `GET` | `/api/despacho/:id/manifiesto.pdf` | PDF del manifiesto, tal como lo genera el Ministerio. |
 | `POST` | `/api/despacho/:id/contingencia/resuelta` | Ya se imprimio el manifiesto oficial por fuera de SOFI (por ejemplo, desde el portal del RNDC): quita la contingencia pendiente y su alerta. |
 | `GET` | `/api/despacho/:id/manifiesto-contingencia` | Manifiesto de contingencia (HTML para imprimir): cuando el RNDC no deja expedir el manifiesto o no entrega su PDF. Lleva los mismos datos que se envian al RNDC, sin QR y con el aviso de contingencia. El viaje queda marcado y con alerta hasta que se imprime el oficial. ?motivo= el error que se vio. |
+| `GET` | `/api/despacho/:id/contrato` | Si al viaje le toca contrato, como va (sin mandar, pendiente, firmado, firmado pero cambio algo) y la propuesta para mandarlo: los valores que salen del viaje, los que se recuerdan de contratos anteriores de la placa o del titular y el celular del propietario. |
+| `POST` | `/api/despacho/:id/contrato` | Id/contrato { valores, celular }: arma el contrato del viaje con la plantilla vigente (anula el anterior) y devuelve el enlace de firma y el mensaje para WhatsApp. Guarda el celular en la ficha del tercero. |
+| `GET` | `/api/despacho/:id/contrato/documento` | El contrato del viaje para leer o imprimir (con la constancia si esta firmado). |
+| `GET` | `/api/despacho/:id/orden` | La orden de viaje (documento aparte del contrato) para imprimir o mandar. |
 | `GET` | `/api/despacho/remesas/:remesaId/imprimir` | Impresion de una remesa. |
 | `GET` | `/api/despacho/:id/remesas` | Remesas de un viaje, con su consecutivo y radicado. |
 | `GET` | `/api/despacho/sugerencias/:vehiculoId` | Remolque y conductor para un vehiculo: primero el habitual que se configuro en Flota (placaRemolque y cedulaConductorHabitual), que siempre prevalece; si no hay, el que mas ha usado en sus ultimos viajes. Si el mas usado es otro, va aparte como alternativa (masUsado) para mostrarla como sugerencia, sin cambiar lo configurado. El despachador puede cambiar todo. |
@@ -569,7 +575,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1520 funciones, componentes, métodos y rutas en 95 archivos._
+_1572 funciones, componentes, métodos y rutas en 97 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -587,6 +593,7 @@ _1520 funciones, componentes, métodos y rutas en 95 archivos._
 - [`src/consecutivos.ts`](#srcconsecutivosts) (5)
 - [`src/contexto.ts`](#srccontextots) (1)
 - [`src/contingencia.ts`](#srccontingenciats) (9)
+- [`src/contratosTerceros.ts`](#srccontratostercerosts) (32)
 - [`src/correo.ts`](#srccorreots) (9)
 - [`src/cuadro.ts`](#srccuadrots) (49)
 - [`src/cuentasPagar.ts`](#srccuentaspagarts) (26)
@@ -636,12 +643,13 @@ _1520 funciones, componentes, métodos y rutas en 95 archivos._
 - [`src/rndc/sincronizacion.ts`](#srcrndcsincronizacionts) (26)
 - [`src/roles.ts`](#srcrolests) (9)
 - [`src/routes/auth.ts`](#srcroutesauthts) (10)
-- [`src/routes/catalogo.ts`](#srcroutescatalogots) (52)
+- [`src/routes/catalogo.ts`](#srcroutescatalogots) (54)
 - [`src/routes/conductores.ts`](#srcroutesconductorests) (24)
 - [`src/routes/control.ts`](#srcroutescontrolts) (5)
 - [`src/routes/cuadro.ts`](#srcroutescuadrots) (63)
 - [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (17)
-- [`src/routes/despacho.ts`](#srcroutesdespachots) (51)
+- [`src/routes/despacho.ts`](#srcroutesdespachots) (62)
+- [`src/routes/firma.ts`](#srcroutesfirmats) (7)
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (46)
 - [`src/routes/gps.ts`](#srcroutesgpsts) (4)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
@@ -2001,6 +2009,129 @@ _1520 funciones, componentes, métodos y rutas en 95 archivos._
 
   - **`contingencia.pendientes()`** · _método_
     Viajes con contingencia pendiente (no anulados), los mas viejos primero.
+
+### `src/contratosTerceros.ts`
+
+> Contrato de transporte con los terceros: cada vez que carga un vehiculo de
+> un tercero, su propietario (el titular del manifiesto) firma el contrato de
+> ese viaje por un enlace que se le manda por WhatsApp. Mientras no este
+> firmado, el manifiesto se transmite al RNDC normal pero no se imprime (no se
+> le entrega).
+>
+> - Plantilla: el texto del contrato con marcadores ({propietario}, {placa},
+>   {manifiesto}...), por versiones. Se edita en Configuracion > Empresa; cada
+>   contrato recuerda la version con que se lleno. Hasta que no hay plantilla,
+>   no se pide firma a nadie.
+> - Contrato del viaje: los valores con que se lleno (salen del viaje y se
+>   pueden corregir antes de mandarlo) y la orden de viaje (documento aparte,
+>   informativo). El enlace lleva un codigo al azar; se guarda solo su hash,
+>   vence a los DIAS_ENLACE dias y al mandar otro el anterior queda anulado.
+> - Firma: el propietario abre el enlace, lee el contrato y firma con los
+>   ultimos 4 digitos de su documento (MAX_INTENTOS intentos). Queda la
+>   constancia: fecha y hora, IP, navegador y la huella (SHA-256) del texto
+>   firmado y de la orden.
+> - Si despues de firmar cambian el flete, el anticipo, el vehiculo, el
+>   titular o la ruta, la firma ya no vale para el viaje: hay que mandar otro.
+> - Solo aplica a los viajes despachados desde SOFI despues de guardar la
+>   primera plantilla (los anteriores se imprimen como siempre).
+
+- **`condicionesDe(orden)`** · _función_
+  Las condiciones de una orden de viaje.
+
+- **`cambiosDesdeFirma(firmadas, ahora)`** · _función_
+  Que cambio entre las condiciones firmadas y las de ahora (vacio = nada). Ej.: ["el flete", "el anticipo"].
+
+- **`soloDigitos(s)`** · _función_
+  Solo los digitos de un texto.
+
+- **`fechaEnLetras(fecha)`** · _función_
+  Dia, mes (en letras) y año de una fecha AAAA-MM-DD, para los marcadores de la firma.
+
+- **`tipoDocumento(codigo)`** · _función_
+  Nombre del tipo de documento (codigo del RNDC).
+
+- **`llenarContrato(plantilla, valores)`** · _función_
+  Llena la plantilla: cambia cada {marcador} por su valor. Los marcadores sin
+  valor quedan como "________" y se devuelven en `faltan` para avisar.
+  Ej.: "Placa: {placa}" con { placa: "SWK973" } -> "Placa: SWK973".
+
+- **`huellaContrato(texto, orden)`** · _función_
+  Huella (SHA-256) de lo que se firmo: el texto del contrato y la orden de viaje.
+
+- **`nuevoToken()`** · _función_
+  Un codigo nuevo para el enlace y su hash (solo el hash se guarda).
+
+- **`hashToken(token)`** · _función_
+  Hash (SHA-256) del codigo de un enlace.
+
+- **`documentoCorrecto(documento, escrito)`** · _función_
+  true si lo escrito son los ultimos 4 digitos del documento.
+
+- **`pesos(v)`** · _función_
+  Pesos con puntos de miles: 1800000 -> "$ 1.800.000".
+
+- **`celularWhatsapp(celular)`** · _función_
+  Celular colombiano para WhatsApp: 10 digitos que empiezan por 3, con el 57 adelante; null si no sirve.
+
+- **`mensajeWhatsapp(valores, enlace)`** · _función_
+  Mensaje de WhatsApp con el enlace de firma.
+
+- **`esc(s)`** · _función_
+  Texto seguro dentro de HTML.
+
+- **`pagina(titulo, cuerpo)`** · _función_
+  Una pagina completa (sin scripts).
+
+- **`textoContratoHtml(texto)`** · _función_
+  El texto del contrato en parrafos; las lineas que empiezan por "CLAUSULA" van en negrilla.
+
+- **`ordenHtml(o)`** · _función_
+  La orden de viaje en HTML.
+
+- **`constanciaHtml(c)`** · _función_
+  Constancia de la firma electronica, al final del contrato firmado.
+
+- **`json(v)`** · _función_
+  Un JSON de MySQL (puede llegar como texto o ya leido).
+
+- **`aContrato(r)`** · _función_
+  Fila de contratos_viaje -> ContratoViaje.
+
+- **`contratosTerceros`** · _módulo_
+  Repositorio de la plantilla y de los contratos de viaje.
+
+  - **`contratosTerceros.plantilla()`** · _método_
+    La plantilla vigente (la ultima version) y desde cuando se pide firma (la primera).
+
+  - **`contratosTerceros.guardarPlantilla(texto, usuarioId)`** · _método_
+    Guarda una version nueva de la plantilla (si cambio).
+
+  - **`contratosTerceros.version(id)`** · _método_
+    Texto de una version.
+
+  - **`contratosTerceros.delViaje(viajeId)`** · _método_
+    El ultimo contrato del viaje que no se anulo (null si no hay).
+
+  - **`contratosTerceros.anteriorDe(placa, documento)`** · _método_
+    El ultimo contrato con esa placa o con ese titular (para sugerir modelo, expedicion, dias de pago y celular).
+
+  - **`contratosTerceros.crear(d)`** · _método_
+    Crea el contrato del viaje (anula los anteriores sin firmar o firmados con otras condiciones) y devuelve el codigo del enlace.
+
+  - **`contratosTerceros.porToken(token)`** · _método_
+    El contrato de un enlace (por el hash de su codigo).
+
+  - **`contratosTerceros.intentoFallido(id)`** · _método_
+    Suma un intento fallido.
+
+  - **`contratosTerceros.firmar(id, f)`** · _método_
+    Deja firmado el contrato (solo si sigue pendiente).
+
+  - **`contratosTerceros.celularDe(documento)`** · _método_
+    Celular del tercero con ese documento (de Clientes / terceros), si lo tiene.
+
+  - **`contratosTerceros.guardarCelular(terceroId, celular)`** · _método_
+    Guarda el celular en la ficha del tercero.
 
 ### `src/correo.ts`
 
@@ -6121,6 +6252,12 @@ _1520 funciones, componentes, métodos y rutas en 95 archivos._
   PUT /api/catalogo/parametros: guarda los parametros de la empresa. Solo
   cambian los campos que llegan: un guardado parcial no borra la poliza.
 
+- **`GET /contrato-terceros`** · _ruta HTTP_
+  GET /api/catalogo/contrato-terceros: la plantilla vigente del contrato de transporte con los terceros y sus marcadores.
+
+- **`PUT /contrato-terceros`** · _ruta HTTP_
+  PUT /api/catalogo/contrato-terceros { texto }: guarda una version nueva de la plantilla (los contratos ya mandados conservan la suya).
+
 - **`GET /documentos-empresa`** · _ruta HTTP_
   GET /api/catalogo/documentos-empresa: documentos con vencimiento de Transportes Lopez y M&C.
 
@@ -6819,6 +6956,45 @@ _1520 funciones, componentes, métodos y rutas en 95 archivos._
   marcado y con alerta hasta que se imprime el oficial. ?motivo= el error
   que se vio.
 
+- **`enColombia(d, conHora)`** · _función_
+  Fecha y hora en Colombia: "21/12/2026 05:30".
+
+- **`contratoAplica(viaje)`** · _función_
+  true si al viaje le toca contrato: de un tercero, despachado desde SOFI despues de guardar la primera plantilla.
+
+- **`datosContrato(viaje)`** · _función_
+  Datos del viaje para el contrato: la orden de viaje (lo mismo que va al
+  manifiesto) y los valores de los marcadores que salen del viaje.
+
+- **`pesosContrato(v)`** · _función_
+  Pesos para el texto del contrato: "$ 1.800.000".
+
+- **`estadoContrato(viaje)`** · _función_
+  Estado del contrato del viaje: si la firma sigue valiendo o que cambio despues de firmar.
+
+- **`faltaFirmaContrato(viaje)`** · _función_
+  Por que no se puede entregar el manifiesto (falta la firma del contrato), o null si se puede.
+
+- **`GET /:id/contrato`** · _ruta HTTP_
+  GET /api/despacho/:id/contrato: si al viaje le toca contrato, como va (sin
+  mandar, pendiente, firmado, firmado pero cambio algo) y la propuesta para
+  mandarlo: los valores que salen del viaje, los que se recuerdan de contratos
+  anteriores de la placa o del titular y el celular del propietario.
+
+- **`resumenContrato(e)`** · _función_
+  Lo que la pantalla necesita del contrato guardado.
+
+- **`POST /:id/contrato`** · _ruta HTTP_
+  POST /api/despacho/:id/contrato { valores, celular }: arma el contrato del
+  viaje con la plantilla vigente (anula el anterior) y devuelve el enlace de
+  firma y el mensaje para WhatsApp. Guarda el celular en la ficha del tercero.
+
+- **`GET /:id/contrato/documento`** · _ruta HTTP_
+  GET /api/despacho/:id/contrato/documento: el contrato del viaje para leer o imprimir (con la constancia si esta firmado).
+
+- **`GET /:id/orden`** · _ruta HTTP_
+  GET /api/despacho/:id/orden: la orden de viaje (documento aparte del contrato) para imprimir o mandar.
+
 - **`GET /remesas/:remesaId/imprimir`** · _ruta HTTP_
   Impresion de una remesa.
 
@@ -6880,6 +7056,43 @@ _1520 funciones, componentes, métodos y rutas en 95 archivos._
 
 - **`GET /:id`** · _ruta HTTP_
   Detalle de un viaje con sus remesas.
+
+### `src/routes/firma.ts`
+
+> Pagina publica de firma del contrato de transporte (ver contratosTerceros.ts).
+>
+> Es lo unico de SOFI que se publica a internet (por Tailscale Funnel, en un
+> puerto aparte que solo deja pasar /f/*): el propietario abre el enlace en
+> el celular, lee el contrato y firma con los ultimos 4 digitos de su
+> documento. HTML simple, sin scripts ni la aplicacion, y sin sesion: el
+> codigo largo del enlace es la llave.
+>
+> - GET  /f/:codigo         el contrato y el formulario (o la constancia si ya firmo).
+> - POST /f/:codigo         firma: { documento, acepto }.
+> - GET  /f/:codigo/orden   la orden de viaje (informativa).
+>
+> Limite de pedidos por IP y MAX_INTENTOS con el documento por enlace.
+
+- **`mensaje(res, estado, titulo, texto)`** · _función_
+  Pagina con solo un mensaje (enlace no valido, anulado...).
+
+- **`contratoDe(req, res)`** · _función_
+  El contrato del enlace si se puede usar; si no, responde con el mensaje y devuelve null.
+
+- **`enlaceOrden(req)`** · _función_
+  Enlace a la orden de viaje desde el contrato.
+
+- **`paginaContrato(req, c, texto, error)`** · _función_
+  El contrato con el formulario de firma (o con la constancia).
+
+- **`GET /:codigo`** · _ruta HTTP_
+  GET /f/:codigo: el contrato con el formulario de firma (o la constancia si ya firmo).
+
+- **`POST /:codigo`** · _ruta HTTP_
+  POST /f/:codigo { acepto, documento }: firma el contrato con los ultimos 4 digitos del documento.
+
+- **`GET /:codigo/orden`** · _ruta HTTP_
+  GET /f/:codigo/orden: la orden de viaje del contrato (informativa).
 
 ### `src/routes/gastos.ts`
 

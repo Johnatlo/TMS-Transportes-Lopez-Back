@@ -41,6 +41,7 @@ import {
 import { clienteSicetac, credencialesRndc } from "../rndc/conexion";
 import { DUENOS } from "../duenos";
 import { documentosEmpresa } from "../documentosEmpresa";
+import { contratosTerceros, MARCADORES } from "../contratosTerceros";
 import { responder } from "./cuadro";
 
 export const catalogoRouter = Router();
@@ -827,6 +828,22 @@ catalogoRouter.put("/parametros", exigirArea("ADMINISTRACION"), async (req, res)
     tarifaRetencionFuente: b.tarifaRetencionFuente !== undefined ? Number(b.tarifaRetencionFuente) : undefined,
   });
   res.json({ ...guardados, ...datosFijosEmpresa(), avisoPoliza: await parametros.revisarVigenciaPoliza() });
+});
+
+// ---------- CONTRATO CON LOS TERCEROS ----------
+/** GET /api/catalogo/contrato-terceros: la plantilla vigente del contrato de transporte con los terceros y sus marcadores. */
+catalogoRouter.get("/contrato-terceros", async (_req, res) => {
+  const p = await contratosTerceros.plantilla();
+  res.json({ texto: p?.texto ?? "", actualizadoEn: p?.creadoEn ?? null, desde: p?.desde ?? null, marcadores: MARCADORES });
+});
+
+/** PUT /api/catalogo/contrato-terceros { texto }: guarda una version nueva de la plantilla (los contratos ya mandados conservan la suya). */
+catalogoRouter.put("/contrato-terceros", exigirArea("ADMINISTRACION"), async (req, res) => {
+  await responder(res, async () => {
+    await contratosTerceros.guardarPlantilla(String(req.body?.texto ?? ""), req.usuario?.id ?? null);
+    const p = await contratosTerceros.plantilla();
+    return { texto: p?.texto ?? "", actualizadoEn: p?.creadoEn ?? null, desde: p?.desde ?? null, marcadores: MARCADORES };
+  });
 });
 
 // ---------- DOCUMENTOS DE LAS EMPRESAS ----------

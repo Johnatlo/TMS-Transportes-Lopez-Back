@@ -12,6 +12,7 @@
  * Requieren sesion.
  */
 import { Router } from "express";
+import type { RowDataPacket } from "mysql2";
 import {
   vehiculos,
   conductores,
@@ -109,6 +110,25 @@ import { estamparLogo, logoComoDataUri } from "../rndc/estampado";
 import { construirHtmlRemesa } from "../rndc/remesa-impresion";
 import { construirHtmlManifiestoContingencia } from "../rndc/manifiesto-contingencia";
 import { contingencia, datosContingencia } from "../contingencia";
+import {
+  cambiosDesdeFirma,
+  celularWhatsapp,
+  condicionesDe,
+  constanciaHtml,
+  contratosTerceros,
+  esc,
+  fechaEnLetras,
+  llenarContrato,
+  mensajeWhatsapp,
+  ordenHtml,
+  pagina,
+  textoContratoHtml,
+  tipoDocumento,
+} from "../contratosTerceros";
+import type { ContratoViaje, OrdenViaje, ValoresContrato } from "../contratosTerceros";
+import { pool } from "../db";
+import { sqlFlota } from "../flota";
+import { hoyColombia } from "../cuadro";
 import { clienteLectura, clienteRegistro, clienteSicetac, credencialesRndc } from "../rndc/conexion";
 import { listarErroresRndc, marcarErroresResueltos, registrarErrorRndc } from "../rndc/historialErrores";
 import type { DocumentoRndc } from "../rndc/historialErrores";
@@ -2371,6 +2391,8 @@ despachoRouter.get("/:id/manifiesto.pdf", async (req, res) => {
       error: "Este viaje todavia no tiene manifiesto radicado en el RNDC, asi que no hay PDF que imprimir.",
     });
   }
+  const sinFirma = await faltaFirmaContrato(viaje);
+  if (sinFirma) return res.status(409).json({ error: sinFirma });
 
   try {
     const { pdf, nombreArchivo } = await descargarPdfManifiesto(
@@ -2434,6 +2456,8 @@ despachoRouter.get("/:id/manifiesto-contingencia", async (req, res) => {
   if (!viaje) return pagina(404, "Viaje no encontrado.");
   if (viaje.estado === "ANULADO") return pagina(409, "El viaje esta anulado: no se imprime manifiesto.");
   if (viaje.origen === "PORTAL") return pagina(409, "Este viaje se expidio en el portal del RNDC: imprime el manifiesto alla.");
+  const sinFirma = await faltaFirmaContrato(viaje);
+  if (sinFirma) return pagina(409, sinFirma);
   const r = await procesarViaje(viaje.id, { soloDatos: true });
   const d = r.cuerpo as {
     error?: string;
@@ -2448,6 +2472,253 @@ despachoRouter.get("/:id/manifiesto-contingencia", async (req, res) => {
   const html = construirHtmlManifiestoContingencia(await datosContingencia(viaje, d.manifiesto, d.via ?? null, motivo));
   await contingencia.marcar(viaje.id, motivo);
   res.type("html").send(html);
+});
+
+// ---------- Contrato de transporte con el tercero (ver contratosTerceros.ts) ----------
+
+/** Fecha y hora en Colombia: "21/12/2026 05:30". */
+const enColombia = (d: Date | null | undefined, conHora = true) =>
+  d
+    ? new Date(d).toLocaleString("es-CO", {
+        timeZone: "America/Bogota",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        ...(conHora ? { hour: "2-digit", minute: "2-digit", hour12: false } : {}),
+      })
+    : null;
+
+/** true si al viaje le toca contrato: de un tercero, despachado desde SOFI despues de guardar la primera plantilla. */
+async function contratoAplica(viaje: Viaje): Promise<boolean> {
+  if (viaje.origen === "PORTAL" || !viaje.vehiculoId || viaje.estado === "ANULADO") return false;
+  const p = await contratosTerceros.plantilla();
+  if (!p || new Date(viaje.fechaCreacion) < p.desde) return false;
+  const [filas] = await pool.query<RowDataPacket[]>(`SELECT ${sqlFlota("ve")} AS flota FROM vehiculos ve WHERE ve.id = ?`, [viaje.vehiculoId]);
+  return filas[0]?.flota === "TERCERO";
+}
+
+/**
+ * Datos del viaje para el contrato: la orden de viaje (lo mismo que va al
+ * manifiesto) y los valores de los marcadores que salen del viaje.
+ */
+async function datosContrato(viaje: Viaje): Promise<{ error: string } | { orden: OrdenViaje; base: ValoresContrato }> {
+  const r = await procesarViaje(viaje.id, { soloDatos: true });
+  const d = r.cuerpo as {
+    error?: string;
+    manifiesto?: Record<string, unknown> | null;
+    errorManifiesto?: string | null;
+    via?: { codVia: string; descripcion: string } | null;
+  };
+  if (r.status !== 200 || !d.manifiesto) return { error: `No se pudieron armar los datos del viaje: ${d.error ?? d.errorManifiesto ?? "faltan datos"}.` };
+  const c = await datosContingencia(viaje, d.manifiesto, d.via ?? null, null);
+  const filas = (await viajeRemesas.findByViaje(viaje.id)).filter((f) => f.estado !== "ANULADA");
+  const citas = new Map(filas.map((f) => [f.consecutivoRemesa ?? "", f]));
+  const v = c.valores;
+  const otras = Math.round(v.retencionFopat || 0);
+  const orden: OrdenViaje = {
+    manifiesto: c.consecutivo,
+    radicado: c.radicado,
+    fechaExpedicion: c.fechaExpedicion,
+    placa: c.vehiculo.placa,
+    remolque: c.vehiculo.remolque,
+    conductor: { nombre: c.conductor.nombre, cedula: c.conductor.cedula },
+    titular: { nombre: c.titular.nombre, id: c.titular.id },
+    origen: c.origen,
+    destino: c.destino,
+    remesas: c.remesas.map((x) => ({
+      consecutivo: x.consecutivo,
+      producto: x.producto,
+      remitente: x.remitente.nombre,
+      destinatario: x.destinatario.nombre,
+      kilos: x.cantidad,
+      citaCargue: enColombia(citas.get(x.consecutivo)?.fechaHoraCargue),
+      citaDescargue: enColombia(citas.get(x.consecutivo)?.fechaHoraDescargue),
+    })),
+    valores: {
+      flete: v.total,
+      retencionFuente: v.retencionFuente,
+      retencionIca: v.retencionIca,
+      otrasRetenciones: otras,
+      anticipo: v.anticipo,
+      saldo: Math.round(v.total - v.retencionFuente - v.retencionIca - otras - v.anticipo),
+      fechaPagoSaldo: v.fechaPago,
+      lugarPago: v.lugarPago,
+    },
+    observaciones: c.observaciones,
+  };
+  const vehiculo = viaje.vehiculoId ? await vehiculos.findById(viaje.vehiculoId) : null;
+  const base: ValoresContrato = {
+    empresa: config.empresa.nombre,
+    propietario: c.titular.nombre,
+    tipo_documento: tipoDocumento(String(d.manifiesto.CODTIPOIDTITULARMANIFIESTO ?? "")),
+    documento: String(d.manifiesto.NUMIDTITULARMANIFIESTO ?? ""),
+    placa: c.vehiculo.placa,
+    marca: c.vehiculo.marca ?? vehiculo?.marca ?? "",
+    configuracion: c.vehiculo.configuracion ?? "",
+    remolque: c.vehiculo.remolque ?? "",
+    conductor: c.conductor.nombre,
+    manifiesto: c.consecutivo,
+    fecha_cargue: enColombia(viaje.fechaHoraCargue, false) ?? "",
+    origen: c.origen,
+    destino: c.destino,
+    flete: pesosContrato(v.total),
+    anticipo: pesosContrato(v.anticipo),
+  };
+  return { orden, base };
+}
+
+/** Pesos para el texto del contrato: "$ 1.800.000". */
+const pesosContrato = (v: number) => `$ ${Math.round(v).toLocaleString("es-CO")}`;
+
+/** Campos que la oficina puede completar o corregir antes de mandar el contrato. */
+const EDITABLES_CONTRATO = ["expedida_en", "marca", "modelo", "configuracion", "dias_pago", "ciudad"];
+
+/** Estado del contrato del viaje: si la firma sigue valiendo o que cambio despues de firmar. */
+async function estadoContrato(viaje: Viaje): Promise<{ contrato: ContratoViaje | null; cambios: string[]; vale: boolean }> {
+  const contrato = await contratosTerceros.delViaje(viaje.id);
+  if (!contrato || contrato.estado !== "FIRMADO") return { contrato, cambios: [], vale: false };
+  const ahora = await datosContrato(viaje);
+  if ("error" in ahora) return { contrato, cambios: [], vale: true };
+  const cambios = cambiosDesdeFirma(condicionesDe(contrato.orden), condicionesDe(ahora.orden));
+  return { contrato, cambios, vale: cambios.length === 0 };
+}
+
+/** Por que no se puede entregar el manifiesto (falta la firma del contrato), o null si se puede. */
+async function faltaFirmaContrato(viaje: Viaje): Promise<string | null> {
+  if (!(await contratoAplica(viaje))) return null;
+  const e = await estadoContrato(viaje);
+  if (e.vale) return null;
+  if (e.cambios.length)
+    return `Despues de firmar el contrato cambio ${e.cambios.join(", ")}: manda el contrato otra vez al propietario y, cuando lo firme, imprime el manifiesto.`;
+  return "El propietario del vehiculo aun no firma el contrato de este viaje: el manifiesto se entrega cuando lo firme (Documentos del viaje > Contrato del propietario).";
+}
+
+/**
+ * GET /api/despacho/:id/contrato: si al viaje le toca contrato, como va (sin
+ * mandar, pendiente, firmado, firmado pero cambio algo) y la propuesta para
+ * mandarlo: los valores que salen del viaje, los que se recuerdan de contratos
+ * anteriores de la placa o del titular y el celular del propietario.
+ */
+despachoRouter.get("/:id/contrato", async (req, res) => {
+  const viaje = await viajes.findById(Number(req.params.id));
+  if (!viaje) return res.status(404).json({ error: "Viaje no encontrado" });
+  const plantilla = await contratosTerceros.plantilla();
+  if (!(await contratoAplica(viaje))) return res.json({ aplica: false, hayPlantilla: !!plantilla });
+  const estado = await estadoContrato(viaje);
+  const datos = await datosContrato(viaje);
+  if ("error" in datos) return res.json({ aplica: true, hayPlantilla: true, error: datos.error, ...resumenContrato(estado) });
+  const anterior = await contratosTerceros.anteriorDe(datos.base.placa, datos.base.documento);
+  const previo = estado.contrato?.valores ?? anterior?.valores ?? {};
+  const valores: ValoresContrato = { ciudad: config.empresa.municipio, ...datos.base };
+  for (const k of EDITABLES_CONTRATO) if (previo[k]) valores[k] = previo[k];
+  if (datos.base.marca) valores.marca = datos.base.marca;
+  if (datos.base.configuracion) valores.configuracion = datos.base.configuracion;
+  const deTercero = await contratosTerceros.celularDe(datos.base.documento);
+  const { faltan } = llenarContrato(plantilla!.texto, { ...valores, ...fechaEnLetras(hoyColombia()) });
+  res.json({
+    aplica: true,
+    hayPlantilla: true,
+    ...resumenContrato(estado),
+    propuesta: { valores, editables: EDITABLES_CONTRATO, celular: estado.contrato?.celular ?? anterior?.celular ?? deTercero.celular ?? "" },
+    faltan,
+  });
+});
+
+/** Lo que la pantalla necesita del contrato guardado. */
+function resumenContrato(e: { contrato: ContratoViaje | null; cambios: string[]; vale: boolean }) {
+  const c = e.contrato;
+  return {
+    firmaVale: e.vale,
+    cambios: e.cambios,
+    contrato: c
+      ? {
+          estado: c.estado,
+          creadoEn: c.creadoEn,
+          venceEn: c.venceEn,
+          vencido: c.estado === "PENDIENTE" && c.venceEn.getTime() < Date.now(),
+          firmadoEn: c.firmadoEn,
+          celular: c.celular,
+          intentos: c.intentos,
+        }
+      : null,
+  };
+}
+
+/**
+ * POST /api/despacho/:id/contrato { valores, celular }: arma el contrato del
+ * viaje con la plantilla vigente (anula el anterior) y devuelve el enlace de
+ * firma y el mensaje para WhatsApp. Guarda el celular en la ficha del tercero.
+ */
+despachoRouter.post("/:id/contrato", async (req, res) => {
+  const viaje = await viajes.findById(Number(req.params.id));
+  if (!viaje) return res.status(404).json({ error: "Viaje no encontrado" });
+  if (!(await contratoAplica(viaje)))
+    return res.status(409).json({ error: "Este viaje no necesita contrato (no es de un tercero o es anterior a la plantilla)." });
+  const plantilla = (await contratosTerceros.plantilla())!;
+  const datos = await datosContrato(viaje);
+  if ("error" in datos) return res.status(422).json({ error: datos.error });
+  const dados = (req.body?.valores ?? {}) as Record<string, unknown>;
+  const valores: ValoresContrato = { ciudad: config.empresa.municipio, ...datos.base, ...fechaEnLetras(hoyColombia()) };
+  for (const k of EDITABLES_CONTRATO) if (typeof dados[k] === "string") valores[k] = String(dados[k]).trim().slice(0, 120);
+  const celularEscrito = String(req.body?.celular ?? "").trim();
+  const whatsapp = celularWhatsapp(celularEscrito);
+  if (celularEscrito && !whatsapp) return res.status(400).json({ error: "El celular debe tener 10 digitos y empezar por 3." });
+  const token = await contratosTerceros.crear({
+    viajeId: viaje.id,
+    versionId: plantilla.id,
+    valores,
+    orden: datos.orden,
+    celular: celularEscrito || null,
+    usuarioId: req.usuario?.id ?? null,
+  });
+  if (whatsapp) {
+    const t = await contratosTerceros.celularDe(valores.documento);
+    if (t.terceroId && celularWhatsapp(t.celular) !== whatsapp) await contratosTerceros.guardarCelular(t.terceroId, celularEscrito);
+  }
+  const base = (config.firma.urlBase || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
+  const enlace = `${base}/f/${token}`;
+  const mensaje = mensajeWhatsapp(valores, enlace);
+  res.json({ enlace, mensaje, whatsapp: whatsapp ? `https://wa.me/${whatsapp}?text=${encodeURIComponent(mensaje)}` : null });
+});
+
+/** GET /api/despacho/:id/contrato/documento: el contrato del viaje para leer o imprimir (con la constancia si esta firmado). */
+despachoRouter.get("/:id/contrato/documento", async (req, res) => {
+  const viaje = await viajes.findById(Number(req.params.id));
+  const c = viaje ? await contratosTerceros.delViaje(viaje.id) : null;
+  if (!viaje || !c) return res.status(404).type("html").send(pagina("Contrato", "<p>Este viaje no tiene contrato.</p>"));
+  const texto = llenarContrato((await contratosTerceros.version(c.versionId)) ?? "", c.valores).texto;
+  const pie =
+    c.estado === "FIRMADO" && c.firmadoEn && c.huella
+      ? constanciaHtml({
+          propietario: c.valores.propietario,
+          documento: c.valores.documento,
+          firmadoEn: c.firmadoEn,
+          ip: c.firmaIp,
+          agente: c.firmaAgente,
+          huella: c.huella,
+        })
+      : `<div class="caja mal">Pendiente de firma del propietario (enviado el ${enColombia(c.creadoEn)}).</div>`;
+  res
+    .type("html")
+    .send(
+      pagina(
+        `Contrato manifiesto ${c.valores.manifiesto}`,
+        `<h1>Contrato de transporte · manifiesto ${esc(c.valores.manifiesto)}</h1>${textoContratoHtml(texto)}${pie}`,
+      ),
+    );
+});
+
+/** GET /api/despacho/:id/orden: la orden de viaje (documento aparte del contrato) para imprimir o mandar. */
+despachoRouter.get("/:id/orden", async (req, res) => {
+  const viaje = await viajes.findById(Number(req.params.id));
+  if (!viaje) return res.status(404).type("html").send(pagina("Orden de viaje", "<p>Viaje no encontrado.</p>"));
+  const datos = await datosContrato(viaje);
+  if ("error" in datos)
+    return res
+      .status(422)
+      .type("html")
+      .send(pagina("Orden de viaje", `<p>${datos.error.replace(/</g, "&lt;")}</p>`));
+  res.type("html").send(pagina(`Orden de viaje ${datos.orden.manifiesto}`, `<h1>Orden de viaje · ${esc(config.empresa.nombre)}</h1>${ordenHtml(datos.orden)}`));
 });
 
 /**

@@ -858,6 +858,43 @@ export async function initSchema(): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
 
+  // Contrato de transporte con los terceros (ver contratosTerceros.ts): la
+  // plantilla por versiones (texto con marcadores) y un contrato por cargue,
+  // que el propietario firma por un enlace. Se guarda el hash del enlace, los
+  // datos con que se lleno y la constancia de la firma (no archivos).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS contrato_terceros_versiones (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      texto MEDIUMTEXT NOT NULL,
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS contratos_viaje (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      viajeId INT NOT NULL,
+      versionId INT NOT NULL,
+      tokenHash CHAR(64) NOT NULL,
+      venceEn DATETIME NOT NULL,
+      valores JSON NOT NULL,
+      orden JSON NOT NULL,
+      celular VARCHAR(30),
+      estado VARCHAR(12) NOT NULL DEFAULT 'PENDIENTE',
+      intentos INT NOT NULL DEFAULT 0,
+      huella CHAR(64),
+      firmadoEn DATETIME,
+      firmaIp VARCHAR(60),
+      firmaAgente VARCHAR(300),
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uk_contrato_token (tokenHash),
+      INDEX idx_contrato_viaje (viajeId),
+      CONSTRAINT fk_contrato_viaje FOREIGN KEY (viajeId) REFERENCES viajes(id) ON DELETE CASCADE,
+      CONSTRAINT fk_contrato_version FOREIGN KEY (versionId) REFERENCES contrato_terceros_versiones(id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
   // Codigos para recuperar la contrasena por correo. Se guarda el hash del
   // codigo, cuando vence y cuantos intentos fallidos lleva.
   await pool.query(`

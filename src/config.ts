@@ -63,9 +63,7 @@ export type NombreAmbiente = keyof typeof AMBIENTES_RNDC;
 function leerAmbiente(): NombreAmbiente {
   const valor = (process.env.RNDC_AMBIENTE ?? "pruebas").toLowerCase();
   if (valor !== "pruebas" && valor !== "produccion") {
-    throw new Error(
-      `RNDC_AMBIENTE debe ser "pruebas" o "produccion" (recibido: "${valor}")`
-    );
+    throw new Error(`RNDC_AMBIENTE debe ser "pruebas" o "produccion" (recibido: "${valor}")`);
   }
   return valor;
 }
@@ -107,7 +105,7 @@ if (ambiente === "pruebas" && apuntaAProduccion && !simular) {
   throw new Error(
     [
       "",
-      "  RNDC_AMBIENTE dice \"pruebas\", pero la URL del WSDL no es la del servidor de pruebas:",
+      '  RNDC_AMBIENTE dice "pruebas", pero la URL del WSDL no es la del servidor de pruebas:',
       `    ${wsdlUrl}`,
       "",
       "  Asi se expedirian documentos reales creyendo que se esta probando.",
@@ -118,7 +116,7 @@ if (ambiente === "pruebas" && apuntaAProduccion && !simular) {
       "  Si de verdad querias produccion, pon RNDC_AMBIENTE=produccion y agrega la",
       '  confirmacion RNDC_CONFIRMO_PRODUCCION="SI, EXPEDIR DOCUMENTOS REALES"',
       "",
-    ].join("\n")
+    ].join("\n"),
   );
 }
 
@@ -140,13 +138,18 @@ if (ambiente === "produccion" && !simular) {
         '  Si es lo que quieres, agrega al .env:  RNDC_CONFIRMO_PRODUCCION="SI, EXPEDIR DOCUMENTOS REALES"',
         "  Si querias probar, cambia:             RNDC_AMBIENTE=pruebas",
         "",
-      ].join("\n")
+      ].join("\n"),
     );
   }
 }
 
 export const config = {
   port: Number(process.env.PORT ?? 3000),
+  firma: {
+    // Direccion publica de la pagina de firma de contratos (Tailscale Funnel),
+    // p. ej. https://servidor.tailXXXX.ts.net:8443. Vacia = la del servidor que atiende.
+    urlBase: process.env.FIRMA_URL_BASE ?? "",
+  },
   empresa: {
     // Solo para encabezar los documentos que imprime la empresa.
     nombre: process.env.EMPRESA_NOMBRE ?? "Empresa de Transporte",
@@ -190,8 +193,7 @@ export const config = {
     // Actualizado 2026-09-28: rndcws2 rechaza TODAS las consultas ("WS2 No se
     // puede atender"); rndcws si las atiende. SICETAC sigue respondiendo
     // RNDC13 tambien en rndcws: es un permiso del usuario, no del servidor.
-    consultasWsdlUrl:
-      process.env.RNDC_CONSULTAS_WSDL_URL || "http://rndcws.mintransporte.gov.co:8080/wsdl/IBPMServices",
+    consultasWsdlUrl: process.env.RNDC_CONSULTAS_WSDL_URL || "http://rndcws.mintransporte.gov.co:8080/wsdl/IBPMServices",
     restUrl: process.env.RNDC_REST_URL || AMBIENTES_RNDC[ambiente].restUrl,
     usuario: process.env.RNDC_USUARIO ?? "",
     password: process.env.RNDC_PASSWORD ?? "",
@@ -228,15 +230,12 @@ export const config = {
 /** Banner de arranque: que ambiente esta activo nunca deberia ser una sorpresa. */
 export function describirAmbiente(): string {
   if (config.rndc.simular) {
-    const nota = apuntaAProduccion && ambiente === "pruebas"
-      ? "  [OJO: RNDC_WSDL_URL apunta a PRODUCCION; al apagar la simulacion no arrancara]"
-      : "";
+    const nota = apuntaAProduccion && ambiente === "pruebas" ? "  [OJO: RNDC_WSDL_URL apunta a PRODUCCION; al apagar la simulacion no arrancara]" : "";
     return `RNDC: SIMULACION (no se envia nada al Ministerio)${nota}`;
   }
   const marca = config.rndc.esProduccion ? "!!! PRODUCCION - DOCUMENTOS REALES !!!" : "PRUEBAS";
   return (
     `RNDC: ${marca} -> ${config.rndc.wsdlUrl}
-` +
-    `      Consultas (SICETAC, solo lectura) -> ${config.rndc.consultasWsdlUrl}`
+` + `      Consultas (SICETAC, solo lectura) -> ${config.rndc.consultasWsdlUrl}`
   );
 }
