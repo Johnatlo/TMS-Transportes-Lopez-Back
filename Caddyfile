@@ -5,6 +5,11 @@
 {
 	auto_https off
 	admin off
+	# Firma de contratos (:8081): solo le llega Tailscale Funnel desde el mismo
+	# servidor; se conserva su X-Forwarded-For para registrar la IP de quien firma.
+	servers :8081 {
+		trusted_proxies static private_ranges
+	}
 }
 
 :80 {
