@@ -859,6 +859,81 @@ export async function initSchema(): Promise<void> {
   `);
 
   // Contrato de transporte con los terceros (ver contratosTerceros.ts): la
+  // Inventario de mantenimiento (inventario.ts): compras por lote (quien
+  // compro: un socio o la empresa), llantas numeradas con su posicion en el
+  // vehiculo y sus movimientos, y salidas de repuestos a los vehiculos.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS inventario_compras (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      fecha DATE NOT NULL,
+      tipo VARCHAR(10) NOT NULL,
+      descripcion VARCHAR(150) NOT NULL,
+      referencia VARCHAR(80),
+      cantidad INT NOT NULL,
+      costoUnitario DECIMAL(15,2) NOT NULL DEFAULT 0,
+      socioId INT,
+      proveedor VARCHAR(120),
+      nota VARCHAR(300),
+      anulada TINYINT(1) NOT NULL DEFAULT 0,
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_inv_compra_fecha (fecha)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS llantas (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      numero INT NOT NULL UNIQUE,
+      compraId INT NOT NULL,
+      marca VARCHAR(150) NOT NULL,
+      referencia VARCHAR(80),
+      estado VARCHAR(12) NOT NULL DEFAULT 'DISPONIBLE',
+      vehiculoId INT,
+      posicion VARCHAR(20),
+      montadaDesde DATE,
+      kmMontada DECIMAL(12,0),
+      kmAnteriores DECIMAL(12,0) NOT NULL DEFAULT 0,
+      bajaFecha DATE,
+      nota VARCHAR(300),
+      UNIQUE KEY uq_llanta_posicion (vehiculoId, posicion),
+      INDEX idx_llanta_compra (compraId),
+      CONSTRAINT fk_llanta_compra FOREIGN KEY (compraId) REFERENCES inventario_compras(id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS llantas_movimientos (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      llantaId INT NOT NULL,
+      tipo VARCHAR(12) NOT NULL,
+      fecha DATE NOT NULL,
+      vehiculoId INT,
+      posicion VARCHAR(20),
+      km DECIMAL(12,0),
+      kmRodados DECIMAL(12,0),
+      nota VARCHAR(300),
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_llanta_mov (llantaId),
+      CONSTRAINT fk_llanta_mov FOREIGN KEY (llantaId) REFERENCES llantas(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS repuestos_salidas (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      compraId INT NOT NULL,
+      vehiculoId INT NOT NULL,
+      parte VARCHAR(40),
+      cantidad INT NOT NULL,
+      fecha DATE NOT NULL,
+      km DECIMAL(12,0),
+      nota VARCHAR(300),
+      anulada TINYINT(1) NOT NULL DEFAULT 0,
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_salida_vehiculo (vehiculoId),
+      CONSTRAINT fk_salida_compra FOREIGN KEY (compraId) REFERENCES inventario_compras(id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   // Copias de seguridad diarias: cada corrida de scripts/respaldo-diario.sh
   // (cron del servidor). "Sofi te cuenta" avisa si falla (respaldos.ts).
   await pool.query(`

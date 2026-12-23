@@ -35,6 +35,7 @@ import { exigirSesion } from "./auth";
 import { iniciarSincronizacionAutomatica } from "./rndc/sincronizacion";
 import { iniciarLecturaGps } from "./gps";
 import { gpsRouter } from "./routes/gps";
+import { inventarioRouter } from "./routes/inventario";
 import { cuadro, MANTENIMIENTO_CADA_MS } from "./cuadro";
 
 /**
@@ -104,6 +105,7 @@ async function main() {
   app.use("/api/control", exigirSesion, exigirArea("CONTROL"), controlRouter);
   app.use("/api/inicio", exigirSesion, inicioRouter);
   app.use("/api/gps", exigirSesion, exigirArea("RNDC"), gpsRouter);
+  app.use("/api/inventario", exigirSesion, exigirArea("RNDC"), inventarioRouter);
 
   /**
    * Frontend compilado (despliegue).

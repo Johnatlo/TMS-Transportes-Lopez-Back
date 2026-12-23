@@ -1,0 +1,94 @@
+/**
+ * API del inventario de mantenimiento (ver src/inventario.ts). Area RNDC (la
+ * flota: los mismos que ven el perfil de los vehiculos).
+ */
+import { Router } from "express";
+import { inventario } from "../inventario";
+import { responder } from "./cuadro";
+
+export const inventarioRouter = Router();
+
+/** Todo lo de la pantalla de inventario. */
+async function todo() {
+  const [compras, llantas, salidas, vehiculos, socios] = await Promise.all([
+    inventario.compras(),
+    inventario.llantas(),
+    inventario.salidas(),
+    inventario.vehiculos(),
+    inventario.socios(),
+  ]);
+  return { compras, llantas, salidas, vehiculos, socios };
+}
+
+/** GET /api/inventario: compras, llantas, salidas de repuestos, vehiculos (con odometro) y socios. */
+inventarioRouter.get("/", async (_req, res) => {
+  res.json(await todo());
+});
+
+/** GET /api/inventario/vehiculo/:id: llantas montadas y repuestos usados en un vehiculo. */
+inventarioRouter.get("/vehiculo/:id", async (req, res) => {
+  const id = Number(req.params.id);
+  const [llantas, salidas] = await Promise.all([inventario.llantas(id), inventario.salidas(id)]);
+  res.json({ llantas, salidas });
+});
+
+/** GET /api/inventario/llantas/:id/movimientos: historial de una llanta. */
+inventarioRouter.get("/llantas/:id/movimientos", async (req, res) => {
+  res.json(await inventario.movimientos(Number(req.params.id)));
+});
+
+/** POST /api/inventario/compras { fecha, tipo, descripcion, referencia?, cantidad, costoUnitario, socioId?, proveedor?, nota? }. Devuelve todo. */
+inventarioRouter.post("/compras", async (req, res) => {
+  await responder(res, async () => {
+    await inventario.registrarCompra(req.body ?? {}, req.usuario?.id ?? null);
+    return todo();
+  });
+});
+
+/** POST /api/inventario/compras/:id/anular: anula una compra sin usar. Devuelve todo. */
+inventarioRouter.post("/compras/:id/anular", async (req, res) => {
+  await responder(res, async () => {
+    await inventario.anularCompra(Number(req.params.id));
+    return todo();
+  });
+});
+
+/** POST /api/inventario/llantas/:id/montar { vehiculoId, posicion, fecha, km?, reemplazada?, nota? }. Devuelve todo. */
+inventarioRouter.post("/llantas/:id/montar", async (req, res) => {
+  await responder(res, async () => {
+    await inventario.montar(Number(req.params.id), req.body ?? {}, req.usuario?.id ?? null);
+    return todo();
+  });
+});
+
+/** POST /api/inventario/llantas/:id/desmontar { fecha, km?, destino: DISPONIBLE|BAJA, nota? }. Devuelve todo. */
+inventarioRouter.post("/llantas/:id/desmontar", async (req, res) => {
+  await responder(res, async () => {
+    await inventario.desmontar(Number(req.params.id), req.body ?? {}, req.usuario?.id ?? null);
+    return todo();
+  });
+});
+
+/** POST /api/inventario/llantas/:id/baja { fecha, nota? }: da de baja una llanta disponible. Devuelve todo. */
+inventarioRouter.post("/llantas/:id/baja", async (req, res) => {
+  await responder(res, async () => {
+    await inventario.darDeBaja(Number(req.params.id), req.body ?? {}, req.usuario?.id ?? null);
+    return todo();
+  });
+});
+
+/** POST /api/inventario/salidas { compraId, vehiculoId, cantidad, fecha, km?, parte?, nota? }: usa repuestos en un vehiculo. Devuelve todo. */
+inventarioRouter.post("/salidas", async (req, res) => {
+  await responder(res, async () => {
+    await inventario.usarRepuesto(req.body ?? {}, req.usuario?.id ?? null);
+    return todo();
+  });
+});
+
+/** POST /api/inventario/salidas/:id/anular: el repuesto vuelve al lote. Devuelve todo. */
+inventarioRouter.post("/salidas/:id/anular", async (req, res) => {
+  await responder(res, async () => {
+    await inventario.anularSalida(Number(req.params.id));
+    return todo();
+  });
+});

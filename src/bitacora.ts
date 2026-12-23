@@ -30,6 +30,10 @@ import { ErrorCuadro } from "./cuadro";
 
 /** Tablas que se registran, con su nombre en pantalla. restaurable: se puede devolver desde la papelera. */
 export const TABLAS_BITACORA: Record<string, { nombre: string; restaurable?: boolean; describe?: string[] }> = {
+  inventario_compras: { nombre: "Compra de inventario (lote)", describe: ["fecha", "tipo", "descripcion", "cantidad"] },
+  llantas: { nombre: "Llanta", describe: ["numero", "marca", "estado", "posicion"] },
+  llantas_movimientos: { nombre: "Movimiento de una llanta", describe: ["tipo", "fecha", "posicion"] },
+  repuestos_salidas: { nombre: "Salida de repuesto", describe: ["fecha", "cantidad", "parte"] },
   cuadro_viajes: { nombre: "Viaje del cuadro pagos", describe: ["placa", "manifiesto", "remision", "empresa"] },
   cuadro_anticipos: { nombre: "Anticipo (tramo)", describe: ["placa", "fecha"] },
   anticipos_tanqueo: { nombre: "Tanqueo", describe: ["placa", "fecha", "facturaBomba"] },

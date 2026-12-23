@@ -575,7 +575,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1575 funciones, componentes, métodos y rutas en 98 archivos._
+_1614 funciones, componentes, métodos y rutas en 100 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -613,6 +613,7 @@ _1575 funciones, componentes, métodos y rutas en 98 archivos._
 - [`src/index.ts`](#srcindexts) (1)
 - [`src/inicioResumen.ts`](#srcinicioresuments) (20)
 - [`src/inicioUsuario.ts`](#srciniciousuariots) (6)
+- [`src/inventario.ts`](#srcinventariots) (28)
 - [`src/liquidacionDuenos.ts`](#srcliquidacionduenosts) (15)
 - [`src/nomina.ts`](#srcnominats) (48)
 - [`src/nominaVehiculos.ts`](#srcnominavehiculosts) (4)
@@ -654,6 +655,7 @@ _1575 funciones, componentes, métodos y rutas en 98 archivos._
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (46)
 - [`src/routes/gps.ts`](#srcroutesgpsts) (4)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
+- [`src/routes/inventario.ts`](#srcroutesinventariots) (11)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
 - [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (33)
@@ -3633,6 +3635,113 @@ _1575 funciones, componentes, métodos y rutas en 98 archivos._
 
   - **`inicioUsuario.borrar(usuarioId)`** · _método_
     Vuelve al inicio de su rol (borra el guardado).
+
+### `src/inventario.ts`
+
+> Inventario de repuestos y llantas de la flota propia (mantenimiento, fase 2).
+>
+> Como lo pidio la gerencia (23/12/2026), lo mas sencillo posible:
+> - Una COMPRA es un lote: quien compro (un socio o la empresa), fecha,
+>   proveedor, que es, cuantas y el costo por unidad. No se lleva donde esta
+>   guardado (casas de los socios, vehiculos): solo que existe.
+> - Las LLANTAS se numeran una por una al registrar la compra (LL-0001...),
+>   con su marca y medida. Se montan en una posicion de un vehiculo (la misma
+>   de la vista desde abajo: "llanta-16"), se mueven (rotacion), se
+>   desmontan o se dan de baja. Con el odometro del GPS se saben los km que
+>   ha rodado cada una.
+> - Los demas REPUESTOS se llevan por cantidad: cada salida a un vehiculo
+>   descuenta del lote.
+> Lo que un socio le debe a otro por repuestos se arma en una fase siguiente
+> con estos datos (quien compro y en que vehiculo quedo).
+
+- **`numeroLlanta(n)`** · _función_
+  Numero visible de una llanta: 7 -> "LL-0007".
+
+- **`kmEntre(desde, hasta)`** · _función_
+  Km rodados entre dos lecturas del odometro (null si falta una o la resta no tiene sentido).
+
+- **`texto(v, max)`** · _función_
+  Texto recortado o null si viene vacio.
+
+- **`fechaValida(v)`** · _función_
+  Fecha "AAAA-MM-DD" valida (por defecto hoy en Colombia).
+
+- **`kmValido(v)`** · _función_
+  Km del odometro (vacio = null).
+
+- **`validarCompra(d)`** · _función_
+  Valida una compra. Exportado para las pruebas.
+
+- **`posicionValida(v)`** · _función_
+  Posicion de llanta valida ("llanta-1" a "llanta-60").
+
+- **`odometros()`** · _función_
+  Odometro actual de los vehiculos (por id).
+
+- **`odometroDe(c, vehiculoId)`** · _función_
+  Odometro del GPS de un vehiculo (null si no tiene GPS).
+
+- **`kmDe(c, vehiculoId, escrito)`** · _función_
+  Km para un movimiento: el escrito o, si no hay, el odometro del GPS. El
+  escrito no puede pasar del odometro actual (un error de digitacion daria
+  km rodados imposibles); menos si, porque el movimiento puede ser de antes.
+
+- **`aLlanta(r, odo)`** · _función_
+  Pasa una fila de llantas a Llanta.
+
+- **`llantaParaCambiar(c, id)`** · _función_
+  Lee una llanta con candado dentro de una transaccion.
+
+- **`enTransaccion(fn)`** · _función_
+  Ejecuta fn en una transaccion.
+
+- **`desmontarEn(c, l, fecha, km, destino, nota, usuarioId)`** · _función_
+  Desmonta una llanta montada: guarda el movimiento y suma sus km.
+
+- **`inventario`** · _módulo_
+  Lectura y escritura del inventario.
+
+  - **`inventario.vehiculos()`** · _método_
+    Vehiculos de la flota propia con su odometro.
+
+  - **`inventario.socios()`** · _método_
+    Socios activos (quien puede comprar).
+
+  - **`inventario.compras()`** · _método_
+    Compras vigentes, las mas recientes primero, con lo que queda disponible.
+
+  - **`inventario.llantas(vehiculoId)`** · _método_
+    Todas las llantas (o las de un vehiculo montadas).
+
+  - **`inventario.salidas(vehiculoId)`** · _método_
+    Salidas de repuestos (de un vehiculo, o las ultimas 300).
+
+  - **`inventario.registrarCompra(d, usuarioId)`** · _método_
+    Registra una compra. Si son llantas, crea cada una con su numero. Devuelve el id.
+
+  - **`inventario.anularCompra(id)`** · _método_
+    Anula una compra que aun no se ha usado (ninguna llanta montada ni repuesto sacado).
+
+  - **`inventario.montar(id, d, usuarioId)`** · _método_
+    Monta una llanta en una posicion de un vehiculo. Si la llanta ya estaba
+    montada en otra posicion (rotacion), primero la desmonta. Si la posicion
+    esta ocupada, la llanta que estaba se desmonta y queda `reemplazada`
+    (DISPONIBLE o BAJA); sin eso, error.
+
+  - **`inventario.desmontar(id, d, usuarioId)`** · _método_
+    Desmonta una llanta: queda DISPONIBLE o de BAJA.
+
+  - **`inventario.darDeBaja(id, d, usuarioId)`** · _método_
+    Da de baja una llanta disponible (desgaste, pinchazo sin arreglo...).
+
+  - **`inventario.movimientos(id)`** · _método_
+    Historial de movimientos de una llanta (lo mas reciente primero).
+
+  - **`inventario.usarRepuesto(d, usuarioId)`** · _método_
+    Saca repuestos de un lote para un vehiculo.
+
+  - **`inventario.anularSalida(id)`** · _método_
+    Anula una salida de repuesto (vuelve al lote).
 
 ### `src/liquidacionDuenos.ts`
 
@@ -7281,6 +7390,44 @@ _1575 funciones, componentes, métodos y rutas en 98 archivos._
 - **`GET /resumen`** · _ruta HTTP_
   GET /api/inicio/resumen?partes=sofi,cifras,cobros,rentabilidad,reparto: las
   partes pedidas que el rol puede ver (sin partes, todas las suyas).
+
+### `src/routes/inventario.ts`
+
+> API del inventario de mantenimiento (ver src/inventario.ts). Area RNDC (la
+> flota: los mismos que ven el perfil de los vehiculos).
+
+- **`todo()`** · _función_
+  Todo lo de la pantalla de inventario.
+
+- **`GET /`** · _ruta HTTP_
+  GET /api/inventario: compras, llantas, salidas de repuestos, vehiculos (con odometro) y socios.
+
+- **`GET /vehiculo/:id`** · _ruta HTTP_
+  GET /api/inventario/vehiculo/:id: llantas montadas y repuestos usados en un vehiculo.
+
+- **`GET /llantas/:id/movimientos`** · _ruta HTTP_
+  GET /api/inventario/llantas/:id/movimientos: historial de una llanta.
+
+- **`POST /compras`** · _ruta HTTP_
+  POST /api/inventario/compras { fecha, tipo, descripcion, referencia?, cantidad, costoUnitario, socioId?, proveedor?, nota? }. Devuelve todo.
+
+- **`POST /compras/:id/anular`** · _ruta HTTP_
+  POST /api/inventario/compras/:id/anular: anula una compra sin usar. Devuelve todo.
+
+- **`POST /llantas/:id/montar`** · _ruta HTTP_
+  POST /api/inventario/llantas/:id/montar { vehiculoId, posicion, fecha, km?, reemplazada?, nota? }. Devuelve todo.
+
+- **`POST /llantas/:id/desmontar`** · _ruta HTTP_
+  POST /api/inventario/llantas/:id/desmontar { fecha, km?, destino: DISPONIBLE|BAJA, nota? }. Devuelve todo.
+
+- **`POST /llantas/:id/baja`** · _ruta HTTP_
+  POST /api/inventario/llantas/:id/baja { fecha, nota? }: da de baja una llanta disponible. Devuelve todo.
+
+- **`POST /salidas`** · _ruta HTTP_
+  POST /api/inventario/salidas { compraId, vehiculoId, cantidad, fecha, km?, parte?, nota? }: usa repuestos en un vehiculo. Devuelve todo.
+
+- **`POST /salidas/:id/anular`** · _ruta HTTP_
+  POST /api/inventario/salidas/:id/anular: el repuesto vuelve al lote. Devuelve todo.
 
 ### `src/routes/nomina.ts`
 
