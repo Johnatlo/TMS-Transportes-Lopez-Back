@@ -170,19 +170,63 @@ Antes de borrar, sacar un respaldo (sección 8).
 
 ## 8. Respaldos
 
-`npm run respaldo` es para la instalación sin Docker. Con Docker, el volcado se
-saca del contenedor de MySQL:
+### 8.1 Copia diaria (automática)
+
+`scripts/respaldo-diario.sh` corre cada noche a las 2:00 a. m. de Colombia
+(cron `/etc/cron.d/sofi-respaldo`, 07:00 UTC):
+
+1. Saca el volcado de MySQL del contenedor y revisa que esté completo.
+2. Lo comprime y lo **cifra** (AES-256) con la clave de `/root/.sofi-respaldo-clave`.
+3. Lo guarda en `/opt/respaldos/diarios/` (quedan los últimos 14 días).
+4. Lo manda por **Taildrop** al PC de la oficina (`servidor-lopez`), que lo
+   recibe en su carpeta **Descargas** como `SOFI-copia-AAAA-MM-DD_HHMM.sql.gz.gpg`.
+   Si el PC está apagado, se manda la noche siguiente.
+5. Anota el resultado en la tabla `respaldos`. Si en 30 horas no hay copia buena,
+   o si en 3 días ninguna llegó al PC, avisa en "Sofi te cuenta" (rol TOTAL).
+
+El registro de cada noche queda en `/var/log/sofi-respaldo.log`.
+
+**La clave** está en el servidor y una copia la guarda el dueño fuera de él
+(gestor de contraseñas o impresa). **Sin la clave las copias no se pueden abrir**,
+y si el servidor se pierde, la del servidor se pierde con él. Nunca guardarla
+en el PC de la oficina junto a las copias ni en el repositorio.
+
+Instalarlo en un servidor nuevo (una vez):
 
 ```bash
-mkdir -p ../respaldos
-docker compose --env-file .env.production exec -T mysql \
-  sh -c 'mysqldump -u root -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --triggers "$MYSQL_DATABASE"' \
-  | gzip > ../respaldos/rndc_tms-$(date +%F_%H%M).sql.gz
+chmod +x /opt/tms/scripts/respaldo-diario.sh
+# Clave nueva (o copiar la que ya se tiene, para poder abrir las copias viejas)
+[ -s /root/.sofi-respaldo-clave ] || (umask 077; openssl rand -base64 32 > /root/.sofi-respaldo-clave)
+echo '0 7 * * * root /opt/tms/scripts/respaldo-diario.sh >> /var/log/sofi-respaldo.log 2>&1' > /etc/cron.d/sofi-respaldo
+/opt/tms/scripts/respaldo-diario.sh   # primera copia, para probar
 ```
 
-Programarlo a diario (cron en Linux, por ejemplo a las 23:30), borrar los de más
-de 30 días y copiar la carpeta `respaldos/` **fuera del servidor**. Un respaldo
-en el mismo disco no sirve si el disco falla.
+Copia a mano antes de algo delicado: correr `/opt/tms/scripts/respaldo-diario.sh`.
+
+### 8.2 Restaurar una copia
+
+Con la clave en un archivo (`clave.txt`) y la copia. En Windows sirve la consola
+de Git Bash, que trae `gpg`:
+
+```bash
+# 1. Descifrar y descomprimir
+gpg --batch --pinentry-mode loopback --passphrase-file clave.txt \
+  -d SOFI-copia-2026-12-23_0200.sql.gz.gpg | gunzip > copia.sql
+# 2. Cargarla en una base NUEVA primero y revisarla (no encima de la buena)
+mysql -u root -p -e "CREATE DATABASE rndc_tms_restaurada"
+mysql -u root -p rndc_tms_restaurada < copia.sql
+```
+
+En el servidor (Docker), para reemplazar la base de producción solo si se
+perdió (antes sacar una copia de lo que haya):
+
+```bash
+cat copia.sql | docker compose --env-file .env.production exec -T mysql \
+  sh -c 'mysql -u root -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"'
+```
+
+Borrar `copia.sql` y `clave.txt` al terminar: la copia descifrada tiene todos
+los datos.
 
 Los datos viven en el volumen `mysql-data`. `docker compose down` lo conserva;
 **`docker compose down -v` lo borra**: no usar `-v`.

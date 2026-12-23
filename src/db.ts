@@ -859,6 +859,20 @@ export async function initSchema(): Promise<void> {
   `);
 
   // Contrato de transporte con los terceros (ver contratosTerceros.ts): la
+  // Copias de seguridad diarias: cada corrida de scripts/respaldo-diario.sh
+  // (cron del servidor). "Sofi te cuenta" avisa si falla (respaldos.ts).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS respaldos (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      inicio DATETIME NOT NULL,
+      fin DATETIME NOT NULL,
+      ok TINYINT(1) NOT NULL DEFAULT 0,
+      archivo VARCHAR(120),
+      bytes BIGINT NOT NULL DEFAULT 0,
+      enviadoPc TINYINT(1) NOT NULL DEFAULT 0,
+      mensaje VARCHAR(500)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   // plantilla por versiones (texto con marcadores) y un contrato por cargue,
   // que el propietario firma por un enlace. Se guarda el hash del enlace, los
   // datos con que se lleno y la constancia de la firma (no archivos).

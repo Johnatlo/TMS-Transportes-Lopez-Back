@@ -25,6 +25,8 @@ import type { FilaCuadro } from "./cuadro";
 import { revisarVencimientos } from "./alertas";
 import type { AlertaDocumento } from "./alertas";
 import { documentosEmpresa, NOMBRE_EMPRESA } from "./documentosEmpresa";
+import { avisoCopias, estadoCopias } from "./respaldos";
+import type { AvisoCopias } from "./respaldos";
 import type { DocumentoEmpresa } from "./documentosEmpresa";
 import { alertaContingencia, alertaFacturacion, alertaPapeles, diasEntre, DIAS_PAPELES_DEMORADOS, SEGUIMIENTO_DESDE, seguimiento } from "./seguimiento";
 import type { NivelAlerta } from "./seguimiento";
@@ -315,6 +317,8 @@ export interface EntradaIncidencias {
   fletesAutomaticos: number;
   /** Vueltas de anticipo sin viaje asignado. */
   vueltasSinViaje: number;
+  /** Aviso de las copias de seguridad (solo para el rol TOTAL; null si van bien). */
+  copias?: AvisoCopias | null;
 }
 
 /** Nombre de cada estado de error o de envio. */
@@ -359,6 +363,7 @@ export function prioridadIncidencias(e: EntradaIncidencias): PrioridadSofi {
   if (e.errorSincronizacion) {
     sistema.push({ nivel: "urgente", texto: "La sincronizacion con el RNDC fallo", detalle: e.errorSincronizacion.slice(0, 200), ruta: "/historial" });
   }
+  if (e.copias) sistema.push({ ...e.copias, ruta: "/" });
   if (e.fletesAutomaticos) {
     sistema.push({
       nivel: "atencion",
@@ -613,7 +618,7 @@ export async function resumenInicio(rol: Rol, pedidas: ParteResumen[]): Promise<
         const [alertas, empresa, incidencias, vigilar, proveedores] = await Promise.all([
           revisarVencimientos(),
           documentosEmpresa.listar(),
-          leerIncidencias(filas, hoy),
+          leerIncidencias(filas, hoy).then(async (e) => ({ ...e, copias: rol === "TOTAL" ? avisoCopias(await estadoCopias(), new Date()) : null })),
           vigilados(),
           puede(rol, "GASTOS") ? cuentasPagar.porVencer() : Promise.resolve(null),
         ]);

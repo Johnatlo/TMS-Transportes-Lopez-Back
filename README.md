@@ -575,7 +575,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1573 funciones, componentes, métodos y rutas en 97 archivos._
+_1575 funciones, componentes, métodos y rutas en 98 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -627,6 +627,7 @@ _1573 funciones, componentes, métodos y rutas en 97 archivos._
 - [`src/rentabilidad.ts`](#srcrentabilidadts) (17)
 - [`src/repo.ts`](#srcrepots) (96)
 - [`src/reportes.ts`](#srcreportests) (10)
+- [`src/respaldos.ts`](#srcrespaldosts) (2)
 - [`src/retenciones.ts`](#srcretencionests) (8)
 - [`src/revisionAnticipos.ts`](#srcrevisionanticiposts) (12)
 - [`src/rndc/builders.ts`](#srcrndcbuildersts) (44)
@@ -4902,6 +4903,19 @@ _1573 funciones, componentes, métodos y rutas en 97 archivos._
 
   - **`reportes.bomba(q, hoy)`** · _método_
     Reporte de la bomba entre dos fechas ({ desde, hasta }).
+
+### `src/respaldos.ts`
+
+> Copias de seguridad diarias: el script scripts/respaldo-diario.sh (cron del
+> servidor) anota cada corrida en la tabla respaldos. Aqui se lee la ultima
+> para avisar en "Sofi te cuenta" (solo al rol TOTAL) si la copia no se hizo
+> o no esta llegando al PC de la oficina.
+
+- **`avisoCopias(e, ahora)`** · _función_
+  Decide si hay que avisar. Sin corridas anotadas no avisa (p. ej. en el equipo de desarrollo).
+
+- **`estadoCopias()`** · _función_
+  Lee el estado de las copias de la tabla respaldos.
 
 ### `src/retenciones.ts`
 
