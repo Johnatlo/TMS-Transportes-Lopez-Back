@@ -368,6 +368,53 @@ export const inventario = {
     });
   },
 
+  /**
+   * Corrige una compra: fecha, que es, referencia, costo, quien compro,
+   * proveedor, nota y cantidad. El tipo no cambia. Si son llantas, la marca y
+   * la medida se corrigen tambien en cada llanta; subir la cantidad agrega
+   * llantas nuevas y bajarla quita las ultimas que nunca se han montado. En
+   * repuestos la cantidad no puede quedar por debajo de lo ya usado. Las
+   * cuentas entre socios se recalculan solas con el costo y el comprador nuevos.
+   */
+  async editarCompra(id: number, d: Record<string, unknown>): Promise<void> {
+    await enTransaccion(async (c) => {
+      const [[k]] = await c.query<RowDataPacket[]>("SELECT * FROM inventario_compras WHERE id = ? AND anulada = 0 FOR UPDATE", [id]);
+      if (!k) throw new ErrorCuadro("Esa compra ya no existe.");
+      const v = validarCompra({ ...d, tipo: k.tipo });
+      if (v.socioId !== null) {
+        const [[s]] = await c.query<RowDataPacket[]>("SELECT id FROM socios WHERE id = ?", [v.socioId]);
+        if (!s) throw new ErrorCuadro("Ese socio no existe.");
+      }
+      const antes = Number(k.cantidad);
+      if (v.tipo === "LLANTA") {
+        if (v.cantidad > antes) {
+          const [[m]] = await c.query<RowDataPacket[]>("SELECT COALESCE(MAX(numero), 0) AS n FROM llantas FOR UPDATE");
+          const desde = Number(m.n) + 1;
+          const filas = Array.from({ length: v.cantidad - antes }, (_, i) => [desde + i, id, v.descripcion, v.referencia, "DISPONIBLE"]);
+          await c.query("INSERT INTO llantas (numero, compraId, marca, referencia, estado) VALUES ?", [filas]);
+        } else if (v.cantidad < antes) {
+          const quitar = antes - v.cantidad;
+          const [libres] = await c.query<RowDataPacket[]>(
+            `SELECT l.id FROM llantas l WHERE l.compraId = ? AND l.estado = 'DISPONIBLE'
+                AND NOT EXISTS (SELECT 1 FROM llantas_movimientos m WHERE m.llantaId = l.id) ORDER BY l.numero DESC LIMIT ?`,
+            [id, quitar],
+          );
+          if (libres.length < quitar)
+            throw new ErrorCuadro(`Solo se pueden quitar ${libres.length} llantas de esta compra: las demas ya se montaron o se dieron de baja.`);
+          await c.query("DELETE FROM llantas WHERE id IN (?)", [libres.map((l) => l.id)]);
+        }
+        await c.query("UPDATE llantas SET marca = ?, referencia = ? WHERE compraId = ?", [v.descripcion, v.referencia, id]);
+      } else {
+        const [[u]] = await c.query<RowDataPacket[]>("SELECT COALESCE(SUM(cantidad), 0) AS n FROM repuestos_salidas WHERE compraId = ? AND anulada = 0", [id]);
+        if (v.cantidad < Number(u.n)) throw new ErrorCuadro(`De esta compra ya se usaron ${Number(u.n)}: la cantidad no puede ser menor.`);
+      }
+      await c.query(
+        "UPDATE inventario_compras SET fecha = ?, descripcion = ?, referencia = ?, cantidad = ?, costoUnitario = ?, socioId = ?, proveedor = ?, nota = ? WHERE id = ?",
+        [v.fecha, v.descripcion, v.referencia, v.cantidad, v.costoUnitario, v.socioId, v.proveedor, v.nota, id],
+      );
+    });
+  },
+
   /** Anula una compra que aun no se ha usado (ninguna llanta montada ni repuesto sacado). */
   async anularCompra(id: number): Promise<void> {
     await enTransaccion(async (c) => {

@@ -575,7 +575,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1626 funciones, componentes, métodos y rutas en 101 archivos._
+_1628 funciones, componentes, métodos y rutas en 101 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -614,7 +614,7 @@ _1626 funciones, componentes, métodos y rutas en 101 archivos._
 - [`src/index.ts`](#srcindexts) (1)
 - [`src/inicioResumen.ts`](#srcinicioresuments) (20)
 - [`src/inicioUsuario.ts`](#srciniciousuariots) (6)
-- [`src/inventario.ts`](#srcinventariots) (34)
+- [`src/inventario.ts`](#srcinventariots) (35)
 - [`src/liquidacionDuenos.ts`](#srcliquidacionduenosts) (15)
 - [`src/nomina.ts`](#srcnominats) (48)
 - [`src/nominaVehiculos.ts`](#srcnominavehiculosts) (4)
@@ -656,7 +656,7 @@ _1626 funciones, componentes, métodos y rutas en 101 archivos._
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (46)
 - [`src/routes/gps.ts`](#srcroutesgpsts) (4)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
-- [`src/routes/inventario.ts`](#srcroutesinventariots) (14)
+- [`src/routes/inventario.ts`](#srcroutesinventariots) (15)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
 - [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (33)
@@ -3750,6 +3750,14 @@ _1626 funciones, componentes, métodos y rutas en 101 archivos._
 
   - **`inventario.registrarCompra(d, usuarioId)`** · _método_
     Registra una compra. Si son llantas, crea cada una con su numero. Devuelve el id.
+
+  - **`inventario.editarCompra(id, d)`** · _método_
+    Corrige una compra: fecha, que es, referencia, costo, quien compro,
+    proveedor, nota y cantidad. El tipo no cambia. Si son llantas, la marca y
+    la medida se corrigen tambien en cada llanta; subir la cantidad agrega
+    llantas nuevas y bajarla quita las ultimas que nunca se han montado. En
+    repuestos la cantidad no puede quedar por debajo de lo ya usado. Las
+    cuentas entre socios se recalculan solas con el costo y el comprador nuevos.
 
   - **`inventario.anularCompra(id)`** · _método_
     Anula una compra que aun no se ha usado (ninguna llanta montada ni repuesto sacado).
@@ -7444,7 +7452,8 @@ _1626 funciones, componentes, métodos y rutas en 101 archivos._
 ### `src/routes/inventario.ts`
 
 > API del inventario de mantenimiento (ver src/inventario.ts). Area RNDC (la
-> flota: los mismos que ven el perfil de los vehiculos).
+> flota: los mismos que ven el perfil de los vehiculos), tambien las cuentas
+> entre socios por repuestos (las administrativas las ven desde el 23/12/2026).
 
 - **`todo()`** · _función_
   Todo lo de la pantalla de inventario.
@@ -7460,6 +7469,9 @@ _1626 funciones, componentes, métodos y rutas en 101 archivos._
 
 - **`POST /compras`** · _ruta HTTP_
   POST /api/inventario/compras { fecha, tipo, descripcion, referencia?, cantidad, costoUnitario, socioId?, proveedor?, nota? }. Devuelve todo.
+
+- **`PUT /compras/:id`** · _ruta HTTP_
+  PUT /api/inventario/compras/:id { fecha, descripcion, referencia?, cantidad, costoUnitario, socioId?, proveedor?, nota? }: corrige una compra. Devuelve todo.
 
 - **`POST /compras/:id/anular`** · _ruta HTTP_
   POST /api/inventario/compras/:id/anular: anula una compra sin usar. Devuelve todo.

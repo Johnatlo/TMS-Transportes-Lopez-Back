@@ -1,9 +1,9 @@
 /**
  * API del inventario de mantenimiento (ver src/inventario.ts). Area RNDC (la
- * flota: los mismos que ven el perfil de los vehiculos).
+ * flota: los mismos que ven el perfil de los vehiculos), tambien las cuentas
+ * entre socios por repuestos (las administrativas las ven desde el 23/12/2026).
  */
 import { Router } from "express";
-import { exigirArea } from "../accesos";
 import { cuentasRepuestos, inventario } from "../inventario";
 import { responder } from "./cuadro";
 
@@ -42,6 +42,14 @@ inventarioRouter.get("/llantas/:id/movimientos", async (req, res) => {
 inventarioRouter.post("/compras", async (req, res) => {
   await responder(res, async () => {
     await inventario.registrarCompra(req.body ?? {}, req.usuario?.id ?? null);
+    return todo();
+  });
+});
+
+/** PUT /api/inventario/compras/:id { fecha, descripcion, referencia?, cantidad, costoUnitario, socioId?, proveedor?, nota? }: corrige una compra. Devuelve todo. */
+inventarioRouter.put("/compras/:id", async (req, res) => {
+  await responder(res, async () => {
+    await inventario.editarCompra(Number(req.params.id), req.body ?? {});
     return todo();
   });
 });
@@ -94,14 +102,14 @@ inventarioRouter.post("/salidas/:id/anular", async (req, res) => {
   });
 });
 
-// ---------- CUENTAS ENTRE SOCIOS POR REPUESTOS (solo quien ve el reparto de los socios) ----------
+// ---------- CUENTAS ENTRE SOCIOS POR REPUESTOS (todos los que ven el inventario, 23/12/2026) ----------
 /** GET /api/inventario/cuentas: saldos entre socios, pagos y lo usado sin dueno. */
-inventarioRouter.get("/cuentas", exigirArea("REPARTO"), async (_req, res) => {
+inventarioRouter.get("/cuentas", async (_req, res) => {
   res.json(await cuentasRepuestos.resumen());
 });
 
 /** POST /api/inventario/cuentas/pagos { fecha, deudorId, acreedorId (null = la empresa), monto, nota? }. Devuelve las cuentas. */
-inventarioRouter.post("/cuentas/pagos", exigirArea("REPARTO"), async (req, res) => {
+inventarioRouter.post("/cuentas/pagos", async (req, res) => {
   await responder(res, async () => {
     await cuentasRepuestos.registrarPago(req.body ?? {}, req.usuario?.id ?? null);
     return cuentasRepuestos.resumen();
@@ -109,7 +117,7 @@ inventarioRouter.post("/cuentas/pagos", exigirArea("REPARTO"), async (req, res) 
 });
 
 /** POST /api/inventario/cuentas/pagos/:id/anular. Devuelve las cuentas. */
-inventarioRouter.post("/cuentas/pagos/:id/anular", exigirArea("REPARTO"), async (req, res) => {
+inventarioRouter.post("/cuentas/pagos/:id/anular", async (req, res) => {
   await responder(res, async () => {
     await cuentasRepuestos.anularPago(Number(req.params.id));
     return cuentasRepuestos.resumen();
