@@ -3,9 +3,11 @@ import {
   cambiosDesdeFirma,
   celularWhatsapp,
   condicionesDe,
-  documentoCorrecto,
+  diasEntre,
+  documentoContratoHtml,
   esc,
   fechaEnLetras,
+  firmaValida,
   hashToken,
   huellaContrato,
   llenarContrato,
@@ -46,12 +48,21 @@ describe("contrato con los terceros", () => {
     expect(r.faltan).toEqual(["modelo"]);
   });
 
-  test("la firma pide los ultimos 4 digitos del documento", () => {
-    expect(documentoCorrecto("1234567890", "7890")).toBe(true);
-    expect(documentoCorrecto("C 1.234.567.890", "7890")).toBe(true);
-    expect(documentoCorrecto("1234567890", "7891")).toBe(false);
-    expect(documentoCorrecto("1234567890", "890")).toBe(false);
-    expect(documentoCorrecto("123", "0123")).toBe(false);
+  test("la firma es un PNG en data URL de tamano razonable", () => {
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(800, 1)]).toString("base64");
+    expect(firmaValida(`data:image/png;base64,${png}`)).toBe(true);
+    expect(firmaValida("data:image/png;base64,AAAA")).toBe(false);
+    expect(firmaValida(`data:image/jpeg;base64,${png}`)).toBe(false);
+    expect(firmaValida(`data:image/png;base64,${Buffer.alloc(900, 1).toString("base64")}`)).toBe(false);
+    expect(firmaValida(`data:image/png;base64,${png}"><script>`)).toBe(false);
+    expect(firmaValida(`data:image/png;base64,${"A".repeat(400_000)}`)).toBe(false);
+    expect(firmaValida(undefined)).toBe(false);
+  });
+
+  test("dias para pagar el saldo: de la fecha de cargue a la de pago", () => {
+    expect(diasEntre("01/12/2026", "31/12/2026")).toBe(30);
+    expect(diasEntre("2026-12-01", "2027-01-15")).toBe(45);
+    expect(diasEntre("01/12/2026", null)).toBe(null);
   });
 
   test("si cambia el flete o el anticipo despues de firmar, la firma ya no vale", () => {
@@ -83,13 +94,35 @@ describe("contrato con los terceros", () => {
     expect(a.hash).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  test("la huella cambia si cambia el texto o la orden", () => {
-    const h = huellaContrato("texto", orden());
-    expect(huellaContrato("texto", orden())).toBe(h);
-    expect(huellaContrato("texto.", orden())).not.toBe(h);
+  test("la huella cambia si cambia el texto, la orden o la firma", () => {
+    const h = huellaContrato("texto", orden(), "firma");
+    expect(huellaContrato("texto", orden(), "firma")).toBe(h);
+    expect(huellaContrato("texto.", orden(), "firma")).not.toBe(h);
+    expect(huellaContrato("texto", orden(), "otra")).not.toBe(h);
     const o = orden();
     o.valores.anticipo = 1;
-    expect(huellaContrato("texto", o)).not.toBe(h);
+    expect(huellaContrato("texto", o, "firma")).not.toBe(h);
+  });
+
+  test("el documento escapa los datos y muestra la firma o el espacio pendiente", () => {
+    const empresa = { nombre: "Empresa <S.A.S>", nit: "900", direccion: "", telefono: "", municipio: "Soacha" };
+    const valores = { propietario: "Ana <b>", documento: "123", tipo_documento: "NIT", fecha_cargue: "01/12/2026" };
+    const sin = documentoContratoHtml({ texto: "CLÁUSULA PRIMERA.\nTexto.", valores, orden: orden(), empresa, logo: null, firma: null });
+    expect(sin).toContain("Pendiente de firma");
+    expect(sin).toContain("Ana &lt;b&gt;");
+    expect(sin).toContain("Empresa &lt;S.A.S&gt;");
+    expect(sin).not.toContain("Ana <b>");
+    const con = documentoContratoHtml({
+      texto: "x",
+      valores,
+      orden: orden(),
+      empresa,
+      logo: null,
+      firma: { imagen: "data:image/png;base64,AAA", firmadoEn: new Date("2026-12-01T15:00:00Z"), ip: "1.2.3.4", agente: "Movil", huella: "abc" },
+    });
+    expect(con).toContain('<img src="data:image/png;base64,AAA"');
+    expect(con).toContain("Huella del documento (SHA-256): abc");
+    expect(con).not.toContain("Pendiente de firma");
   });
 
   test("fecha en letras, tipo de documento y texto seguro en HTML", () => {

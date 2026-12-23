@@ -886,6 +886,7 @@ export async function initSchema(): Promise<void> {
       firmadoEn DATETIME,
       firmaIp VARCHAR(60),
       firmaAgente VARCHAR(300),
+      firmaImagen MEDIUMTEXT,
       creadoPorId INT,
       creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       UNIQUE KEY uk_contrato_token (tokenHash),
@@ -1430,6 +1431,8 @@ export async function initSchema(): Promise<void> {
     ["vehiculos", "gpsUsuario", "VARCHAR(100)"],
     ["vehiculos", "gpsClaveCifrada", "TEXT"],
     ["empresas_monitoreo", "urlPlataforma", "VARCHAR(300)"],
+    // Firma con el dedo del contrato del tercero (PNG en data URL).
+    ["contratos_viaje", "firmaImagen", "MEDIUMTEXT"],
   ];
 
   // Ajustes de columnas existentes (no son altas, son cambios de definicion).

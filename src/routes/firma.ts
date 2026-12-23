@@ -3,43 +3,54 @@
  *
  * Es lo unico de SOFI que se publica a internet (por Tailscale Funnel, en un
  * puerto aparte que solo deja pasar /f/*): el propietario abre el enlace en
- * el celular, lee el contrato y firma con los ultimos 4 digitos de su
- * documento. HTML simple, sin scripts ni la aplicacion, y sin sesion: el
- * codigo largo del enlace es la llave.
+ * el celular, lee el contrato, marca "acepto" y firma con el dedo. HTML
+ * simple, sin la aplicacion y sin sesion: el codigo largo del enlace es la
+ * llave. El unico script es el del recuadro de la firma (con nonce en la CSP).
  *
- * - GET  /f/:codigo         el contrato y el formulario (o la constancia si ya firmo).
- * - POST /f/:codigo         firma: { documento, acepto }.
+ * - GET  /f/logo.png        el logo del membrete.
+ * - GET  /f/:codigo         el contrato y el recuadro de firma (o el contrato firmado).
+ * - POST /f/:codigo         firma: { acepto, firma (PNG en data URL) }.
  * - GET  /f/:codigo/orden   la orden de viaje (informativa).
  *
- * Limite de pedidos por IP y MAX_INTENTOS con el documento por enlace.
+ * Limite de pedidos por IP.
  */
+import { randomBytes } from "crypto";
 import express, { Router } from "express";
 import type { Request, Response } from "express";
 import {
-  constanciaHtml,
   contratosTerceros,
-  documentoCorrecto,
+  documentoContratoHtml,
   esc,
+  firmaValida,
   huellaContrato,
   llenarContrato,
-  MAX_INTENTOS,
+  MAX_FIRMA,
   ordenHtml,
   pagina,
-  textoContratoHtml,
+  SCRIPT_FIRMA,
 } from "../contratosTerceros";
-import type { ContratoViaje } from "../contratosTerceros";
+import type { ContratoViaje, EmpresaContrato } from "../contratosTerceros";
+import { config } from "../config";
+import { rutaLogo } from "../rndc/estampado";
 
 export const firmaRouter = Router();
 
-firmaRouter.use(express.urlencoded({ extended: false, limit: "10kb" }));
+// La firma viaja como PNG en data URL (unos 20-60 KB).
+firmaRouter.use(express.urlencoded({ extended: false, limit: MAX_FIRMA + 20_000 }));
 
-// Encabezados: sin cache, sin indexar, sin mandar el enlace a otros sitios, sin scripts.
+// Encabezados: sin cache, sin indexar, sin mandar el enlace a otros sitios y
+// solo el script de la firma (nonce nuevo en cada pagina).
 firmaRouter.use((_req, res, next) => {
+  const nonce = randomBytes(16).toString("base64");
+  res.locals.nonce = nonce;
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Referrer-Policy", "no-referrer");
   res.setHeader("X-Robots-Tag", "noindex, nofollow");
   res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+  res.setHeader(
+    "Content-Security-Policy",
+    `default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; script-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+  );
   next();
 });
 
@@ -81,85 +92,91 @@ async function contratoDe(req: Request, res: Response): Promise<{ c: ContratoVia
   return { c, texto };
 }
 
-/** Enlace a la orden de viaje desde el contrato. */
-const enlaceOrden = (req: Request) =>
-  `<p class="no-imprimir"><a href="${req.baseUrl}/${encodeURIComponent(String(req.params.codigo))}/orden">Ver la orden de viaje</a></p>`;
+/** Datos de la empresa para el membrete. */
+const empresa = (): EmpresaContrato => ({
+  nombre: config.empresa.nombre,
+  nit: config.rndc.empresaNit,
+  direccion: config.empresa.direccion,
+  telefono: config.empresa.telefono,
+  municipio: config.empresa.municipio,
+});
 
-/** El contrato con el formulario de firma (o con la constancia). */
-function paginaContrato(req: Request, c: ContratoViaje, texto: string, error: string | null): string {
+/** Ruta de una pagina del enlace (contrato u orden). */
+const ruta = (req: Request, resto = "") => `${req.baseUrl}/${encodeURIComponent(String(req.params.codigo))}${resto}`;
+
+/** El contrato con el recuadro de firma (o firmado, con su constancia). */
+function paginaContrato(req: Request, res: Response, c: ContratoViaje, texto: string, error: string | null): string {
   const tituloTexto = `Contrato de transporte · manifiesto ${c.valores.manifiesto ?? ""}`;
-  const titulo = esc(tituloTexto);
-  const contrato = textoContratoHtml(texto);
-  if (c.estado === "FIRMADO" && c.firmadoEn && c.huella) {
+  const firmado = c.estado === "FIRMADO" && c.firmadoEn && c.huella;
+  const documento = documentoContratoHtml({
+    texto,
+    valores: c.valores,
+    orden: c.orden,
+    empresa: empresa(),
+    logo: `${req.baseUrl}/logo.png`,
+    firma: firmado ? { imagen: c.firmaImagen, firmadoEn: c.firmadoEn!, ip: c.firmaIp, agente: c.firmaAgente, huella: c.huella! } : null,
+  });
+  const acciones = `<div class="acciones no-imprimir ui"><button type="button" class="sec" id="imprimir">Descargar / imprimir</button><a href="${ruta(req, "/orden")}">Ver la orden de viaje</a></div>`;
+  const script = { nonce: String(res.locals.nonce), codigo: SCRIPT_FIRMA };
+  if (firmado) {
     return pagina(
       tituloTexto,
-      `<div class="caja ok no-imprimir"><strong>Contrato firmado.</strong> Gracias. Puede guardar o imprimir esta página.</div><h1>${titulo}</h1>${contrato}${constanciaHtml(
-        {
-          propietario: c.valores.propietario,
-          documento: c.valores.documento,
-          firmadoEn: c.firmadoEn,
-          ip: c.firmaIp,
-          agente: c.firmaAgente,
-          huella: c.huella,
-        },
-      )}${enlaceOrden(req)}`,
+      `<div class="caja ok no-imprimir"><strong>Contrato firmado.</strong> Gracias. Puede descargarlo o imprimirlo para guardar su copia.</div>${documento}${acciones}`,
+      script,
     );
   }
   const vencido = c.venceEn.getTime() < Date.now();
-  const bloqueado = c.intentos >= MAX_INTENTOS;
-  const aviso = vencido
-    ? `<div class="caja mal">Este enlace venció. Pida a la empresa que le envíe uno nuevo.</div>`
-    : bloqueado
-      ? `<div class="caja mal">Se agotaron los intentos con el documento. Pida a la empresa que le envíe un enlace nuevo.</div>`
-      : "";
-  const formulario =
-    vencido || bloqueado
-      ? ""
-      : `<form method="post" class="caja">
-<p><strong>Firma del contrato</strong><br>${esc(c.valores.propietario ?? "")}, para firmar escriba los últimos 4 dígitos de su documento.</p>
-${error ? `<div class="caja mal">${error}</div>` : ""}
-<label><input type="checkbox" name="acepto" value="si" required> He leído el contrato y lo acepto.</label>
-<label>Últimos 4 dígitos de su documento<br><input type="text" name="documento" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required></label>
-<button type="submit">Firmar contrato</button>
+  const formulario = vencido
+    ? `<div class="caja mal no-imprimir">Este enlace venció. Pida a la empresa que le envíe uno nuevo.</div>`
+    : `<form method="post" class="caja firmar no-imprimir" id="formulario">
+<h2>Firma del contrato</h2>
+<p>${esc(c.valores.propietario ?? "")}, haga su firma con el dedo dentro del recuadro.</p>
+${error ? `<div class="caja mal">${esc(error)}</div>` : ""}
+<div class="lienzo"><canvas id="lienzo"></canvas><div class="guia"></div><div class="ayuda" id="ayuda">Firme aquí</div></div>
+<button type="button" class="sec" id="borrar">Borrar y volver a firmar</button>
+<label><input type="checkbox" name="acepto" value="si" id="acepto"> He leído el contrato y lo acepto.</label>
+<input type="hidden" name="firma" id="firma">
+<button type="submit" id="firmar" disabled>Firmar contrato</button>
+<noscript><div class="caja mal">Para firmar, active JavaScript en el navegador.</div></noscript>
 </form>`;
-  return pagina(tituloTexto, `<h1>${titulo}</h1>${aviso}${contrato}${formulario}${enlaceOrden(req)}`);
+  return pagina(tituloTexto, `${documento}${formulario}${acciones}`, script);
 }
 
-/** GET /f/:codigo: el contrato con el formulario de firma (o la constancia si ya firmo). */
-firmaRouter.get("/:codigo", async (req, res) => {
-  const d = await contratoDe(req, res);
-  if (d) res.type("html").send(paginaContrato(req, d.c, d.texto, null));
+/** GET /f/logo.png: el logo del membrete. */
+firmaRouter.get("/logo.png", (_req, res) => {
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.sendFile(rutaLogo(), (err) => {
+    if (err && !res.headersSent) res.status(404).end();
+  });
 });
 
-/** POST /f/:codigo { acepto, documento }: firma el contrato con los ultimos 4 digitos del documento. */
+/** GET /f/:codigo: el contrato con el recuadro de firma (o el contrato firmado). */
+firmaRouter.get("/:codigo", async (req, res) => {
+  const d = await contratoDe(req, res);
+  if (d) res.type("html").send(paginaContrato(req, res, d.c, d.texto, null));
+});
+
+/** POST /f/:codigo { acepto, firma }: firma el contrato con la firma hecha en la pantalla. */
 firmaRouter.post("/:codigo", async (req, res) => {
   const d = await contratoDe(req, res);
   if (!d) return;
   const { c, texto } = d;
-  if (c.estado !== "PENDIENTE" || c.venceEn.getTime() < Date.now() || c.intentos >= MAX_INTENTOS) {
-    return res.type("html").send(paginaContrato(req, c, texto, null));
-  }
-  if (req.body?.acepto !== "si") return res.type("html").send(paginaContrato(req, c, texto, "Marque la casilla para aceptar el contrato."));
-  if (!documentoCorrecto(c.valores.documento ?? "", String(req.body?.documento ?? ""))) {
-    await contratosTerceros.intentoFallido(c.id);
-    const quedan = MAX_INTENTOS - c.intentos - 1;
-    const actualizado = { ...c, intentos: c.intentos + 1 };
+  if (c.estado !== "PENDIENTE" || c.venceEn.getTime() < Date.now()) return res.type("html").send(paginaContrato(req, res, c, texto, null));
+  if (req.body?.acepto !== "si")
     return res
       .status(400)
       .type("html")
-      .send(
-        paginaContrato(
-          req,
-          actualizado,
-          texto,
-          quedan > 0 ? `Los dígitos no coinciden con el documento. Le quedan ${quedan} intento(s).` : "Los dígitos no coinciden.",
-        ),
-      );
-  }
-  const huella = huellaContrato(texto, c.orden);
-  await contratosTerceros.firmar(c.id, { huella, ip: req.ip ?? null, agente: req.get("user-agent") ?? null });
-  const firmado = await contratosTerceros.porToken(String(req.params.codigo));
-  res.type("html").send(paginaContrato(req, firmado ?? c, texto, null));
+      .send(paginaContrato(req, res, c, texto, "Marque la casilla para aceptar el contrato."));
+  const imagen = req.body?.firma;
+  if (!firmaValida(imagen))
+    return res
+      .status(400)
+      .type("html")
+      .send(paginaContrato(req, res, c, texto, "Haga su firma dentro del recuadro."));
+  const huella = huellaContrato(texto, c.orden, imagen);
+  await contratosTerceros.firmar(c.id, { huella, imagen, ip: req.ip ?? null, agente: req.get("user-agent") ?? null });
+  // Despues de firmar se vuelve a pedir la pagina (si recarga, no reenvia el formulario).
+  res.redirect(303, ruta(req));
 });
 
 /** GET /f/:codigo/orden: la orden de viaje del contrato (informativa). */
@@ -171,7 +188,7 @@ firmaRouter.get("/:codigo/orden", async (req, res) => {
     .send(
       pagina(
         `Orden de viaje ${d.c.orden.manifiesto}`,
-        `<h1>Orden de viaje · manifiesto ${esc(d.c.orden.manifiesto)}</h1>${ordenHtml(d.c.orden)}<p class="no-imprimir"><a href="${req.baseUrl}/${encodeURIComponent(String(req.params.codigo))}">Volver al contrato</a></p>`,
+        `<h1>Orden de viaje</h1><p class="subtitulo">Manifiesto de carga No. ${esc(d.c.orden.manifiesto)} · ${esc(config.empresa.nombre)}</p>${ordenHtml(d.c.orden)}<p class="no-imprimir ui"><a href="${ruta(req)}">Volver al contrato</a></p>`,
       ),
     );
 });
