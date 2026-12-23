@@ -575,7 +575,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1614 funciones, componentes, métodos y rutas en 100 archivos._
+_1626 funciones, componentes, métodos y rutas en 101 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -597,6 +597,7 @@ _1614 funciones, componentes, métodos y rutas en 100 archivos._
 - [`src/correo.ts`](#srccorreots) (9)
 - [`src/cuadro.ts`](#srccuadrots) (49)
 - [`src/cuentasPagar.ts`](#srccuentaspagarts) (26)
+- [`src/cuentasRepuestos.ts`](#srccuentasrepuestosts) (3)
 - [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (2)
 - [`src/db.ts`](#srcdbts) (4)
 - [`src/deudasSocios.ts`](#srcdeudassociosts) (19)
@@ -613,7 +614,7 @@ _1614 funciones, componentes, métodos y rutas en 100 archivos._
 - [`src/index.ts`](#srcindexts) (1)
 - [`src/inicioResumen.ts`](#srcinicioresuments) (20)
 - [`src/inicioUsuario.ts`](#srciniciousuariots) (6)
-- [`src/inventario.ts`](#srcinventariots) (28)
+- [`src/inventario.ts`](#srcinventariots) (34)
 - [`src/liquidacionDuenos.ts`](#srcliquidacionduenosts) (15)
 - [`src/nomina.ts`](#srcnominats) (48)
 - [`src/nominaVehiculos.ts`](#srcnominavehiculosts) (4)
@@ -655,7 +656,7 @@ _1614 funciones, componentes, métodos y rutas en 100 archivos._
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (46)
 - [`src/routes/gps.ts`](#srcroutesgpsts) (4)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
-- [`src/routes/inventario.ts`](#srcroutesinventariots) (11)
+- [`src/routes/inventario.ts`](#srcroutesinventariots) (14)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
 - [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (33)
@@ -2570,6 +2571,37 @@ _1614 funciones, componentes, métodos y rutas en 100 archivos._
   - **`cuentasPagar.porVencer(dias)`** · _método_
     Facturas con saldo vencidas o que vencen en los proximos dias (para Sofi en el Inicio).
 
+### `src/cuentasRepuestos.ts`
+
+> Cuentas entre socios por repuestos (mantenimiento, fase 3).
+>
+> Como lo decidio la gerencia (23/12/2026): un socio (o la empresa) compra un
+> lote y los repuestos terminan en vehiculos de cualquier socio; el dueno del
+> vehiculo le paga al que compro POR APARTE, no por el reparto de utilidades.
+>
+> Cada cosa usada es un cargo:
+> - Una llanta se cobra una sola vez, en el vehiculo y la fecha en que se monto
+>   por primera vez (si despues se rota a otro vehiculo no se vuelve a cobrar).
+> - Un repuesto se cobra al sacarlo del lote para un vehiculo.
+> El costo se reparte entre los duenos del vehiculo segun su participacion en
+> esa fecha (la de Reparto a socios); la parte del propio comprador no se
+> cobra. Lo que no tiene participacion registrada queda "sin dueno" para
+> revisarlo. Los pagos entre socios se restan, y lo que A le debe a B se cruza
+> con lo que B le debe a A.
+>
+> Sin base de datos: se prueba aparte (cuentasRepuestos.test.ts).
+
+- **`pesos(n)`** · _función_
+  Redondeo a pesos.
+
+- **`par(a, b)`** · _función_
+  Clave de un par en orden (el menor primero; la empresa, null, es -1).
+
+- **`saldosRepuestos(cargos, pagos)`** · _función_
+  Saldos entre socios: por cada par, lo que uno le debe al otro ya cruzado y
+  con los pagos restados. Solo devuelve los pares con movimiento; el deudor es
+  el que queda debiendo (si quedan a paz y salvo, saldo 0).
+
 ### `src/cuentasVehiculo.ts`
 
 > Cuenta de cada vehiculo en el mes (como el cuadro SWK-973 de Excel): para
@@ -3742,6 +3774,24 @@ _1614 funciones, componentes, métodos y rutas en 100 archivos._
 
   - **`inventario.anularSalida(id)`** · _método_
     Anula una salida de repuesto (vuelve al lote).
+
+- **`cuentasRepuestos`** · _módulo_
+  Cuentas entre socios por repuestos: saldos, pagos y lo usado sin dueno.
+
+  - **`cuentasRepuestos.cargos()`** · _método_
+    Los cargos (llantas en su primer montaje y repuestos usados) con los duenos del vehiculo en esa fecha.
+
+  - **`cuentasRepuestos.pagos()`** · _método_
+    Pagos vigentes, los mas recientes primero.
+
+  - **`cuentasRepuestos.resumen()`** · _método_
+    Saldos entre socios (con nombres), pagos y lo usado en vehiculos sin participacion registrada.
+
+  - **`cuentasRepuestos.registrarPago(d, usuarioId)`** · _método_
+    Registra un pago de un socio a otro (o a la empresa).
+
+  - **`cuentasRepuestos.anularPago(id)`** · _método_
+    Anula un pago.
 
 ### `src/liquidacionDuenos.ts`
 
@@ -7428,6 +7478,15 @@ _1614 funciones, componentes, métodos y rutas en 100 archivos._
 
 - **`POST /salidas/:id/anular`** · _ruta HTTP_
   POST /api/inventario/salidas/:id/anular: el repuesto vuelve al lote. Devuelve todo.
+
+- **`GET /cuentas`** · _ruta HTTP_
+  GET /api/inventario/cuentas: saldos entre socios, pagos y lo usado sin dueno.
+
+- **`POST /cuentas/pagos`** · _ruta HTTP_
+  POST /api/inventario/cuentas/pagos { fecha, deudorId, acreedorId (null = la empresa), monto, nota? }. Devuelve las cuentas.
+
+- **`POST /cuentas/pagos/:id/anular`** · _ruta HTTP_
+  POST /api/inventario/cuentas/pagos/:id/anular. Devuelve las cuentas.
 
 ### `src/routes/nomina.ts`
 

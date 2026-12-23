@@ -33,6 +33,7 @@ export const TABLAS_BITACORA: Record<string, { nombre: string; restaurable?: boo
   inventario_compras: { nombre: "Compra de inventario (lote)", describe: ["fecha", "tipo", "descripcion", "cantidad"] },
   llantas: { nombre: "Llanta", describe: ["numero", "marca", "estado", "posicion"] },
   llantas_movimientos: { nombre: "Movimiento de una llanta", describe: ["tipo", "fecha", "posicion"] },
+  repuestos_pagos_socios: { nombre: "Pago entre socios por repuestos", describe: ["fecha", "monto"] },
   repuestos_salidas: { nombre: "Salida de repuesto", describe: ["fecha", "cantidad", "parte"] },
   cuadro_viajes: { nombre: "Viaje del cuadro pagos", describe: ["placa", "manifiesto", "remision", "empresa"] },
   cuadro_anticipos: { nombre: "Anticipo (tramo)", describe: ["placa", "fecha"] },

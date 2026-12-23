@@ -19,6 +19,10 @@ import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/prom
 import { pool } from "./db";
 import { dia, ErrorCuadro, hoyColombia } from "./cuadro";
 import { sqlFlota } from "./flota";
+import { participacionesEn } from "./calculoUtilidades";
+import type { Participacion } from "./calculoUtilidades";
+import { saldosRepuestos } from "./cuentasRepuestos";
+import type { CargoRepuesto, CargoSinDueno, SaldoSocios } from "./cuentasRepuestos";
 
 /** Tipo de compra. */
 export type TipoCompra = "LLANTA" | "REPUESTO";
@@ -522,5 +526,137 @@ export const inventario = {
   async anularSalida(id: number): Promise<void> {
     const [r] = await pool.query<ResultSetHeader>("UPDATE repuestos_salidas SET anulada = 1 WHERE id = ? AND anulada = 0", [id]);
     if (!r.affectedRows) throw new ErrorCuadro("Esa salida ya no existe.");
+  },
+};
+
+/** Un pago registrado entre socios por repuestos. */
+export interface PagoSocios {
+  id: number;
+  fecha: string;
+  deudorId: number;
+  deudor: string;
+  acreedorId: number | null;
+  acreedor: string;
+  monto: number;
+  nota: string | null;
+}
+
+/** Saldo con los nombres para mostrar. */
+export interface SaldoConNombres extends SaldoSocios {
+  deudor: string;
+  acreedor: string;
+}
+
+/** Nombre de la empresa como acreedora. */
+const EMPRESA = "La empresa";
+
+/** Cuentas entre socios por repuestos: saldos, pagos y lo usado sin dueno. */
+export const cuentasRepuestos = {
+  /** Los cargos (llantas en su primer montaje y repuestos usados) con los duenos del vehiculo en esa fecha. */
+  async cargos(): Promise<CargoRepuesto[]> {
+    const [llantas] = await pool.query<RowDataPacket[]>(
+      `SELECT l.numero, c.costoUnitario AS costo, c.socioId, m.fecha, m.vehiculoId, ve.placa
+         FROM llantas l JOIN inventario_compras c ON c.id = l.compraId AND c.anulada = 0
+         JOIN llantas_movimientos m ON m.id = (SELECT MIN(x.id) FROM llantas_movimientos x WHERE x.llantaId = l.id AND x.tipo = 'MONTAR')
+         JOIN vehiculos ve ON ve.id = m.vehiculoId`,
+    );
+    const [salidas] = await pool.query<RowDataPacket[]>(
+      `SELECT c.descripcion, x.cantidad, c.costoUnitario, c.socioId, x.fecha, x.vehiculoId, ve.placa
+         FROM repuestos_salidas x JOIN inventario_compras c ON c.id = x.compraId AND c.anulada = 0
+         JOIN vehiculos ve ON ve.id = x.vehiculoId WHERE x.anulada = 0`,
+    );
+    const [partes] = await pool.query<RowDataPacket[]>("SELECT vehiculoId, socioId, porcentaje, desde, hasta FROM participaciones");
+    const todas: Participacion[] = partes.map((p) => ({
+      vehiculoId: Number(p.vehiculoId),
+      socioId: Number(p.socioId),
+      porcentaje: Number(p.porcentaje),
+      desde: dia(p.desde)!,
+      hasta: dia(p.hasta),
+    }));
+    const duenos = (vehiculoId: number, fecha: string) =>
+      participacionesEn(todas, vehiculoId, fecha).map((p) => ({ socioId: p.socioId, porcentaje: p.porcentaje }));
+    const socio = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+    return [
+      ...llantas.map((r) => {
+        const fecha = dia(r.fecha) ?? "";
+        return {
+          que: `Llanta ${numeroLlanta(Number(r.numero))}`,
+          fecha,
+          placa: String(r.placa),
+          costo: Number(r.costo),
+          compradorId: socio(r.socioId),
+          duenos: duenos(Number(r.vehiculoId), fecha),
+        };
+      }),
+      ...salidas.map((r) => {
+        const fecha = dia(r.fecha) ?? "";
+        const n = Number(r.cantidad);
+        return {
+          que: n > 1 ? `${n} ${r.descripcion}` : String(r.descripcion),
+          fecha,
+          placa: String(r.placa),
+          costo: n * Number(r.costoUnitario),
+          compradorId: socio(r.socioId),
+          duenos: duenos(Number(r.vehiculoId), fecha),
+        };
+      }),
+    ];
+  },
+
+  /** Pagos vigentes, los mas recientes primero. */
+  async pagos(): Promise<PagoSocios[]> {
+    const [f] = await pool.query<RowDataPacket[]>(
+      `SELECT p.*, d.nombre AS deudor, a.nombre AS acreedor FROM repuestos_pagos_socios p
+         JOIN socios d ON d.id = p.deudorId LEFT JOIN socios a ON a.id = p.acreedorId
+        WHERE p.anulado = 0 ORDER BY p.fecha DESC, p.id DESC`,
+    );
+    return f.map((r) => ({
+      id: Number(r.id),
+      fecha: dia(r.fecha) ?? "",
+      deudorId: Number(r.deudorId),
+      deudor: String(r.deudor),
+      acreedorId: r.acreedorId === null ? null : Number(r.acreedorId),
+      acreedor: r.acreedor ?? EMPRESA,
+      monto: Number(r.monto),
+      nota: r.nota ?? null,
+    }));
+  },
+
+  /** Saldos entre socios (con nombres), pagos y lo usado en vehiculos sin participacion registrada. */
+  async resumen(): Promise<{ saldos: SaldoConNombres[]; pagos: PagoSocios[]; sinDueno: CargoSinDueno[] }> {
+    const [cargos, pagos] = await Promise.all([this.cargos(), this.pagos()]);
+    const [s] = await pool.query<RowDataPacket[]>("SELECT id, nombre FROM socios");
+    const nombres = new Map(s.map((r) => [Number(r.id), String(r.nombre)]));
+    const nombre = (id: number | null) => (id === null ? EMPRESA : (nombres.get(id) ?? `Socio ${id}`));
+    const { saldos, sinDueno } = saldosRepuestos(cargos, pagos);
+    return { saldos: saldos.map((x) => ({ ...x, deudor: nombre(x.deudorId), acreedor: nombre(x.acreedorId) })), pagos, sinDueno };
+  },
+
+  /** Registra un pago de un socio a otro (o a la empresa). */
+  async registrarPago(d: Record<string, unknown>, usuarioId: number | null): Promise<void> {
+    const deudorId = Number(d.deudorId);
+    const acreedorId = d.acreedorId === null || d.acreedorId === undefined || d.acreedorId === "" ? null : Number(d.acreedorId);
+    const monto = Number(d.monto);
+    if (!Number.isInteger(deudorId) || deudorId <= 0) throw new ErrorCuadro("Elige quien pago.");
+    if (acreedorId !== null && !Number.isInteger(acreedorId)) throw new ErrorCuadro("Elige a quien le pago.");
+    if (acreedorId === deudorId) throw new ErrorCuadro("Quien paga y quien recibe no pueden ser el mismo socio.");
+    if (!Number.isFinite(monto) || monto <= 0) throw new ErrorCuadro("El monto no es valido.");
+    const ids = [deudorId, ...(acreedorId === null ? [] : [acreedorId])];
+    const [s] = await pool.query<RowDataPacket[]>("SELECT id FROM socios WHERE id IN (?)", [ids]);
+    if (s.length !== ids.length) throw new ErrorCuadro("Ese socio no existe.");
+    await pool.query("INSERT INTO repuestos_pagos_socios (fecha, deudorId, acreedorId, monto, nota, creadoPorId) VALUES (?, ?, ?, ?, ?, ?)", [
+      fechaValida(d.fecha),
+      deudorId,
+      acreedorId,
+      Math.round(monto),
+      texto(d.nota, 300),
+      usuarioId,
+    ]);
+  },
+
+  /** Anula un pago. */
+  async anularPago(id: number): Promise<void> {
+    const [r] = await pool.query<ResultSetHeader>("UPDATE repuestos_pagos_socios SET anulado = 1 WHERE id = ? AND anulado = 0", [id]);
+    if (!r.affectedRows) throw new ErrorCuadro("Ese pago ya no existe.");
   },
 };

@@ -3,7 +3,8 @@
  * flota: los mismos que ven el perfil de los vehiculos).
  */
 import { Router } from "express";
-import { inventario } from "../inventario";
+import { exigirArea } from "../accesos";
+import { cuentasRepuestos, inventario } from "../inventario";
 import { responder } from "./cuadro";
 
 export const inventarioRouter = Router();
@@ -90,5 +91,27 @@ inventarioRouter.post("/salidas/:id/anular", async (req, res) => {
   await responder(res, async () => {
     await inventario.anularSalida(Number(req.params.id));
     return todo();
+  });
+});
+
+// ---------- CUENTAS ENTRE SOCIOS POR REPUESTOS (solo quien ve el reparto de los socios) ----------
+/** GET /api/inventario/cuentas: saldos entre socios, pagos y lo usado sin dueno. */
+inventarioRouter.get("/cuentas", exigirArea("REPARTO"), async (_req, res) => {
+  res.json(await cuentasRepuestos.resumen());
+});
+
+/** POST /api/inventario/cuentas/pagos { fecha, deudorId, acreedorId (null = la empresa), monto, nota? }. Devuelve las cuentas. */
+inventarioRouter.post("/cuentas/pagos", exigirArea("REPARTO"), async (req, res) => {
+  await responder(res, async () => {
+    await cuentasRepuestos.registrarPago(req.body ?? {}, req.usuario?.id ?? null);
+    return cuentasRepuestos.resumen();
+  });
+});
+
+/** POST /api/inventario/cuentas/pagos/:id/anular. Devuelve las cuentas. */
+inventarioRouter.post("/cuentas/pagos/:id/anular", exigirArea("REPARTO"), async (req, res) => {
+  await responder(res, async () => {
+    await cuentasRepuestos.anularPago(Number(req.params.id));
+    return cuentasRepuestos.resumen();
   });
 });

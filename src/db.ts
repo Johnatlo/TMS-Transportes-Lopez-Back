@@ -934,6 +934,21 @@ export async function initSchema(): Promise<void> {
       CONSTRAINT fk_salida_compra FOREIGN KEY (compraId) REFERENCES inventario_compras(id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  // Pagos entre socios por repuestos (cuentasRepuestos.ts): van por aparte
+  // del reparto de utilidades. acreedorId NULL = la empresa.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS repuestos_pagos_socios (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      fecha DATE NOT NULL,
+      deudorId INT NOT NULL,
+      acreedorId INT,
+      monto DECIMAL(15,2) NOT NULL,
+      nota VARCHAR(300),
+      anulado TINYINT(1) NOT NULL DEFAULT 0,
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   // Copias de seguridad diarias: cada corrida de scripts/respaldo-diario.sh
   // (cron del servidor). "Sofi te cuenta" avisa si falla (respaldos.ts).
   await pool.query(`
