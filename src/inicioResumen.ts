@@ -26,6 +26,7 @@ import { revisarVencimientos } from "./alertas";
 import type { AlertaDocumento } from "./alertas";
 import { documentosEmpresa, NOMBRE_EMPRESA } from "./documentosEmpresa";
 import { avisoCopias, estadoCopias } from "./respaldos";
+import { novedadesSinRevisar } from "./preopConductor";
 import type { AvisoCopias } from "./respaldos";
 import type { DocumentoEmpresa } from "./documentosEmpresa";
 import { alertaContingencia, alertaFacturacion, alertaPapeles, diasEntre, DIAS_PAPELES_DEMORADOS, SEGUIMIENTO_DESDE, seguimiento } from "./seguimiento";
@@ -319,6 +320,8 @@ export interface EntradaIncidencias {
   vueltasSinViaje: number;
   /** Aviso de las copias de seguridad (solo para el rol TOTAL; null si van bien). */
   copias?: AvisoCopias | null;
+  /** Problemas que reportaron los conductores en el preoperacional y nadie ha revisado. */
+  preoperacionales?: Array<{ id: number; placa: string; conductor: string; fecha: string; problemas: string[] }>;
 }
 
 /** Nombre de cada estado de error o de envio. */
@@ -360,6 +363,14 @@ export function prioridadIncidencias(e: EntradaIncidencias): PrioridadSofi {
     });
   }
   const sistema: ItemSofi[] = [];
+  for (const p of e.preoperacionales ?? []) {
+    sistema.push({
+      nivel: "urgente",
+      texto: `${p.placa}: el conductor reporto un problema en el preoperacional (${diaCorto(p.fecha)})`,
+      detalle: `${p.conductor}: ${p.problemas.join(", ") || "no aprobo la inspeccion"}`.slice(0, 200),
+      ruta: `/preoperacional?ver=${p.id}`,
+    });
+  }
   if (e.errorSincronizacion) {
     sistema.push({ nivel: "urgente", texto: "La sincronizacion con el RNDC fallo", detalle: e.errorSincronizacion.slice(0, 200), ruta: "/historial" });
   }
@@ -390,7 +401,7 @@ export function prioridadIncidencias(e: EntradaIncidencias): PrioridadSofi {
 /** Lee lo que alimenta las incidencias (prioridad 4). */
 async function leerIncidencias(filas: FilaCuadro[], hoy: string): Promise<EntradaIncidencias> {
   const ahora = new Date();
-  const [[viajes], [cumplir], [[vueltas]], contingencias, sincronizacion] = await Promise.all([
+  const [[viajes], [cumplir], [[vueltas]], contingencias, sincronizacion, preoperacionales] = await Promise.all([
     pool.query<RowDataPacket[]>(
       `SELECT v.id, v.estado, COALESCE(ve.placa, v.placaRndc) AS placa, v.consecutivoManifiesto, v.mensajeError,
               DATE_FORMAT(DATE_SUB(v.fechaCreacion, INTERVAL 5 HOUR), '%Y-%m-%d') AS dia
@@ -407,6 +418,7 @@ async function leerIncidencias(filas: FilaCuadro[], hoy: string): Promise<Entrad
     pool.query<RowDataPacket[]>("SELECT COUNT(*) AS n FROM cuadro_anticipos WHERE tramo = 'VUELTA' AND cuadroViajeId IS NULL"),
     contingencia.pendientes(),
     estadoSincronizacion(),
+    novedadesSinRevisar(),
   ]);
   return {
     viajes: viajes.map((v) => ({
@@ -427,6 +439,7 @@ async function leerIncidencias(filas: FilaCuadro[], hoy: string): Promise<Entrad
     errorSincronizacion: sincronizacion.activa ? sincronizacion.error : null,
     fletesAutomaticos: filas.filter((f) => !f.anulado && f.fleteAutomatico).length,
     vueltasSinViaje: Number(vueltas?.n ?? 0),
+    preoperacionales,
   };
 }
 

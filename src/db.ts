@@ -949,6 +949,21 @@ export async function initSchema(): Promise<void> {
       creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  // Enlaces del preoperacional que llena el conductor (preopConductor.ts):
+  // solo el hash del codigo; uno vigente por viaje (los anteriores se anulan).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS preoperacional_enlaces (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      viajeId INT NOT NULL,
+      tokenHash CHAR(64) NOT NULL UNIQUE,
+      celular VARCHAR(20),
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      venceEn DATETIME NOT NULL,
+      anulado TINYINT(1) NOT NULL DEFAULT 0,
+      creadoPorId INT,
+      INDEX idx_preop_enlace_viaje (viajeId)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   // Copias de seguridad diarias: cada corrida de scripts/respaldo-diario.sh
   // (cron del servidor). "Sofi te cuenta" avisa si falla (respaldos.ts).
   await pool.query(`
@@ -1281,6 +1296,15 @@ export async function initSchema(): Promise<void> {
     ["conductores", "rndcRadicado", "VARCHAR(30)"],
     ["conductores", "rndcEn", "DATETIME"],
     ["conductores", "rndcError", "TEXT"],
+    // Preoperacional del conductor por WhatsApp (preopConductor.ts): su
+    // celular, quien lo lleno (OFICINA o CONDUCTOR), desde donde, y si la
+    // oficina ya reviso lo que reporto.
+    ["conductores", "celular", "VARCHAR(20)"],
+    ["preoperacionales", "origen", "VARCHAR(10) NOT NULL DEFAULT 'OFICINA'"],
+    ["preoperacionales", "enlaceIp", "VARCHAR(60)"],
+    ["preoperacionales", "enlaceAgente", "VARCHAR(300)"],
+    ["preoperacionales", "revisadoEn", "DATETIME"],
+    ["preoperacionales", "revisadoPorId", "INT"],
     ["vehiculos", "rndcRadicado", "VARCHAR(30)"],
     ["vehiculos", "rndcEn", "DATETIME"],
     ["vehiculos", "rndcError", "TEXT"],

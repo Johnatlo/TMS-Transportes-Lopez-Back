@@ -35,6 +35,11 @@ export interface Preoperacional {
   respuestas: Respuestas;
   creadoPor: string | null;
   creadoEn: string;
+  /** Quien lo lleno: la oficina o el conductor desde el enlace de WhatsApp (preopConductor.ts). */
+  origen: "OFICINA" | "CONDUCTOR";
+  /** Cuando la oficina reviso lo que reporto el conductor (null: sin revisar). */
+  revisadoEn: string | null;
+  revisadoPor: string | null;
 }
 
 /** Un viaje con manifiesto que aun no tiene inspeccion. */
@@ -67,8 +72,12 @@ export const placaComparable = (p: string | null | undefined) => normal(p).repla
  * en el largo (y al menos dos).
  */
 export function mismoConductor(a: string | null | undefined, b: string | null | undefined): boolean {
-  const pa = normal(a).split(" ").filter((x) => x.length > 1);
-  const pb = normal(b).split(" ").filter((x) => x.length > 1);
+  const pa = normal(a)
+    .split(" ")
+    .filter((x) => x.length > 1);
+  const pb = normal(b)
+    .split(" ")
+    .filter((x) => x.length > 1);
   if (!pa.length || !pb.length) return false;
   const [corto, largo] = pa.length <= pb.length ? [pa, new Set(pb)] : [pb, new Set(pa)];
   return corto.length >= Math.min(2, largo.size) && corto.every((p) => largo.has(p));
@@ -113,15 +122,19 @@ const mapear = (r: RowDataPacket): Preoperacional => ({
   respuestas: leerRespuestas(r.respuestas),
   creadoPor: r.creadoPor ?? null,
   creadoEn: new Date(r.creadoEn).toISOString(),
+  origen: r.origen === "CONDUCTOR" ? "CONDUCTOR" : "OFICINA",
+  revisadoEn: r.revisadoEn ? new Date(r.revisadoEn).toISOString() : null,
+  revisadoPor: r.revisadoPor ?? null,
 });
 
 const SELECT = `
-  SELECT p.*, v.consecutivoManifiesto AS manifiesto, u.nombre AS creadoPor,
+  SELECT p.*, v.consecutivoManifiesto AS manifiesto, u.nombre AS creadoPor, ur.nombre AS revisadoPor,
          (SELECT GROUP_CONCAT(DISTINCT cv.remision ORDER BY cv.remision SEPARATOR ', ') FROM cuadro_viajes cv
            WHERE cv.viajeId = p.viajeId AND cv.remision IS NOT NULL AND cv.remision <> '') AS remisiones
     FROM preoperacionales p
     LEFT JOIN viajes v ON v.id = p.viajeId
-    LEFT JOIN usuarios u ON u.id = p.creadoPorId`;
+    LEFT JOIN usuarios u ON u.id = p.creadoPorId
+    LEFT JOIN usuarios ur ON ur.id = p.revisadoPorId`;
 
 /** Repositorio de las inspecciones preoperacionales. */
 export const preoperacional = {
@@ -145,7 +158,7 @@ export const preoperacional = {
           AND v.fechaCreacion >= DATE_SUB(NOW(), INTERVAL ? DAY)
           AND NOT EXISTS (SELECT 1 FROM preoperacionales p WHERE p.viajeId = v.id)
         ORDER BY v.fechaCreacion DESC`,
-      [dias]
+      [dias],
     );
     return rows.map((r) => ({
       viajeId: Number(r.id),
@@ -183,7 +196,7 @@ export const preoperacional = {
            LEFT JOIN vehiculos ve ON ve.id = v.vehiculoId
            LEFT JOIN conductores c ON c.id = v.conductorId
           WHERE v.id = ?`,
-        [d.viajeId]
+        [d.viajeId],
       );
       const v = rows[0];
       if (!v) throw new ErrorCuadro("Ese viaje no existe.");
@@ -200,7 +213,7 @@ export const preoperacional = {
     } else if (placa) {
       const [rows] = await pool.query<RowDataPacket[]>(
         "SELECT fechaVencSoat, fechaVencTecnomecanica FROM vehiculos WHERE REPLACE(placa, '-', '') = ? LIMIT 1",
-        [placaComparable(placa)]
+        [placaComparable(placa)],
       );
       vencSoat = dia(rows[0]?.fechaVencSoat) ?? null;
       vencTecno = dia(rows[0]?.fechaVencTecnomecanica) ?? null;
@@ -210,7 +223,7 @@ export const preoperacional = {
     // 1. La ultima inspeccion de la placa (mejor si es del mismo conductor).
     const [ultimas] = await pool.query<RowDataPacket[]>(
       "SELECT conductor, respuestas FROM preoperacionales WHERE REPLACE(placa, '-', '') = ? ORDER BY fecha DESC, id DESC LIMIT 20",
-      [clavePlaca]
+      [clavePlaca],
     );
     const ultima = ultimas.find((u) => mismoConductor(u.conductor, conductor)) ?? null;
     // 2. La base importada de la matriz (placa y conductor; si no, solo la placa).
@@ -253,8 +266,12 @@ export const preoperacional = {
   async guardar(d: Record<string, unknown>, usuarioId: number | null, id?: number): Promise<Preoperacional> {
     const respuestas = leerRespuestas(d.respuestas);
     const fecha = String(respuestas.fechaInspeccion ?? "").slice(0, 10);
-    const placa = String(respuestas.placa ?? "").trim().toUpperCase();
-    const conductor = String(respuestas.conductor ?? "").trim().toUpperCase();
+    const placa = String(respuestas.placa ?? "")
+      .trim()
+      .toUpperCase();
+    const conductor = String(respuestas.conductor ?? "")
+      .trim()
+      .toUpperCase();
     if (!placa) throw new ErrorCuadro("Falta la placa del vehiculo.");
     if (!conductor) throw new ErrorCuadro("Falta el nombre del conductor.");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new ErrorCuadro("Falta la fecha de la inspeccion.");
@@ -280,12 +297,20 @@ export const preoperacional = {
       } else {
         const [res] = await pool.query<ResultSetHeader>(
           "INSERT INTO preoperacionales (viajeId, fecha, placa, conductor, aprobo, respuestas, creadoPorId) VALUES (?, ?, ?, ?, ?, ?, ?)",
-          [...valores, usuarioId]
+          [...valores, usuarioId],
         );
         nuevoId = res.insertId;
       }
     }
     const [rows] = await pool.query<RowDataPacket[]>(`${SELECT} WHERE p.id = ?`, [nuevoId]);
+    return mapear(rows[0]);
+  },
+
+  /** La oficina ya reviso lo que reporto el conductor (quita el aviso de "Sofi te cuenta"). */
+  async marcarRevisado(id: number, usuarioId: number | null): Promise<Preoperacional> {
+    const [r] = await pool.query<ResultSetHeader>("UPDATE preoperacionales SET revisadoEn = UTC_TIMESTAMP(), revisadoPorId = ? WHERE id = ?", [usuarioId, id]);
+    if (!r.affectedRows) throw new ErrorCuadro("Esa inspeccion ya no existe.");
+    const [rows] = await pool.query<RowDataPacket[]>(`${SELECT} WHERE p.id = ?`, [id]);
     return mapear(rows[0]);
   },
 
@@ -303,15 +328,34 @@ export const preoperacional = {
     const vehiculos = (Array.isArray(d.vehiculos) ? d.vehiculos : []) as Record<string, unknown>[];
     const conductores = (Array.isArray(d.conductores) ? d.conductores : []) as Record<string, unknown>[];
     const filasV = vehiculos
-      .map((v) => ({ placa: placaComparable(String(v.placa ?? "")), conductor: String(v.conductor ?? "").trim().toUpperCase().slice(0, 150), respuestas: leerRespuestas(v.respuestas) }))
+      .map((v) => ({
+        placa: placaComparable(String(v.placa ?? "")),
+        conductor: String(v.conductor ?? "")
+          .trim()
+          .toUpperCase()
+          .slice(0, 150),
+        respuestas: leerRespuestas(v.respuestas),
+      }))
       .filter((v) => v.placa);
     const filasC = conductores
       .map((c) => ({
         cedula: String(c.cedula ?? "").replace(/\D/g, ""),
-        nombre: String(c.nombre ?? "").trim().toUpperCase().slice(0, 150),
-        eps: String(c.eps ?? "").trim().slice(0, 80) || null,
-        arl: String(c.arl ?? "").trim().slice(0, 80) || null,
-        pension: String(c.pension ?? "").trim().slice(0, 80) || null,
+        nombre: String(c.nombre ?? "")
+          .trim()
+          .toUpperCase()
+          .slice(0, 150),
+        eps:
+          String(c.eps ?? "")
+            .trim()
+            .slice(0, 80) || null,
+        arl:
+          String(c.arl ?? "")
+            .trim()
+            .slice(0, 80) || null,
+        pension:
+          String(c.pension ?? "")
+            .trim()
+            .slice(0, 80) || null,
       }))
       .filter((c) => c.cedula);
     if (!filasV.length && !filasC.length) throw new ErrorCuadro("El archivo no trae vehiculos ni conductores.");
@@ -321,13 +365,23 @@ export const preoperacional = {
       if (filasV.length) {
         await con.query("DELETE FROM preoperacional_base");
         for (const v of filasV) {
-          await con.query("INSERT INTO preoperacional_base (placa, conductor, respuestas) VALUES (?, ?, ?)", [v.placa, v.conductor, JSON.stringify(v.respuestas)]);
+          await con.query("INSERT INTO preoperacional_base (placa, conductor, respuestas) VALUES (?, ?, ?)", [
+            v.placa,
+            v.conductor,
+            JSON.stringify(v.respuestas),
+          ]);
         }
       }
       if (filasC.length) {
         await con.query("DELETE FROM preoperacional_conductores");
         for (const c of filasC) {
-          await con.query("REPLACE INTO preoperacional_conductores (cedula, nombre, eps, arl, pension) VALUES (?, ?, ?, ?, ?)", [c.cedula, c.nombre, c.eps, c.arl, c.pension]);
+          await con.query("REPLACE INTO preoperacional_conductores (cedula, nombre, eps, arl, pension) VALUES (?, ?, ?, ?, ?)", [
+            c.cedula,
+            c.nombre,
+            c.eps,
+            c.arl,
+            c.pension,
+          ]);
         }
       }
       await con.commit();

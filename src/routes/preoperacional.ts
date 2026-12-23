@@ -28,7 +28,7 @@ preoperacionalRouter.get("/sugerido", async (req, res) => {
       viajeId: req.query.viajeId ? Number(req.query.viajeId) : null,
       placa: req.query.placa ? String(req.query.placa) : null,
       conductor: req.query.conductor ? String(req.query.conductor) : null,
-    })
+    }),
   );
 });
 
@@ -45,6 +45,11 @@ preoperacionalRouter.post("/", async (req, res) => {
 /** PUT /api/preoperacional/:id: corrige una inspeccion ({ viajeId?, respuestas }). */
 preoperacionalRouter.put("/:id", async (req, res) => {
   await responder(res, () => preoperacional.guardar(req.body ?? {}, req.usuario?.id ?? null, Number(req.params.id)));
+});
+
+/** POST /api/preoperacional/:id/revisado: la oficina reviso lo que reporto el conductor. */
+preoperacionalRouter.post("/:id/revisado", async (req, res) => {
+  await responder(res, () => preoperacional.marcarRevisado(Number(req.params.id), req.usuario?.id ?? null));
 });
 
 /** DELETE /api/preoperacional/:id: borra una inspeccion. */

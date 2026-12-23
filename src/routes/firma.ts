@@ -11,6 +11,7 @@
  * - GET  /f/:codigo         el contrato y el recuadro de firma (o el contrato firmado).
  * - POST /f/:codigo         firma: { acepto, firma (PNG en data URL) }.
  * - GET  /f/:codigo/orden   la orden de viaje (informativa).
+ * - /f/p/:codigo            el preoperacional del conductor (routes/preopPublico.ts).
  *
  * Limite de pedidos por IP.
  */
@@ -32,6 +33,7 @@ import {
 import type { ContratoViaje, EmpresaContrato } from "../contratosTerceros";
 import { config } from "../config";
 import { rutaLogo } from "../rndc/estampado";
+import { preopPublicoRouter } from "./preopPublico";
 
 export const firmaRouter = Router();
 
@@ -141,6 +143,9 @@ ${error ? `<div class="caja mal">${esc(error)}</div>` : ""}
 </form>`;
   return pagina(tituloTexto, `${documento}${formulario}${acciones}`, script);
 }
+
+// Preoperacional del conductor (/f/p/:codigo), con los mismos encabezados y limite.
+firmaRouter.use("/p", preopPublicoRouter);
 
 /** GET /f/logo.png: el logo del membrete. */
 firmaRouter.get("/logo.png", (_req, res) => {

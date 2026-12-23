@@ -510,6 +510,8 @@ Todas las rutas, salvo login y recuperación de contraseña, exigen sesión.
 | `GET` | `/api/despacho/:id/manifiesto.pdf` | PDF del manifiesto, tal como lo genera el Ministerio. |
 | `POST` | `/api/despacho/:id/contingencia/resuelta` | Ya se imprimio el manifiesto oficial por fuera de SOFI (por ejemplo, desde el portal del RNDC): quita la contingencia pendiente y su alerta. |
 | `GET` | `/api/despacho/:id/manifiesto-contingencia` | Manifiesto de contingencia (HTML para imprimir): cuando el RNDC no deja expedir el manifiesto o no entrega su PDF. Lleva los mismos datos que se envian al RNDC, sin QR y con el aviso de contingencia. El viaje queda marcado y con alerta hasta que se imprime el oficial. ?motivo= el error que se vio. |
+| `GET` | `/api/despacho/:id/preoperacional-conductor` | Si el viaje lo necesita, si ya esta lleno (y por quien, y que reporto), el ultimo enlace y el celular del conductor. |
+| `POST` | `/api/despacho/:id/preoperacional-conductor` | Id/preoperacional-conductor { celular }: crea el enlace del conductor (anula el anterior) y devuelve el enlace y el mensaje de WhatsApp. Guarda el celular en la ficha del conductor. |
 | `GET` | `/api/despacho/:id/contrato` | Si al viaje se le puede mandar contrato, como va (sin mandar, pendiente, firmado, firmado pero cambio algo), el celular del propietario (de la ficha del tercero o de un contrato anterior) y los marcadores que el viaje no alcanza a llenar. |
 | `POST` | `/api/despacho/:id/contrato` | Id/contrato { celular }: arma el contrato del viaje con la plantilla vigente y los datos del viaje (anula el anterior) y devuelve el enlace de firma y el mensaje para WhatsApp. Guarda el celular en la ficha del tercero. |
 | `GET` | `/api/despacho/:id/contrato/documento` | El contrato del viaje para leer o imprimir (con la constancia si esta firmado). |
@@ -575,7 +577,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1628 funciones, componentes, métodos y rutas en 101 archivos._
+_1654 funciones, componentes, métodos y rutas en 103 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -620,7 +622,8 @@ _1628 funciones, componentes, métodos y rutas en 101 archivos._
 - [`src/nominaVehiculos.ts`](#srcnominavehiculosts) (4)
 - [`src/perfilVehiculos.ts`](#srcperfilvehiculosts) (3)
 - [`src/plataSacada.ts`](#srcplatasacadats) (8)
-- [`src/preoperacional.ts`](#srcpreoperacionalts) (13)
+- [`src/preopConductor.ts`](#srcpreopconductorts) (16)
+- [`src/preoperacional.ts`](#srcpreoperacionalts) (14)
 - [`src/prorrateo.ts`](#srcprorrateots) (13)
 - [`src/proteccion.ts`](#srcproteccionts) (5)
 - [`src/proteccionMeses.ts`](#srcproteccionmesests) (4)
@@ -651,14 +654,15 @@ _1628 funciones, componentes, métodos y rutas en 101 archivos._
 - [`src/routes/control.ts`](#srcroutescontrolts) (5)
 - [`src/routes/cuadro.ts`](#srcroutescuadrots) (63)
 - [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (17)
-- [`src/routes/despacho.ts`](#srcroutesdespachots) (61)
+- [`src/routes/despacho.ts`](#srcroutesdespachots) (63)
 - [`src/routes/firma.ts`](#srcroutesfirmats) (9)
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (46)
 - [`src/routes/gps.ts`](#srcroutesgpsts) (4)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
 - [`src/routes/inventario.ts`](#srcroutesinventariots) (15)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
-- [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (7)
+- [`src/routes/preopPublico.ts`](#srcroutespreoppublicots) (6)
+- [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (8)
 - [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (33)
 - [`src/routes/usuarios.ts`](#srcroutesusuariosts) (5)
 - [`src/routes/utilidades.ts`](#srcroutesutilidadests) (30)
@@ -4183,6 +4187,80 @@ _1628 funciones, componentes, métodos y rutas en 101 archivos._
 - **`plataSacada(filtro, desdeTexto, hastaTexto)`** · _función_
   Lee todo de la base y arma la plata que saco un socio o los duenos de un carro.
 
+### `src/preopConductor.ts`
+
+> Preoperacional que llena el conductor desde el celular (pedido de la
+> gerencia, 23/12/2026).
+>
+> Al expedir el manifiesto, la oficina le manda al conductor (flota propia y
+> terceros) un enlace por WhatsApp. El conductor no inicia sesion ni escribe:
+> ve su nombre y la placa, y revisa el vehiculo en tarjetas grandes con dos
+> botones ("Esta bien" / "Hay un problema"). Lo demas del formulario
+> (Resolucion 40595) lo llena SOFI con lo que ya sabe (ver
+> preoperacional.sugerido): placa, conductor, ciudad, ARL, EPS, vencimientos,
+> el kilometraje del GPS... y cada tarjeta llena las preguntas que le tocan.
+>
+> Hasta que el preoperacional del viaje exista, el manifiesto no se entrega
+> (no se imprime ni se descarga): se transmite al RNDC normal. Si el conductor
+> marca un problema, el manifiesto se entrega igual y la oficina recibe el
+> aviso en "Sofi te cuenta" para revisarlo. La oficina tambien lo puede llenar
+> (desde Preoperacional); la pagina del conductor no lo menciona.
+>
+> La pagina publica va por la misma salida de la firma de contratos
+> (/f/p/:codigo, Tailscale Funnel). Las tarjetas y el armado de las respuestas
+> no tienen base de datos: se prueban aparte (preopConductor.test.ts).
+
+- **`leerEleccion(body)`** · _función_
+  Lee lo que llega del formulario del conductor (lo que no se reconoce se ignora).
+
+- **`respuestasDelConductor(sugeridas, e, extra)`** · _función_
+  Respuestas completas del formulario a partir de las sugeridas (lo que SOFI
+  sabe del viaje) y lo que eligio el conductor. Todo lo de opcion arranca en
+  la respuesta buena y sin novedades (como un preoperacional nuevo en la
+  oficina); encima va lo del conductor. Aprobo "No" si reporto algo.
+
+- **`resumenProblemas(r)`** · _función_
+  Lo que reporto el conductor, en palabras (para la oficina).
+
+- **`mensajeConductor(d)`** · _función_
+  Mensaje de WhatsApp para el conductor.
+
+- **`enlacesPreop`** · _módulo_
+  Lectura y escritura de los enlaces del conductor.
+
+  - **`enlacesPreop.crear(viajeId, celular, usuarioId)`** · _método_
+    Crea el enlace de un viaje (anula los anteriores). Devuelve el codigo para la URL.
+
+  - **`enlacesPreop.porToken(token)`** · _método_
+    El enlace por su codigo (null si no existe).
+
+  - **`enlacesPreop.delViaje(viajeId)`** · _método_
+    El ultimo enlace del viaje (null si nunca se mando).
+
+- **`aEnlace(f)`** · _función_
+  Fila -> enlace.
+
+- **`aplicaPreop(v, desde)`** · _función_
+  El viaje necesita preoperacional para entregar el manifiesto: despachado en SOFI, no anulado y desde la fecha de arranque.
+
+- **`preopDelViaje(viajeId)`** · _función_
+  El preoperacional guardado del viaje (null si no tiene).
+
+- **`bloqueoManifiesto(v)`** · _función_
+  Mensaje si el manifiesto del viaje no se puede entregar todavia (null si si).
+
+- **`novedadesSinRevisar()`** · _función_
+  Preoperacionales con problema que reportaron los conductores y la oficina no ha revisado (ultimos 30 dias).
+
+- **`paginaConductor(titulo, cuerpo, script)`** · _función_
+  Pagina completa del conductor (script solo con su nonce).
+
+- **`cabezaConductor(d)`** · _función_
+  Encabezado con el logo, el saludo y la placa.
+
+- **`formularioConductor()`** · _función_
+  Las tarjetas y el envio (un paso por pantalla; el script las va mostrando).
+
 ### `src/preoperacional.ts`
 
 > Inspeccion preoperacional de vehiculos (Resolucion 40595, Plan Estrategico
@@ -4236,6 +4314,9 @@ _1628 funciones, componentes, métodos y rutas en 101 archivos._
   - **`preoperacional.guardar(d, usuarioId, id)`** · _método_
     Guarda una inspeccion ({ viajeId?, respuestas }). Si el viaje ya tiene
     una, la reemplaza. Necesita placa, conductor y fecha de inspeccion.
+
+  - **`preoperacional.marcarRevisado(id, usuarioId)`** · _método_
+    La oficina ya reviso lo que reporto el conductor (quita el aviso de "Sofi te cuenta").
 
   - **`preoperacional.borrar(id)`** · _método_
     Borra una inspeccion.
@@ -7136,6 +7217,16 @@ _1628 funciones, componentes, métodos y rutas en 101 archivos._
   marcado y con alerta hasta que se imprime el oficial. ?motivo= el error
   que se vio.
 
+- **`GET /:id/preoperacional-conductor`** · _ruta HTTP_
+  GET /api/despacho/:id/preoperacional-conductor: si el viaje lo necesita, si
+  ya esta lleno (y por quien, y que reporto), el ultimo enlace y el celular
+  del conductor.
+
+- **`POST /:id/preoperacional-conductor`** · _ruta HTTP_
+  POST /api/despacho/:id/preoperacional-conductor { celular }: crea el enlace
+  del conductor (anula el anterior) y devuelve el enlace y el mensaje de
+  WhatsApp. Guarda el celular en la ficha del conductor.
+
 - **`enColombia(d, conHora)`** · _función_
   Fecha y hora en Colombia: "21/12/2026 05:30".
 
@@ -7249,6 +7340,7 @@ _1628 funciones, componentes, métodos y rutas en 101 archivos._
 > - GET  /f/:codigo         el contrato y el recuadro de firma (o el contrato firmado).
 > - POST /f/:codigo         firma: { acepto, firma (PNG en data URL) }.
 > - GET  /f/:codigo/orden   la orden de viaje (informativa).
+> - /f/p/:codigo            el preoperacional del conductor (routes/preopPublico.ts).
 >
 > Limite de pedidos por IP.
 
@@ -7573,6 +7665,36 @@ _1628 funciones, componentes, métodos y rutas en 101 archivos._
   en un mes ({ mes, valor }; vacio = no se descuenta). Es el mismo dato que en
   Cuentas vehiculos > Liquidacion.
 
+### `src/routes/preopPublico.ts`
+
+> Pagina publica del preoperacional del conductor (ver preopConductor.ts).
+> Va dentro de la salida publica de la firma (/f/p/:codigo): mismos
+> encabezados, la misma CSP con nonce y el mismo limite de pedidos por IP
+> (los pone routes/firma.ts antes de montar este router).
+>
+> - GET  /f/p/:codigo  las tarjetas de la revision (o "ya esta hecha").
+> - POST /f/p/:codigo  guarda la revision: { salud, descanso, problemas, nota_* }.
+>
+> La pagina no dice nada de la oficina: el conductor tiene que llenarla.
+
+- **`datosViaje(viajeId)`** · _función_
+  Datos del viaje que se muestran al conductor.
+
+- **`mensaje(res, estado, icono, titulo, texto, cabeza)`** · _función_
+  Pagina con un solo mensaje grande.
+
+- **`enlaceDe(req, res)`** · _función_
+  El enlace si se puede usar, con el viaje; si no, responde y devuelve null.
+
+- **`hecha(res, cabeza)`** · _función_
+  Pagina de "ya esta hecha".
+
+- **`GET /:codigo`** · _ruta HTTP_
+  GET /f/p/:codigo: las tarjetas de la revision.
+
+- **`POST /:codigo`** · _ruta HTTP_
+  POST /f/p/:codigo: guarda la revision del conductor.
+
 ### `src/routes/preoperacional.ts`
 
 - **`GET /`** · _ruta HTTP_
@@ -7592,6 +7714,9 @@ _1628 funciones, componentes, métodos y rutas en 101 archivos._
 
 - **`PUT /:id`** · _ruta HTTP_
   PUT /api/preoperacional/:id: corrige una inspeccion ({ viajeId?, respuestas }).
+
+- **`POST /:id/revisado`** · _ruta HTTP_
+  POST /api/preoperacional/:id/revisado: la oficina reviso lo que reporto el conductor.
 
 - **`DELETE /:id`** · _ruta HTTP_
   DELETE /api/preoperacional/:id: borra una inspeccion.

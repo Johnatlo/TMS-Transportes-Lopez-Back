@@ -126,6 +126,7 @@ import {
   tipoDocumento,
 } from "../contratosTerceros";
 import type { ContratoViaje, OrdenViaje, ValoresContrato } from "../contratosTerceros";
+import { aplicaPreop, bloqueoManifiesto, enlacesPreop, mensajeConductor, preopDelViaje, resumenProblemas } from "../preopConductor";
 import { pool } from "../db";
 import { sqlFlota } from "../flota";
 import { hoyColombia } from "../cuadro";
@@ -2391,6 +2392,9 @@ despachoRouter.get("/:id/manifiesto.pdf", async (req, res) => {
       error: "Este viaje todavia no tiene manifiesto radicado en el RNDC, asi que no hay PDF que imprimir.",
     });
   }
+  // El manifiesto no se entrega hasta que el conductor llene el preoperacional (se transmite al RNDC igual).
+  const bloqueo = await bloqueoManifiesto(viaje);
+  if (bloqueo) return res.status(423).json({ error: bloqueo, preoperacional: true });
 
   try {
     const { pdf, nombreArchivo } = await descargarPdfManifiesto(
@@ -2454,6 +2458,8 @@ despachoRouter.get("/:id/manifiesto-contingencia", async (req, res) => {
   if (!viaje) return pagina(404, "Viaje no encontrado.");
   if (viaje.estado === "ANULADO") return pagina(409, "El viaje esta anulado: no se imprime manifiesto.");
   if (viaje.origen === "PORTAL") return pagina(409, "Este viaje se expidio en el portal del RNDC: imprime el manifiesto alla.");
+  const bloqueo = await bloqueoManifiesto(viaje);
+  if (bloqueo) return pagina(423, bloqueo);
   const r = await procesarViaje(viaje.id, { soloDatos: true });
   const d = r.cuerpo as {
     error?: string;
@@ -2468,6 +2474,68 @@ despachoRouter.get("/:id/manifiesto-contingencia", async (req, res) => {
   const html = construirHtmlManifiestoContingencia(await datosContingencia(viaje, d.manifiesto, d.via ?? null, motivo));
   await contingencia.marcar(viaje.id, motivo);
   res.type("html").send(html);
+});
+
+// ---------- Preoperacional del conductor por WhatsApp (ver preopConductor.ts) ----------
+
+/**
+ * GET /api/despacho/:id/preoperacional-conductor: si el viaje lo necesita, si
+ * ya esta lleno (y por quien, y que reporto), el ultimo enlace y el celular
+ * del conductor.
+ */
+despachoRouter.get("/:id/preoperacional-conductor", async (req, res) => {
+  const viaje = await viajes.findById(Number(req.params.id));
+  if (!viaje) return res.status(404).json({ error: "Viaje no encontrado" });
+  const aplica = aplicaPreop(viaje);
+  const p = await preopDelViaje(viaje.id);
+  const enlace = await enlacesPreop.delViaje(viaje.id);
+  const [[c]] = viaje.conductorId
+    ? await pool.query<RowDataPacket[]>("SELECT nombre, celular FROM conductores WHERE id = ?", [viaje.conductorId])
+    : [[undefined]];
+  let problemas: string[] = [];
+  if (p) {
+    try {
+      problemas = resumenProblemas(JSON.parse(p.respuestas));
+    } catch {
+      problemas = [];
+    }
+  }
+  res.json({
+    aplica,
+    bloqueado: aplica && !p,
+    lleno: p ? { id: p.id, origen: p.origen, aprobo: p.aprobo, en: p.creadoEn, problemas } : null,
+    enlace:
+      enlace && !enlace.anulado
+        ? { creadoEn: enlace.creadoEn, venceEn: enlace.venceEn, vencido: enlace.venceEn.getTime() < Date.now(), celular: enlace.celular }
+        : null,
+    conductor: c ? { nombre: String(c.nombre), celular: enlace?.celular ?? c.celular ?? "" } : null,
+  });
+});
+
+/**
+ * POST /api/despacho/:id/preoperacional-conductor { celular }: crea el enlace
+ * del conductor (anula el anterior) y devuelve el enlace y el mensaje de
+ * WhatsApp. Guarda el celular en la ficha del conductor.
+ */
+despachoRouter.post("/:id/preoperacional-conductor", async (req, res) => {
+  const viaje = await viajes.findById(Number(req.params.id));
+  if (!viaje) return res.status(404).json({ error: "Viaje no encontrado" });
+  if (viaje.estado === "ANULADO") return res.status(409).json({ error: "El viaje esta anulado." });
+  const celularEscrito = String(req.body?.celular ?? "").trim();
+  const whatsapp = celularWhatsapp(celularEscrito);
+  if (celularEscrito && !whatsapp) return res.status(400).json({ error: "El celular debe tener 10 digitos y empezar por 3." });
+  const [[c]] = viaje.conductorId ? await pool.query<RowDataPacket[]>("SELECT id, nombre FROM conductores WHERE id = ?", [viaje.conductorId]) : [[undefined]];
+  const [[ve]] = viaje.vehiculoId ? await pool.query<RowDataPacket[]>("SELECT placa FROM vehiculos WHERE id = ?", [viaje.vehiculoId]) : [[undefined]];
+  const token = await enlacesPreop.crear(viaje.id, celularEscrito || null, req.usuario?.id ?? null);
+  if (whatsapp && c) await pool.query("UPDATE conductores SET celular = ? WHERE id = ?", [celularEscrito.replace(/\D/g, "").slice(-10), c.id]);
+  const base = (config.firma.urlBase || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
+  const enlace = `${base}/f/p/${token}`;
+  const nombre = String(c?.nombre ?? "")
+    .split(" ")
+    .slice(0, 2)
+    .join(" ");
+  const mensaje = mensajeConductor({ conductor: nombre, placa: String(ve?.placa ?? viaje.placaRndc ?? ""), empresa: config.empresa.nombre, enlace });
+  res.json({ enlace, mensaje, whatsapp: whatsapp ? `https://wa.me/${whatsapp}?text=${encodeURIComponent(mensaje)}` : null });
 });
 
 // ---------- Contrato de transporte con el tercero (ver contratosTerceros.ts) ----------

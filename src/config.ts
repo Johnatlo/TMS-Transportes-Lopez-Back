@@ -145,6 +145,11 @@ if (ambiente === "produccion" && !simular) {
 
 export const config = {
   port: Number(process.env.PORT ?? 3000),
+  preoperacional: {
+    // Desde cuando el manifiesto no se entrega sin el preoperacional del viaje
+    // (preopConductor.ts). Los viajes de antes no se bloquean.
+    obligatorioDesde: process.env.PREOP_OBLIGATORIO_DESDE ?? "2026-12-24T05:00:00Z",
+  },
   firma: {
     // Direccion publica de la pagina de firma de contratos (Tailscale Funnel),
     // p. ej. https://servidor.tailXXXX.ts.net:8443. Vacia = la del servidor que atiende.
