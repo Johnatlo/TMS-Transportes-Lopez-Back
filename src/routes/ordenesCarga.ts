@@ -46,6 +46,14 @@ ordenesCargaRouter.post("/", async (req, res) => {
   });
 });
 
+/** PUT /api/ordenes-carga/:id: corrige una orden pendiente (mismos campos). Devuelve la orden y si hay que volver a mandarla. */
+ordenesCargaRouter.put("/:id", async (req, res) => {
+  await responder(res, async () => {
+    const r = await ordenesCarga.editar(Number(req.params.id), req.body ?? {});
+    return { orden: await ordenesCarga.porId(Number(req.params.id)), volverAMandar: r.volverAMandar };
+  });
+});
+
 /**
  * POST /api/ordenes-carga/:id/enviar { celular }: arma el mensaje para el
  * conductor con su orden y el enlace del preoperacional (uno nuevo, salvo que

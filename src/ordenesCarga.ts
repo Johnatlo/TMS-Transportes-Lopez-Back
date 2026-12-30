@@ -222,6 +222,53 @@ export const ordenesCarga = {
   /** Crea una orden (vehiculo de cualquier flota). Devuelve su id. */
   async crear(d: Record<string, unknown>, usuarioId: number | null): Promise<number> {
     const o = validarOrden(d);
+    const remitenteId = await this.revisarReferencias(o);
+    const { token, hash } = nuevoToken();
+    // El numero se toma dentro del INSERT; si dos chocan, el UNIQUE hace fallar a uno y se reintenta.
+    for (let intento = 0; intento < 3; intento++) {
+      try {
+        const [r] = await pool.query<ResultSetHeader>(
+          `INSERT INTO ordenes_carga (numero, vehiculoId, remolqueId, conductorId, remitenteId, plantillaId, citaCargue, observaciones, tokenHash, tokenCifrado, creadoPorId)
+           SELECT COALESCE(MAX(numero), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM ordenes_carga`,
+          [o.vehiculoId, o.remolqueId, o.conductorId, remitenteId, o.plantillaId, o.citaCargue, o.observaciones, hash, cifrar(token), usuarioId],
+        );
+        return r.insertId;
+      } catch (e) {
+        if ((e as { code?: string }).code !== "ER_DUP_ENTRY" || intento === 2) throw e;
+      }
+    }
+    throw new ErrorCuadro("No se pudo numerar la orden.");
+  },
+
+  /**
+   * Corrige una orden pendiente (vehiculo, conductor, remolque, lugar, carga,
+   * cita, observaciones). El numero y el enlace publico no cambian. Si cambia
+   * el vehiculo o el conductor, el preoperacional que ya se hizo y el enlace
+   * que se mando eran de otro carro u otra persona: se sueltan (hay que
+   * mandarle la orden al nuevo). Devuelve si hay que volver a mandarla.
+   */
+  async editar(id: number, d: Record<string, unknown>): Promise<{ volverAMandar: boolean }> {
+    const o = validarOrden(d);
+    const [[antes]] = await pool.query<RowDataPacket[]>(
+      `SELECT o.vehiculoId, o.conductorId FROM ordenes_carga o LEFT JOIN viajes v ON v.id = o.viajeId WHERE o.id = ? AND ${SQL_PENDIENTE}`,
+      [id],
+    );
+    if (!antes) throw new ErrorCuadro("Solo se corrige una orden pendiente (sin manifiesto).");
+    const remitenteId = await this.revisarReferencias(o);
+    await pool.query(
+      "UPDATE ordenes_carga SET vehiculoId = ?, remolqueId = ?, conductorId = ?, remitenteId = ?, plantillaId = ?, citaCargue = ?, observaciones = ? WHERE id = ?",
+      [o.vehiculoId, o.remolqueId, o.conductorId, remitenteId, o.plantillaId, o.citaCargue, o.observaciones, id],
+    );
+    const cambio = Number(antes.vehiculoId) !== o.vehiculoId || Number(antes.conductorId) !== o.conductorId;
+    if (cambio) {
+      await pool.query("UPDATE preoperacional_enlaces SET anulado = 1 WHERE ordenCargaId = ? AND anulado = 0", [id]);
+      await pool.query("UPDATE preoperacionales SET ordenCargaId = NULL WHERE ordenCargaId = ? AND viajeId IS NULL", [id]);
+    }
+    return { volverAMandar: cambio };
+  },
+
+  /** Revisa que existan el vehiculo, el conductor, la plantilla, el lugar y el remolque; devuelve el lugar de cargue (el de la plantilla si no se eligio). */
+  async revisarReferencias(o: ReturnType<typeof validarOrden>): Promise<number> {
     const [[ve]] = await pool.query<RowDataPacket[]>("SELECT id FROM vehiculos WHERE id = ?", [o.vehiculoId]);
     if (!ve) throw new ErrorCuadro("Elige el vehiculo.");
     const [[c]] = await pool.query<RowDataPacket[]>("SELECT id FROM conductores WHERE id = ?", [o.conductorId]);
@@ -239,21 +286,7 @@ export const ordenesCarga = {
       const [[r]] = await pool.query<RowDataPacket[]>("SELECT id FROM remolques WHERE id = ?", [o.remolqueId]);
       if (!r) throw new ErrorCuadro("Elige el remolque.");
     }
-    const { token, hash } = nuevoToken();
-    // El numero se toma dentro del INSERT; si dos chocan, el UNIQUE hace fallar a uno y se reintenta.
-    for (let intento = 0; intento < 3; intento++) {
-      try {
-        const [r] = await pool.query<ResultSetHeader>(
-          `INSERT INTO ordenes_carga (numero, vehiculoId, remolqueId, conductorId, remitenteId, plantillaId, citaCargue, observaciones, tokenHash, tokenCifrado, creadoPorId)
-           SELECT COALESCE(MAX(numero), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM ordenes_carga`,
-          [o.vehiculoId, o.remolqueId, o.conductorId, remitenteId, o.plantillaId, o.citaCargue, o.observaciones, hash, cifrar(token), usuarioId],
-        );
-        return r.insertId;
-      } catch (e) {
-        if ((e as { code?: string }).code !== "ER_DUP_ENTRY" || intento === 2) throw e;
-      }
-    }
-    throw new ErrorCuadro("No se pudo numerar la orden.");
+    return Number(remitenteId);
   },
 
   /** Anula una orden pendiente (su enlace del preoperacional deja de servir). */

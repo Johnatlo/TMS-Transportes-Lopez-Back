@@ -577,7 +577,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1699 funciones, componentes, métodos y rutas en 106 archivos._
+_1702 funciones, componentes, métodos y rutas en 106 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -621,7 +621,7 @@ _1699 funciones, componentes, métodos y rutas en 106 archivos._
 - [`src/liquidacionDuenos.ts`](#srcliquidacionduenosts) (15)
 - [`src/nomina.ts`](#srcnominats) (48)
 - [`src/nominaVehiculos.ts`](#srcnominavehiculosts) (4)
-- [`src/ordenesCarga.ts`](#srcordenescargats) (16)
+- [`src/ordenesCarga.ts`](#srcordenescargats) (18)
 - [`src/perfilVehiculos.ts`](#srcperfilvehiculosts) (3)
 - [`src/plataSacada.ts`](#srcplatasacadats) (8)
 - [`src/preopConductor.ts`](#srcpreopconductorts) (23)
@@ -663,7 +663,7 @@ _1699 funciones, componentes, métodos y rutas en 106 archivos._
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
 - [`src/routes/inventario.ts`](#srcroutesinventariots) (17)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
-- [`src/routes/ordenesCarga.ts`](#srcroutesordenescargats) (9)
+- [`src/routes/ordenesCarga.ts`](#srcroutesordenescargats) (10)
 - [`src/routes/preopPublico.ts`](#srcroutespreoppublicots) (7)
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (8)
 - [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (33)
@@ -4231,6 +4231,16 @@ _1699 funciones, componentes, métodos y rutas en 106 archivos._
 
   - **`ordenesCarga.crear(d, usuarioId)`** · _método_
     Crea una orden (vehiculo de cualquier flota). Devuelve su id.
+
+  - **`ordenesCarga.editar(id, d)`** · _método_
+    Corrige una orden pendiente (vehiculo, conductor, remolque, lugar, carga,
+    cita, observaciones). El numero y el enlace publico no cambian. Si cambia
+    el vehiculo o el conductor, el preoperacional que ya se hizo y el enlace
+    que se mando eran de otro carro u otra persona: se sueltan (hay que
+    mandarle la orden al nuevo). Devuelve si hay que volver a mandarla.
+
+  - **`ordenesCarga.revisarReferencias(o)`** · _método_
+    Revisa que existan el vehiculo, el conductor, la plantilla, el lugar y el remolque; devuelve el lugar de cargue (el de la plantilla si no se eligio).
 
   - **`ordenesCarga.anular(id)`** · _método_
     Anula una orden pendiente (su enlace del preoperacional deja de servir).
@@ -7869,6 +7879,9 @@ _1699 funciones, componentes, métodos y rutas en 106 archivos._
 
 - **`POST /`** · _ruta HTTP_
   POST /api/ordenes-carga { vehiculoId, conductorId, remolqueId?, plantillaId, citaCargue, observaciones? }: crea la orden.
+
+- **`PUT /:id`** · _ruta HTTP_
+  PUT /api/ordenes-carga/:id: corrige una orden pendiente (mismos campos). Devuelve la orden y si hay que volver a mandarla.
 
 - **`POST /:id/enviar`** · _ruta HTTP_
   POST /api/ordenes-carga/:id/enviar { celular }: arma el mensaje para el
