@@ -956,6 +956,25 @@ export async function initSchema(): Promise<void> {
       INDEX idx_mantenimiento_vehiculo (vehiculoId, fecha)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  // Datos de carga escritos a mano de un viaje sin manifiesto (libro de
+  // consecutivos, reporte UIAF): tienen prioridad sobre las reglas de
+  // cargaSinManifiesto.ts. Un campo vacio = el de la regla.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS cuadro_viajes_carga (
+      cuadroViajeId INT PRIMARY KEY,
+      codMunicipioCargue VARCHAR(8),
+      producto VARCHAR(100),
+      remitenteTipoId VARCHAR(2),
+      remitenteNit VARCHAR(20),
+      remitenteNombre VARCHAR(150),
+      codMunicipioDescargue VARCHAR(8),
+      destinatarioTipoId VARCHAR(2),
+      destinatarioNit VARCHAR(20),
+      destinatarioNombre VARCHAR(150),
+      actualizadoPorId INT,
+      actualizadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   // Pagos entre socios por repuestos (cuentasRepuestos.ts): van por aparte
   // del reparto de utilidades. acreedorId NULL = la empresa.
   await pool.query(`

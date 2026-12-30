@@ -39,6 +39,50 @@ export interface ViajeSinManifiesto {
   tarifaRazonSocial: string | null;
 }
 
+/** Lo escrito a mano para un viaje (campos vacios = los de la regla). */
+export interface CargaManual {
+  codMunicipioCargue: string | null;
+  producto: string | null;
+  remitenteTipoId: string | null;
+  remitenteNit: string | null;
+  remitenteNombre: string | null;
+  codMunicipioDescargue: string | null;
+  destinatarioTipoId: string | null;
+  destinatarioNit: string | null;
+  destinatarioNombre: string | null;
+}
+
+/** Codigo DIVIPOLA de 8 digitos ("25473" -> "25473000"); null si viene vacio. Error si no es un codigo. */
+export function codigoMunicipio(v: unknown): string | null {
+  const t = String(v ?? "").replace(/\s/g, "");
+  if (!t) return null;
+  if (/^\d{5}$/.test(t)) return `${t}000`;
+  if (/^\d{8}$/.test(t)) return t;
+  throw new Error("El codigo de municipio debe tener 5 u 8 digitos (DIVIPOLA).");
+}
+
+/** Lo escrito a mano manda sobre lo deducido; vuelve a calcular lo que falta. */
+export function conCargaManual(d: DatosCarga, m: Partial<CargaManual> | null | undefined): DatosCarga {
+  if (!m) return d;
+  const persona = (tipo: string | null | undefined, nit: string | null | undefined, nombre: string | null | undefined, antes: PersonaCarga | null) =>
+    nit || nombre ? { tipoId: tipo || antes?.tipoId || "N", nit: nit || antes?.nit || "", nombre: nombre || antes?.nombre || "" } : antes;
+  const r = {
+    cliente: d.cliente,
+    codMunicipioCargue: m.codMunicipioCargue || d.codMunicipioCargue,
+    codMunicipioDescargue: m.codMunicipioDescargue || d.codMunicipioDescargue,
+    producto: m.producto || d.producto,
+    remitente: persona(m.remitenteTipoId, m.remitenteNit, m.remitenteNombre, d.remitente),
+    destinatario: persona(m.destinatarioTipoId, m.destinatarioNit, m.destinatarioNombre, d.destinatario),
+  };
+  const faltan: string[] = [];
+  if (!r.codMunicipioCargue) faltan.push("municipio de cargue");
+  if (!r.codMunicipioDescargue) faltan.push("municipio de descargue");
+  if (!r.producto) faltan.push("producto");
+  if (!r.remitente?.nit) faltan.push("remitente");
+  if (!r.destinatario?.nit) faltan.push("destinatario");
+  return { ...r, faltan };
+}
+
 /** Datos de carga deducidos (codigos DIVIPOLA de 8 digitos). */
 export interface DatosCarga {
   cliente: PersonaCarga | null;

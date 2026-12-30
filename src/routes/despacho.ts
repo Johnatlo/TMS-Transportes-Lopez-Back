@@ -2902,6 +2902,20 @@ despachoRouter.get("/consecutivos", async (_req, res) => {
 });
 
 /**
+ * PUT /api/despacho/consecutivos/sin-manifiesto/:cuadroViajeId { codMunicipioCargue, producto, remitente*, codMunicipioDescargue, destinatario* }:
+ * datos de carga escritos a mano de un viaje sin manifiesto (mandan sobre las reglas; vacio = la regla).
+ */
+despachoRouter.put("/consecutivos/sin-manifiesto/:cuadroViajeId", async (req, res) => {
+  try {
+    await consecutivos.guardarCargaSinManifiesto(Number(req.params.cuadroViajeId), req.body ?? {}, req.usuario?.id ?? null);
+    const fila = (await consecutivos.sinManifiesto()).find((f) => f.cuadroViajeId === Number(req.params.cuadroViajeId)) ?? null;
+    res.json(fila);
+  } catch (exc) {
+    res.status(422).json({ error: (exc as Error).message });
+  }
+});
+
+/**
  * Todo lo que se registro al despachar un viaje, para leerlo en una sola
  * ventana: documentos y radicados, vehiculo y conductores, cada remesa con sus
  * partes y su mercancia, valores, tiempos pactados, y quien hizo que.

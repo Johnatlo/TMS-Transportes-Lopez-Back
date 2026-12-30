@@ -521,6 +521,7 @@ Todas las rutas, salvo login y recuperación de contraseña, exigen sesión.
 | `GET` | `/api/despacho/sugerencias/:vehiculoId` | Remolque y conductor para un vehiculo: primero el habitual que se configuro en Flota (placaRemolque y cedulaConductorHabitual), que siempre prevalece; si no hay, el que mas ha usado en sus ultimos viajes. Si el mas usado es otro, va aparte como alternativa (masUsado) para mostrarla como sugerencia, sin cambiar lo configurado. El despachador puede cambiar todo. |
 | `GET` | `/api/despacho/siguiente-consecutivo` | Siguiente numero disponible, para precargar el campo del despacho. Se puede cambiar: lo devuelto es una sugerencia, no una reserva. |
 | `GET` | `/api/despacho/consecutivos` | Libro de consecutivos: una fila por remesa (la hoja de control de la empresa). |
+| `PUT` | `/api/despacho/consecutivos/sin-manifiesto/:cuadroViajeId` | CuadroViajeId { codMunicipioCargue, producto, remitente*, codMunicipioDescargue, destinatario* }: datos de carga escritos a mano de un viaje sin manifiesto (mandan sobre las reglas; vacio = la regla). |
 | `GET` | `/api/despacho/:id/detalle` | Todo lo que se registro al despachar un viaje, para leerlo en una sola ventana: documentos y radicados, vehiculo y conductores, cada remesa con sus partes y su mercancia, valores, tiempos pactados, y quien hizo que. |
 | `GET` | `/api/despacho/sincronizacion` | Estado de la sincronizacion automatica con el RNDC. |
 | `POST` | `/api/despacho/sincronizacion` | Sincroniza ya con el RNDC (los ultimos dias, o todo desde septiembre con { completa: true }) y devuelve lo que cambio. |
@@ -577,7 +578,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1702 funciones, componentes, métodos y rutas en 106 archivos._
+_1706 funciones, componentes, métodos y rutas en 106 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -588,7 +589,7 @@ _1702 funciones, componentes, métodos y rutas en 106 archivos._
 - [`src/calculoDeudas.ts`](#srccalculodeudasts) (3)
 - [`src/calculoNomina.ts`](#srccalculonominats) (19)
 - [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (17)
-- [`src/cargaSinManifiesto.ts`](#srccargasinmanifiestots) (4)
+- [`src/cargaSinManifiesto.ts`](#srccargasinmanifiestots) (6)
 - [`src/cifrado.ts`](#srccifradots) (4)
 - [`src/clientesCobro.ts`](#srcclientescobrots) (3)
 - [`src/conductores.ts`](#srcconductorests) (47)
@@ -632,7 +633,7 @@ _1702 funciones, componentes, métodos y rutas en 106 archivos._
 - [`src/reglasGastos.ts`](#srcreglasgastosts) (6)
 - [`src/relacionesBomba.ts`](#srcrelacionesbombats) (19)
 - [`src/rentabilidad.ts`](#srcrentabilidadts) (17)
-- [`src/repo.ts`](#srcrepots) (97)
+- [`src/repo.ts`](#srcrepots) (98)
 - [`src/reportes.ts`](#srcreportests) (10)
 - [`src/respaldos.ts`](#srcrespaldosts) (2)
 - [`src/retenciones.ts`](#srcretencionests) (8)
@@ -656,7 +657,7 @@ _1702 funciones, componentes, métodos y rutas en 106 archivos._
 - [`src/routes/control.ts`](#srcroutescontrolts) (5)
 - [`src/routes/cuadro.ts`](#srcroutescuadrots) (63)
 - [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (17)
-- [`src/routes/despacho.ts`](#srcroutesdespachots) (63)
+- [`src/routes/despacho.ts`](#srcroutesdespachots) (64)
 - [`src/routes/firma.ts`](#srcroutesfirmats) (10)
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (46)
 - [`src/routes/gps.ts`](#srcroutesgpsts) (4)
@@ -1627,6 +1628,12 @@ _1702 funciones, componentes, métodos y rutas en 106 archivos._
 > de solo numeros, la de World Office). De los demas clientes facturados por
 > la empresa salen los municipios de la ruta escrita; lo que no se sepa queda
 > en `faltan`, para completarlo. Mas adelante saldra de la plantilla del viaje.
+
+- **`codigoMunicipio(v)`** · _función_
+  Codigo DIVIPOLA de 8 digitos ("25473" -> "25473000"); null si viene vacio. Error si no es un codigo.
+
+- **`conCargaManual(d, m)`** · _función_
+  Lo escrito a mano manda sobre lo deducido; vuelve a calcular lo que falta.
 
 - **`normal(t)`** · _función_
   Texto en mayusculas sin tildes.
@@ -5278,11 +5285,16 @@ _1702 funciones, componentes, métodos y rutas en 106 archivos._
     destinatario, y el valor a facturar de la remesa en el Cuadro pagos (el
     flete que se envia en el cuadro de facturacion). Del mas reciente al mas antiguo.
 
-  - **`consecutivos.sinManifiesto()`** · _método_
+  - **`consecutivos.guardarCargaSinManifiesto(cuadroViajeId, d, usuarioId)`** · _método_
     Viajes del Cuadro pagos sin manifiesto desde SIN_MANIFIESTO_DESDE, con
     sus datos de carga deducidos (ver cargaSinManifiesto.ts) y las mismas
     columnas del libro (para el reporte a la UIAF). Los que no van
     (reconocidos, de otras transportadoras) no salen.
+    Guarda los datos de carga escritos a mano de un viaje sin manifiesto (lo
+    vacio vuelve a la regla). Solo viajes del Cuadro pagos sin manifiesto.
+
+  - **`consecutivos.sinManifiesto()`** · _método_
+    Las filas del libro de los viajes sin manifiesto (lo deducido por las reglas, con lo escrito a mano encima).
 
 ### `src/reportes.ts`
 
@@ -7474,6 +7486,10 @@ _1702 funciones, componentes, métodos y rutas en 106 archivos._
 
 - **`GET /consecutivos`** · _ruta HTTP_
   Libro de consecutivos: una fila por remesa (la hoja de control de la empresa).
+
+- **`PUT /consecutivos/sin-manifiesto/:cuadroViajeId`** · _ruta HTTP_
+  PUT /api/despacho/consecutivos/sin-manifiesto/:cuadroViajeId { codMunicipioCargue, producto, remitente*, codMunicipioDescargue, destinatario* }:
+  datos de carga escritos a mano de un viaje sin manifiesto (mandan sobre las reglas; vacio = la regla).
 
 - **`GET /:id/detalle`** · _ruta HTTP_
   Todo lo que se registro al despachar un viaje, para leerlo en una sola

@@ -6,7 +6,7 @@
  * consecutivos. Las rutas no escriben SQL: usan estos repositorios.
  * actualizarFila permite editar desde el catalogo solo los campos enviados.
  */
-import { datosCargaSinManifiesto } from "./cargaSinManifiesto";
+import { codigoMunicipio, conCargaManual, datosCargaSinManifiesto } from "./cargaSinManifiesto";
 import { pool } from "./db";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 
@@ -2120,16 +2120,58 @@ export const consecutivos = {
    * columnas del libro (para el reporte a la UIAF). Los que no van
    * (reconocidos, de otras transportadoras) no salen.
    */
+  /**
+   * Guarda los datos de carga escritos a mano de un viaje sin manifiesto (lo
+   * vacio vuelve a la regla). Solo viajes del Cuadro pagos sin manifiesto.
+   */
+  async guardarCargaSinManifiesto(cuadroViajeId: number, d: Record<string, unknown>, usuarioId: number | null): Promise<void> {
+    const [[cv]] = await pool.query<RowDataPacket[]>(
+      "SELECT id FROM cuadro_viajes WHERE id = ? AND (manifiesto IS NULL OR manifiesto = '') AND viajeRemesaId IS NULL AND anulado = 0",
+      [cuadroViajeId],
+    );
+    if (!cv) throw new Error("Ese viaje no existe o ya tiene manifiesto.");
+    const t = (v: unknown, max: number) => {
+      const x = String(v ?? "").trim();
+      return x ? x.slice(0, max) : null;
+    };
+    const tipo = (v: unknown) => (String(v ?? "").toUpperCase() === "C" ? "C" : t(v, 2) ? "N" : null);
+    const valores = [
+      codigoMunicipio(d.codMunicipioCargue),
+      t(d.producto, 100),
+      tipo(d.remitenteTipoId),
+      t(d.remitenteNit, 20)?.replace(/\D/g, "") || null,
+      t(d.remitenteNombre, 150),
+      codigoMunicipio(d.codMunicipioDescargue),
+      tipo(d.destinatarioTipoId),
+      t(d.destinatarioNit, 20)?.replace(/\D/g, "") || null,
+      t(d.destinatarioNombre, 150),
+    ];
+    await pool.query(
+      `INSERT INTO cuadro_viajes_carga (cuadroViajeId, codMunicipioCargue, producto, remitenteTipoId, remitenteNit, remitenteNombre,
+         codMunicipioDescargue, destinatarioTipoId, destinatarioNit, destinatarioNombre, actualizadoPorId)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE codMunicipioCargue = VALUES(codMunicipioCargue), producto = VALUES(producto), remitenteTipoId = VALUES(remitenteTipoId),
+         remitenteNit = VALUES(remitenteNit), remitenteNombre = VALUES(remitenteNombre), codMunicipioDescargue = VALUES(codMunicipioDescargue),
+         destinatarioTipoId = VALUES(destinatarioTipoId), destinatarioNit = VALUES(destinatarioNit), destinatarioNombre = VALUES(destinatarioNombre),
+         actualizadoPorId = VALUES(actualizadoPorId)`,
+      [cuadroViajeId, ...valores, usuarioId],
+    );
+  },
+
+  /** Las filas del libro de los viajes sin manifiesto (lo deducido por las reglas, con lo escrito a mano encima). */
   async sinManifiesto(): Promise<FilaConsecutivo[]> {
     const [rows] = await pool.query<RowDataPacket[]>(
       `SELECT cv.id, cv.fecha, cv.fechaDescargue, cv.placa, cv.conductor, cv.empresa, cv.rutaManual, cv.concepto, cv.facturaNumero, cv.reconocidoDeViajeId,
               cv.pesoKg, cv.remision, cv.remisionUrl, cv.facturaUrl, tf.nombre AS tarifaNombre, tf.razonSocial AS tarifaRazonSocial, u.nombre AS creadoPor,
               CASE WHEN cv.tipoFlete = 'FIJO' THEN cv.valorFijo
                    WHEN COALESCE(cv.pesoFacturadoKg, cv.pesoKg) IS NOT NULL AND cv.tarifaKilo IS NOT NULL
-                     THEN ROUND(COALESCE(cv.pesoFacturadoKg, cv.pesoKg) * cv.tarifaKilo) + COALESCE(cv.fleteAdicional, 0) END AS valorFacturar
+                     THEN ROUND(COALESCE(cv.pesoFacturadoKg, cv.pesoKg) * cv.tarifaKilo) + COALESCE(cv.fleteAdicional, 0) END AS valorFacturar,
+              m.codMunicipioCargue AS mCargue, m.producto AS mProducto, m.remitenteTipoId AS mRemTipo, m.remitenteNit AS mRemNit, m.remitenteNombre AS mRemNombre,
+              m.codMunicipioDescargue AS mDescargue, m.destinatarioTipoId AS mDesTipo, m.destinatarioNit AS mDesNit, m.destinatarioNombre AS mDesNombre
          FROM cuadro_viajes cv
          LEFT JOIN tarifas_flete tf ON tf.id = cv.tarifaFleteId
          LEFT JOIN usuarios u ON u.id = cv.creadoPorId
+         LEFT JOIN cuadro_viajes_carga m ON m.cuadroViajeId = cv.id
         WHERE (cv.manifiesto IS NULL OR cv.manifiesto = '') AND cv.viajeRemesaId IS NULL AND cv.anulado = 0 AND cv.fecha >= ?`,
       [SIN_MANIFIESTO_DESDE],
     );
@@ -2155,7 +2197,7 @@ export const consecutivos = {
     const mediodia = (v: unknown) => (v ? new Date(`${(v instanceof Date ? v.toISOString() : String(v)).slice(0, 10)}T17:00:00.000Z`) : null);
     const filas: FilaConsecutivo[] = [];
     for (const r of rows) {
-      const d = datosCargaSinManifiesto(
+      const deducidos = datosCargaSinManifiesto(
         {
           empresa: r.empresa ?? null,
           rutaManual: r.rutaManual ?? null,
@@ -2167,7 +2209,19 @@ export const consecutivos = {
         },
         porNombre,
       );
-      if (!d) continue;
+      if (!deducidos) continue;
+      // Lo escrito a mano en el libro manda sobre lo deducido.
+      const d = conCargaManual(deducidos, {
+        codMunicipioCargue: r.mCargue,
+        producto: r.mProducto,
+        remitenteTipoId: r.mRemTipo,
+        remitenteNit: r.mRemNit,
+        remitenteNombre: r.mRemNombre,
+        codMunicipioDescargue: r.mDescargue,
+        destinatarioTipoId: r.mDesTipo,
+        destinatarioNit: r.mDesNit,
+        destinatarioNombre: r.mDesNombre,
+      });
       filas.push({
         viajeId: 0,
         // Clave negativa: no choca con las remesas.

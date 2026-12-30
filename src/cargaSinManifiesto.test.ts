@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { datosCargaSinManifiesto, facturaDeLaEmpresa, puntasDeRuta } from "./cargaSinManifiesto";
+import { codigoMunicipio, conCargaManual, datosCargaSinManifiesto, facturaDeLaEmpresa, puntasDeRuta } from "./cargaSinManifiesto";
 
 const viaje = (d: Partial<Parameters<typeof datosCargaSinManifiesto>[0]>) => ({
   empresa: null,
@@ -62,5 +62,37 @@ describe("datos de carga de los viajes sin manifiesto", () => {
     );
     expect(d).toMatchObject({ codMunicipioCargue: "05001000", codMunicipioDescargue: "25126000" });
     expect(d?.faltan).toEqual(["producto", "remitente", "destinatario"]);
+  });
+
+  it("lo escrito a mano completa lo que falta y manda sobre la regla", () => {
+    const d = datosCargaSinManifiesto(viaje({ empresa: "ARGLO", rutaManual: "MEDELLIN-CAJICA", facturaNumero: "7566" }), (n) =>
+      n === "MEDELLIN" ? "05001000" : null,
+    )!;
+    expect(d.faltan).toEqual(["municipio de descargue", "producto", "remitente", "destinatario"]);
+    const c = conCargaManual(d, {
+      codMunicipioDescargue: "25126000",
+      producto: "MADERA",
+      remitenteNit: "900111",
+      remitenteNombre: "ARGLO SAS",
+      destinatarioTipoId: "C",
+      destinatarioNit: "1234",
+      destinatarioNombre: "JUAN",
+    });
+    expect(c).toMatchObject({
+      codMunicipioCargue: "05001000",
+      codMunicipioDescargue: "25126000",
+      producto: "MADERA",
+      remitente: { tipoId: "N", nit: "900111" },
+      destinatario: { tipoId: "C" },
+    });
+    expect(c.faltan).toEqual([]);
+    expect(conCargaManual(d, null)).toBe(d);
+  });
+
+  it("codigo de municipio de 5 u 8 digitos", () => {
+    expect(codigoMunicipio("25473")).toBe("25473000");
+    expect(codigoMunicipio("05001000")).toBe("05001000");
+    expect(codigoMunicipio("")).toBeNull();
+    expect(() => codigoMunicipio("Cali")).toThrow(/DIVIPOLA/);
   });
 });
