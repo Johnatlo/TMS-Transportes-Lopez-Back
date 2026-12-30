@@ -11,26 +11,49 @@ export const inventarioRouter = Router();
 
 /** Todo lo de la pantalla de inventario. */
 async function todo() {
-  const [compras, llantas, salidas, vehiculos, socios] = await Promise.all([
+  const [compras, llantas, salidas, vehiculos, socios, arreglos] = await Promise.all([
     inventario.compras(),
     inventario.llantas(),
     inventario.salidas(),
     inventario.vehiculos(),
     inventario.socios(),
+    inventario.arreglos(),
   ]);
-  return { compras, llantas, salidas, vehiculos, socios };
+  return { compras, llantas, salidas, vehiculos, socios, arreglos };
 }
 
-/** GET /api/inventario: compras, llantas, salidas de repuestos, vehiculos (con odometro) y socios. */
+/** GET /api/inventario: compras, llantas, salidas de repuestos, vehiculos (con odometro), socios y arreglos. */
 inventarioRouter.get("/", async (_req, res) => {
   res.json(await todo());
 });
 
-/** GET /api/inventario/vehiculo/:id: llantas montadas y repuestos usados en un vehiculo. */
+/** GET /api/inventario/vehiculo/:id: llantas montadas, repuestos usados y arreglos de un vehiculo, con su odometro. */
 inventarioRouter.get("/vehiculo/:id", async (req, res) => {
   const id = Number(req.params.id);
-  const [llantas, salidas] = await Promise.all([inventario.llantas(id), inventario.salidas(id)]);
-  res.json({ llantas, salidas });
+  const [llantas, salidas, arreglos, vehiculos] = await Promise.all([
+    inventario.llantas(id),
+    inventario.salidas(id),
+    inventario.arreglos(id),
+    inventario.vehiculos(),
+  ]);
+  const v = vehiculos.find((x) => x.id === id);
+  res.json({ llantas, salidas, arreglos, odometro: v?.odometro ?? null, odometroEn: v?.odometroEn ?? null });
+});
+
+/** POST /api/inventario/arreglos { vehiculoId, tipo, descripcion?, parte?, fecha, km?, costo?, socioId?, taller?, nota? }. Devuelve todo. */
+inventarioRouter.post("/arreglos", async (req, res) => {
+  await responder(res, async () => {
+    await inventario.registrarArreglo(req.body ?? {}, req.usuario?.id ?? null);
+    return todo();
+  });
+});
+
+/** POST /api/inventario/arreglos/:id/anular. Devuelve todo. */
+inventarioRouter.post("/arreglos/:id/anular", async (req, res) => {
+  await responder(res, async () => {
+    await inventario.anularArreglo(Number(req.params.id));
+    return todo();
+  });
 });
 
 /** GET /api/inventario/llantas/:id/movimientos: historial de una llanta. */

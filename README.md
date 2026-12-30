@@ -577,7 +577,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1654 funciones, componentes, métodos y rutas en 103 archivos._
+_1660 funciones, componentes, métodos y rutas en 103 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -616,7 +616,7 @@ _1654 funciones, componentes, métodos y rutas en 103 archivos._
 - [`src/index.ts`](#srcindexts) (1)
 - [`src/inicioResumen.ts`](#srcinicioresuments) (20)
 - [`src/inicioUsuario.ts`](#srciniciousuariots) (6)
-- [`src/inventario.ts`](#srcinventariots) (35)
+- [`src/inventario.ts`](#srcinventariots) (39)
 - [`src/liquidacionDuenos.ts`](#srcliquidacionduenosts) (15)
 - [`src/nomina.ts`](#srcnominats) (48)
 - [`src/nominaVehiculos.ts`](#srcnominavehiculosts) (4)
@@ -659,7 +659,7 @@ _1654 funciones, componentes, métodos y rutas en 103 archivos._
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (46)
 - [`src/routes/gps.ts`](#srcroutesgpsts) (4)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
-- [`src/routes/inventario.ts`](#srcroutesinventariots) (15)
+- [`src/routes/inventario.ts`](#srcroutesinventariots) (17)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
 - [`src/routes/preopPublico.ts`](#srcroutespreoppublicots) (6)
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (8)
@@ -3689,6 +3689,10 @@ _1654 funciones, componentes, métodos y rutas en 103 archivos._
 >   descuenta del lote.
 > Lo que un socio le debe a otro por repuestos se arma en una fase siguiente
 > con estos datos (quien compro y en que vehiculo quedo).
+> - Los ARREGLOS (30/12/2026) son los trabajos que no sacan repuestos del
+>   inventario: cambio de aceite, engrase, alineacion, arreglos en el taller.
+>   Llevan la pieza (si la hay), el km, el costo y quien lo pago. No entran
+>   en las cuentas entre socios.
 
 - **`numeroLlanta(n)`** · _función_
   Numero visible de una llanta: 7 -> "LL-0007".
@@ -3704,6 +3708,11 @@ _1654 funciones, componentes, métodos y rutas en 103 archivos._
 
 - **`kmValido(v)`** · _función_
   Km del odometro (vacio = null).
+
+- **`validarArreglo(d)`** · _función_
+  Valida un arreglo. Sin descripcion toma el nombre del tipo (salvo
+  "Arreglo" y "Otro", que la piden); sin pieza, la del tipo (el cambio de
+  aceite va al motor). Exportado para las pruebas.
 
 - **`validarCompra(d)`** · _función_
   Valida una compra. Exportado para las pruebas.
@@ -3783,6 +3792,15 @@ _1654 funciones, componentes, métodos y rutas en 103 archivos._
 
   - **`inventario.usarRepuesto(d, usuarioId)`** · _método_
     Saca repuestos de un lote para un vehiculo.
+
+  - **`inventario.arreglos(vehiculoId)`** · _método_
+    Arreglos vigentes (de un vehiculo, o los ultimos 300), los mas recientes primero.
+
+  - **`inventario.registrarArreglo(d, usuarioId)`** · _método_
+    Registra un arreglo en un vehiculo de la flota propia (sin km, el del GPS).
+
+  - **`inventario.anularArreglo(id)`** · _método_
+    Anula un arreglo mal registrado.
 
   - **`inventario.anularSalida(id)`** · _método_
     Anula una salida de repuesto (vuelve al lote).
@@ -7551,10 +7569,16 @@ _1654 funciones, componentes, métodos y rutas en 103 archivos._
   Todo lo de la pantalla de inventario.
 
 - **`GET /`** · _ruta HTTP_
-  GET /api/inventario: compras, llantas, salidas de repuestos, vehiculos (con odometro) y socios.
+  GET /api/inventario: compras, llantas, salidas de repuestos, vehiculos (con odometro), socios y arreglos.
 
 - **`GET /vehiculo/:id`** · _ruta HTTP_
-  GET /api/inventario/vehiculo/:id: llantas montadas y repuestos usados en un vehiculo.
+  GET /api/inventario/vehiculo/:id: llantas montadas, repuestos usados y arreglos de un vehiculo, con su odometro.
+
+- **`POST /arreglos`** · _ruta HTTP_
+  POST /api/inventario/arreglos { vehiculoId, tipo, descripcion?, parte?, fecha, km?, costo?, socioId?, taller?, nota? }. Devuelve todo.
+
+- **`POST /arreglos/:id/anular`** · _ruta HTTP_
+  POST /api/inventario/arreglos/:id/anular. Devuelve todo.
 
 - **`GET /llantas/:id/movimientos`** · _ruta HTTP_
   GET /api/inventario/llantas/:id/movimientos: historial de una llanta.

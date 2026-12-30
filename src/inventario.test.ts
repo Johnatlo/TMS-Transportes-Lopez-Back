@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { kmEntre, numeroLlanta, posicionValida, validarCompra } from "./inventario";
+import { kmEntre, numeroLlanta, posicionValida, validarArreglo, validarCompra } from "./inventario";
 
 describe("inventario", () => {
   it("numera las llantas LL-0001", () => {
@@ -35,5 +35,19 @@ describe("inventario", () => {
     expect(posicionValida("llanta-16")).toBe("llanta-16");
     expect(() => posicionValida("llanta-0")).toThrow();
     expect(() => posicionValida("radiador")).toThrow();
+  });
+
+  it("valida un arreglo: el cambio de aceite va al motor y toma su nombre", () => {
+    const a = validarArreglo({ tipo: "aceite", fecha: "2026-12-01", costo: "450.000", km: "512.340" });
+    expect(a).toMatchObject({ tipo: "ACEITE", descripcion: "Cambio de aceite", parte: "motor", costo: 450000, km: 512340, socioId: null });
+    expect(validarArreglo({ tipo: "ACEITE", fecha: "2026-12-01", parte: "transmision", costo: 1500 }).parte).toBe("transmision");
+    expect(validarArreglo({ tipo: "ENGRASE", fecha: "2026-12-01", socioId: "3" })).toMatchObject({ parte: null, socioId: 3, costo: 0 });
+  });
+
+  it("un arreglo o un otro piden que se escriba que se hizo", () => {
+    expect(() => validarArreglo({ tipo: "ARREGLO", fecha: "2026-12-01" })).toThrow(/Escribe/);
+    expect(validarArreglo({ tipo: "ARREGLO", fecha: "2026-12-01", descripcion: " Soldadura del tanque " }).descripcion).toBe("Soldadura del tanque");
+    expect(() => validarArreglo({ tipo: "PINTURA", fecha: "2026-12-01" })).toThrow(/Elige/);
+    expect(() => validarArreglo({ tipo: "ACEITE", fecha: "2026-12-01", costo: -5 })).toThrow(/costo/);
   });
 });

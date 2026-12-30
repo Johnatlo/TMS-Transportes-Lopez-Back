@@ -14,6 +14,10 @@
  *   descuenta del lote.
  * Lo que un socio le debe a otro por repuestos se arma en una fase siguiente
  * con estos datos (quien compro y en que vehiculo quedo).
+ * - Los ARREGLOS (30/12/2026) son los trabajos que no sacan repuestos del
+ *   inventario: cambio de aceite, engrase, alineacion, arreglos en el taller.
+ *   Llevan la pieza (si la hay), el km, el costo y quien lo pago. No entran
+ *   en las cuentas entre socios.
  */
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { pool } from "./db";
@@ -88,6 +92,37 @@ export interface SalidaRepuesto {
   nota: string | null;
 }
 
+/** Tipos de arreglo, con su nombre y la pieza que se le pone por defecto. */
+export const TIPOS_ARREGLO = {
+  ACEITE: { nombre: "Cambio de aceite", parte: "motor" },
+  FILTROS: { nombre: "Cambio de filtros", parte: "motor" },
+  ENGRASE: { nombre: "Engrase", parte: null },
+  ALINEACION: { nombre: "Alineacion y balanceo", parte: null },
+  REVISION: { nombre: "Revision", parte: null },
+  ARREGLO: { nombre: "Arreglo", parte: null },
+  OTRO: { nombre: "Otro", parte: null },
+} as const;
+/** Un tipo de arreglo. */
+export type TipoArreglo = keyof typeof TIPOS_ARREGLO;
+
+/** Un arreglo o servicio (sin repuestos del inventario). */
+export interface Arreglo {
+  id: number;
+  vehiculoId: number;
+  placa: string;
+  parte: string | null;
+  tipo: TipoArreglo;
+  descripcion: string;
+  fecha: string;
+  km: number | null;
+  costo: number;
+  socioId: number | null;
+  /** Quien lo pago (null = la empresa). */
+  socio: string | null;
+  taller: string | null;
+  nota: string | null;
+}
+
 /** Vehiculo de la flota propia para montar o usar repuestos. */
 export interface VehiculoInventario {
   id: number;
@@ -126,6 +161,41 @@ function kmValido(v: unknown): number | null {
   const n = Number(String(v).replace(/[.\s]/g, "").replace(",", "."));
   if (!Number.isFinite(n) || n < 0 || n > 9_999_999) throw new ErrorCuadro("El kilometraje no es valido.");
   return Math.round(n);
+}
+
+/**
+ * Valida un arreglo. Sin descripcion toma el nombre del tipo (salvo
+ * "Arreglo" y "Otro", que la piden); sin pieza, la del tipo (el cambio de
+ * aceite va al motor). Exportado para las pruebas.
+ */
+export function validarArreglo(d: Record<string, unknown>) {
+  const tipo = String(d.tipo ?? "").toUpperCase() as TipoArreglo;
+  if (!(tipo in TIPOS_ARREGLO)) throw new ErrorCuadro("Elige que se le hizo.");
+  const descripcion = texto(d.descripcion, 200) ?? (tipo === "ARREGLO" || tipo === "OTRO" ? null : TIPOS_ARREGLO[tipo].nombre);
+  if (!descripcion) throw new ErrorCuadro("Escribe que arreglo se le hizo.");
+  // Escrito a mano puede traer puntos de miles ("150.000"); un numero se toma tal cual.
+  const costo =
+    typeof d.costo === "number"
+      ? d.costo
+      : Number(
+          String(d.costo ?? "")
+            .replace(/[.\s]/g, "")
+            .replace(",", ".") || 0,
+        );
+  if (!Number.isFinite(costo) || costo < 0) throw new ErrorCuadro("El costo no es valido.");
+  const socio = d.socioId === null || d.socioId === undefined || d.socioId === "" ? null : Number(d.socioId);
+  if (socio !== null && !(Number.isInteger(socio) && socio > 0)) throw new ErrorCuadro("Quien lo pago no es valido.");
+  return {
+    tipo,
+    descripcion,
+    parte: texto(d.parte, 40) ?? TIPOS_ARREGLO[tipo].parte,
+    fecha: fechaValida(d.fecha),
+    km: kmValido(d.km),
+    costo: Math.round(costo),
+    socioId: socio,
+    taller: texto(d.taller, 120),
+    nota: texto(d.nota, 300),
+  };
 }
 
 /** Valida una compra. Exportado para las pruebas. */
@@ -567,6 +637,56 @@ export const inventario = {
         usuarioId,
       ]);
     });
+  },
+
+  /** Arreglos vigentes (de un vehiculo, o los ultimos 300), los mas recientes primero. */
+  async arreglos(vehiculoId?: number): Promise<Arreglo[]> {
+    const [f] = await pool.query<RowDataPacket[]>(
+      `SELECT m.*, ve.placa, s.nombre AS socio FROM mantenimientos m
+         JOIN vehiculos ve ON ve.id = m.vehiculoId LEFT JOIN socios s ON s.id = m.socioId
+        WHERE m.anulado = 0 ${vehiculoId ? "AND m.vehiculoId = ?" : ""} ORDER BY m.fecha DESC, m.id DESC LIMIT 300`,
+      vehiculoId ? [vehiculoId] : [],
+    );
+    return f.map((r) => ({
+      id: Number(r.id),
+      vehiculoId: Number(r.vehiculoId),
+      placa: String(r.placa),
+      parte: r.parte ?? null,
+      tipo: String(r.tipo) as TipoArreglo,
+      descripcion: String(r.descripcion),
+      fecha: dia(r.fecha) ?? "",
+      km: r.km === null ? null : Number(r.km),
+      costo: Number(r.costo),
+      socioId: r.socioId === null ? null : Number(r.socioId),
+      socio: r.socio ?? null,
+      taller: r.taller ?? null,
+      nota: r.nota ?? null,
+    }));
+  },
+
+  /** Registra un arreglo en un vehiculo de la flota propia (sin km, el del GPS). */
+  async registrarArreglo(d: Record<string, unknown>, usuarioId: number | null): Promise<void> {
+    const vehiculoId = Number(d.vehiculoId);
+    const a = validarArreglo(d);
+    await enTransaccion(async (c) => {
+      const [[ve]] = await c.query<RowDataPacket[]>(`SELECT ve.id FROM vehiculos ve WHERE ve.id = ? AND ${sqlFlota("ve")} <> 'TERCERO'`, [vehiculoId]);
+      if (!ve) throw new ErrorCuadro("Elige un vehiculo de la flota propia.");
+      if (a.socioId !== null) {
+        const [[s]] = await c.query<RowDataPacket[]>("SELECT id FROM socios WHERE id = ?", [a.socioId]);
+        if (!s) throw new ErrorCuadro("Quien lo pago no es valido.");
+      }
+      const km = await kmDe(c, vehiculoId, a.km);
+      await c.query(
+        "INSERT INTO mantenimientos (vehiculoId, parte, tipo, descripcion, fecha, km, costo, socioId, taller, nota, creadoPorId) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [vehiculoId, a.parte, a.tipo, a.descripcion, a.fecha, km, a.costo, a.socioId, a.taller, a.nota, usuarioId],
+      );
+    });
+  },
+
+  /** Anula un arreglo mal registrado. */
+  async anularArreglo(id: number): Promise<void> {
+    const [r] = await pool.query<ResultSetHeader>("UPDATE mantenimientos SET anulado = 1 WHERE id = ? AND anulado = 0", [id]);
+    if (!r.affectedRows) throw new ErrorCuadro("Ese arreglo ya no existe.");
   },
 
   /** Anula una salida de repuesto (vuelve al lote). */

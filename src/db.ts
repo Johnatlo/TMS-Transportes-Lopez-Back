@@ -934,6 +934,28 @@ export async function initSchema(): Promise<void> {
       CONSTRAINT fk_salida_compra FOREIGN KEY (compraId) REFERENCES inventario_compras(id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  // Arreglos y servicios de mantenimiento sin repuestos del inventario
+  // (cambio de aceite, engrase, alineacion, arreglos en el taller), con la
+  // pieza del vehiculo si la hay (la misma de la vista desde abajo).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS mantenimientos (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      vehiculoId INT NOT NULL,
+      parte VARCHAR(40),
+      tipo VARCHAR(20) NOT NULL,
+      descripcion VARCHAR(200) NOT NULL,
+      fecha DATE NOT NULL,
+      km DECIMAL(12,0),
+      costo DECIMAL(15,2) NOT NULL DEFAULT 0,
+      socioId INT,
+      taller VARCHAR(120),
+      nota VARCHAR(300),
+      anulado TINYINT(1) NOT NULL DEFAULT 0,
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_mantenimiento_vehiculo (vehiculoId, fecha)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   // Pagos entre socios por repuestos (cuentasRepuestos.ts): van por aparte
   // del reparto de utilidades. acreedorId NULL = la empresa.
   await pool.query(`
