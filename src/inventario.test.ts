@@ -37,9 +37,9 @@ describe("inventario", () => {
     expect(() => posicionValida("radiador")).toThrow();
   });
 
-  it("valida un arreglo: el cambio de aceite va al motor y toma su nombre", () => {
+  it("valida un arreglo: el cambio de aceite va a la pieza del aceite y toma su nombre", () => {
     const a = validarArreglo({ tipo: "aceite", fecha: "2026-12-01", costo: "450.000", km: "512.340" });
-    expect(a).toMatchObject({ tipo: "ACEITE", descripcion: "Cambio de aceite", parte: "motor", costo: 450000, km: 512340, socioId: null });
+    expect(a).toMatchObject({ tipo: "ACEITE", descripcion: "Cambio de aceite", parte: "aceite", costo: 450000, km: 512340, socioId: null });
     expect(validarArreglo({ tipo: "ACEITE", fecha: "2026-12-01", parte: "transmision", costo: 1500 }).parte).toBe("transmision");
     expect(validarArreglo({ tipo: "ENGRASE", fecha: "2026-12-01", socioId: "3" })).toMatchObject({ parte: null, socioId: 3, costo: 0 });
   });

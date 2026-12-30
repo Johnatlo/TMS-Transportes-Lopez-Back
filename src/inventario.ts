@@ -14,7 +14,7 @@
  *   descuenta del lote.
  * Lo que un socio le debe a otro por repuestos se arma en una fase siguiente
  * con estos datos (quien compro y en que vehiculo quedo).
- * - Los ARREGLOS (30/12/2026) son los trabajos que no sacan repuestos del
+ * - Los ARREGLOS (30/12/2026; el cambio de aceite va a la pieza "aceite", el carter) son los trabajos que no sacan repuestos del
  *   inventario: cambio de aceite, engrase, alineacion, arreglos en el taller.
  *   Llevan la pieza (si la hay), el km, el costo y quien lo pago. No entran
  *   en las cuentas entre socios.
@@ -94,7 +94,7 @@ export interface SalidaRepuesto {
 
 /** Tipos de arreglo, con su nombre y la pieza que se le pone por defecto. */
 export const TIPOS_ARREGLO = {
-  ACEITE: { nombre: "Cambio de aceite", parte: "motor" },
+  ACEITE: { nombre: "Cambio de aceite", parte: "aceite" },
   FILTROS: { nombre: "Cambio de filtros", parte: "motor" },
   ENGRASE: { nombre: "Engrase", parte: null },
   ALINEACION: { nombre: "Alineacion y balanceo", parte: null },

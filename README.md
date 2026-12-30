@@ -3689,7 +3689,7 @@ _1660 funciones, componentes, métodos y rutas en 103 archivos._
 >   descuenta del lote.
 > Lo que un socio le debe a otro por repuestos se arma en una fase siguiente
 > con estos datos (quien compro y en que vehiculo quedo).
-> - Los ARREGLOS (30/12/2026) son los trabajos que no sacan repuestos del
+> - Los ARREGLOS (30/12/2026; el cambio de aceite va a la pieza "aceite", el carter) son los trabajos que no sacan repuestos del
 >   inventario: cambio de aceite, engrase, alineacion, arreglos en el taller.
 >   Llevan la pieza (si la hay), el km, el costo y quien lo pago. No entran
 >   en las cuentas entre socios.
