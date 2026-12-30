@@ -577,7 +577,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1694 funciones, componentes, métodos y rutas en 105 archivos._
+_1699 funciones, componentes, métodos y rutas en 106 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -588,6 +588,7 @@ _1694 funciones, componentes, métodos y rutas en 105 archivos._
 - [`src/calculoDeudas.ts`](#srccalculodeudasts) (3)
 - [`src/calculoNomina.ts`](#srccalculonominats) (19)
 - [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (17)
+- [`src/cargaSinManifiesto.ts`](#srccargasinmanifiestots) (4)
 - [`src/cifrado.ts`](#srccifradots) (4)
 - [`src/clientesCobro.ts`](#srcclientescobrots) (3)
 - [`src/conductores.ts`](#srcconductorests) (47)
@@ -631,7 +632,7 @@ _1694 funciones, componentes, métodos y rutas en 105 archivos._
 - [`src/reglasGastos.ts`](#srcreglasgastosts) (6)
 - [`src/relacionesBomba.ts`](#srcrelacionesbombats) (19)
 - [`src/rentabilidad.ts`](#srcrentabilidadts) (17)
-- [`src/repo.ts`](#srcrepots) (96)
+- [`src/repo.ts`](#srcrepots) (97)
 - [`src/reportes.ts`](#srcreportests) (10)
 - [`src/respaldos.ts`](#srcrespaldosts) (2)
 - [`src/retenciones.ts`](#srcretencionests) (8)
@@ -1603,6 +1604,44 @@ _1694 funciones, componentes, métodos y rutas en 105 archivos._
   Estado de resultados de la empresa: rentabilidad de terceros + reconocidos +
   T. Lopez + "% empresa" - gastos de la empresa. El anticipo de renta va
   aparte (no es gasto).
+
+### `src/cargaSinManifiesto.ts`
+
+> Datos de carga de los viajes del Cuadro pagos que no tienen manifiesto
+> (31/12/2026), para el libro de consecutivos y el reporte a la UIAF
+> (transacciones multiples de carga): municipio de cargue y descargue,
+> producto, remitente y destinatario.
+>
+> Los viajes con manifiesto los traen de su remesa del RNDC; estos no tienen
+> nada de eso, asi que salen de reglas por cliente que dio la empresa:
+> - Cartones America urbano: Cali -> Cali, de Cartones America a Cartones
+>   America, papel corrugado.
+> - Coop. de la Sabana: Mosquera -> Mosquera, de la Cooperativa a la
+>   Cooperativa, rollos.
+> - TP Formulados urbano: pegante, de TP Formulados a TP Formulados (Cali,
+>   o Yumbo si la ruta lo dice).
+> - Aburra Limpio: Itagui -> Cali, a Cartones America, carton reciclado (como
+>   sus viajes con manifiesto). Tolua Maderas: triplex desde Yumbo.
+> No entran los reconocidos, los que "no se facturan" ni los viajes para
+> otras transportadoras: solo los facturados a nombre de la empresa (factura
+> de solo numeros, la de World Office). De los demas clientes facturados por
+> la empresa salen los municipios de la ruta escrita; lo que no se sepa queda
+> en `faltan`, para completarlo. Mas adelante saldra de la plantilla del viaje.
+
+- **`normal(t)`** · _función_
+  Texto en mayusculas sin tildes.
+
+- **`facturaDeLaEmpresa(f)`** · _función_
+  true si la factura es de la empresa (World Office: solo numeros).
+
+- **`puntasDeRuta(ruta)`** · _función_
+  "CALI-CALI", "yumbo -cali", "SOPO-MEDELLIN" -> [origen, destino] (null si no
+  se lee). "URBANO CALI" -> [CALI, CALI].
+
+- **`datosCargaSinManifiesto(v, municipioPorNombre)`** · _función_
+  Datos de carga de un viaje sin manifiesto, o null si el viaje no va en el
+  libro ni en el reporte (reconocido, no se factura, o de otra transportadora).
+  `municipioPorNombre` traduce "MEDELLIN" -> "05001000" para las rutas escritas.
 
 ### `src/cifrado.ts`
 
@@ -5228,6 +5267,12 @@ _1694 funciones, componentes, métodos y rutas en 105 archivos._
     remesa 1), citas, numeros y radicados, municipios, producto, remitente y
     destinatario, y el valor a facturar de la remesa en el Cuadro pagos (el
     flete que se envia en el cuadro de facturacion). Del mas reciente al mas antiguo.
+
+  - **`consecutivos.sinManifiesto()`** · _método_
+    Viajes del Cuadro pagos sin manifiesto desde SIN_MANIFIESTO_DESDE, con
+    sus datos de carga deducidos (ver cargaSinManifiesto.ts) y las mismas
+    columnas del libro (para el reporte a la UIAF). Los que no van
+    (reconocidos, de otras transportadoras) no salen.
 
 ### `src/reportes.ts`
 

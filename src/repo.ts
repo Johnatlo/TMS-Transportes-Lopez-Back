@@ -6,6 +6,7 @@
  * consecutivos. Las rutas no escriben SQL: usan estos repositorios.
  * actualizarFila permite editar desde el catalogo solo los campos enviados.
  */
+import { datosCargaSinManifiesto } from "./cargaSinManifiesto";
 import { pool } from "./db";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 
@@ -2023,7 +2024,15 @@ export interface FilaConsecutivo {
   destinatarioNombre: string | null;
   conductor: string | null;
   creadoPor: string | null;
+  /** Viaje del Cuadro pagos sin manifiesto (urbanos...): sus datos de carga salen de cargaSinManifiesto.ts. */
+  sinManifiesto?: boolean;
+  cuadroViajeId?: number;
+  /** Lo que no se pudo deducir de un viaje sin manifiesto. */
+  faltan?: string[];
 }
+
+/** Desde cuando van en el libro los viajes sin manifiesto (antes no se llenaron sus datos de carga). */
+export const SIN_MANIFIESTO_DESDE = "2026-09-01";
 
 /** Libro de consecutivos de manifiestos y remesas (una fila por remesa). */
 export const consecutivos = {
@@ -2093,7 +2102,7 @@ export const consecutivos = {
         LIMIT ?`,
       [limite]
     );
-    return (rows as FilaConsecutivo[]).map((r) => ({
+    const conManifiesto = (rows as FilaConsecutivo[]).map((r) => ({
       ...r,
       pesoReal: aNumero(r.pesoReal),
       valorManifiesto: aNumero(r.valorManifiesto),
@@ -2101,5 +2110,108 @@ export const consecutivos = {
       valorAnticipo: aNumero(r.valorAnticipo),
       valorFacturar: aNumero(r.valorFacturar),
     }));
+    const sin = await this.sinManifiesto();
+    return [...conManifiesto, ...sin].sort((a, b) => new Date(b.fechaPlanillada).getTime() - new Date(a.fechaPlanillada).getTime());
+  },
+
+  /**
+   * Viajes del Cuadro pagos sin manifiesto desde SIN_MANIFIESTO_DESDE, con
+   * sus datos de carga deducidos (ver cargaSinManifiesto.ts) y las mismas
+   * columnas del libro (para el reporte a la UIAF). Los que no van
+   * (reconocidos, de otras transportadoras) no salen.
+   */
+  async sinManifiesto(): Promise<FilaConsecutivo[]> {
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT cv.id, cv.fecha, cv.fechaDescargue, cv.placa, cv.conductor, cv.empresa, cv.rutaManual, cv.concepto, cv.facturaNumero, cv.reconocidoDeViajeId,
+              cv.pesoKg, cv.remision, cv.remisionUrl, cv.facturaUrl, tf.nombre AS tarifaNombre, tf.razonSocial AS tarifaRazonSocial, u.nombre AS creadoPor,
+              CASE WHEN cv.tipoFlete = 'FIJO' THEN cv.valorFijo
+                   WHEN COALESCE(cv.pesoFacturadoKg, cv.pesoKg) IS NOT NULL AND cv.tarifaKilo IS NOT NULL
+                     THEN ROUND(COALESCE(cv.pesoFacturadoKg, cv.pesoKg) * cv.tarifaKilo) + COALESCE(cv.fleteAdicional, 0) END AS valorFacturar
+         FROM cuadro_viajes cv
+         LEFT JOIN tarifas_flete tf ON tf.id = cv.tarifaFleteId
+         LEFT JOIN usuarios u ON u.id = cv.creadoPorId
+        WHERE (cv.manifiesto IS NULL OR cv.manifiesto = '') AND cv.viajeRemesaId IS NULL AND cv.anulado = 0 AND cv.fecha >= ?`,
+      [SIN_MANIFIESTO_DESDE],
+    );
+    // Municipios: del catalogo de terceros (ciudad y codigo DIVIPOLA), como el resto del libro.
+    const [ciudades] = await pool.query<RowDataPacket[]>(
+      "SELECT ciudad, codMunicipioRndc AS codigo, COUNT(*) AS n FROM terceros WHERE codMunicipioRndc IS NOT NULL AND ciudad IS NOT NULL GROUP BY ciudad, codMunicipioRndc ORDER BY n DESC",
+    );
+    const nombreDe = new Map<string, string>();
+    for (const c of ciudades) if (!nombreDe.has(String(c.codigo))) nombreDe.set(String(c.codigo), String(c.ciudad));
+    const sinTildes = (t: string) =>
+      t
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toUpperCase();
+    const porNombre = (n: string) => {
+      const x = ciudades.find((c) => {
+        const ciudad = sinTildes(String(c.ciudad));
+        return ciudad === n || ciudad.startsWith(`${n} `);
+      });
+      return x ? String(x.codigo) : null;
+    };
+    // El Cuadro pagos guarda solo el dia: se deja al mediodia de Colombia (el libro muestra la hora de Colombia).
+    const mediodia = (v: unknown) => (v ? new Date(`${(v instanceof Date ? v.toISOString() : String(v)).slice(0, 10)}T17:00:00.000Z`) : null);
+    const filas: FilaConsecutivo[] = [];
+    for (const r of rows) {
+      const d = datosCargaSinManifiesto(
+        {
+          empresa: r.empresa ?? null,
+          rutaManual: r.rutaManual ?? null,
+          concepto: r.concepto ?? null,
+          facturaNumero: r.facturaNumero ?? null,
+          reconocidoDeViajeId: r.reconocidoDeViajeId ?? null,
+          tarifaNombre: r.tarifaNombre ?? null,
+          tarifaRazonSocial: r.tarifaRazonSocial ?? null,
+        },
+        porNombre,
+      );
+      if (!d) continue;
+      filas.push({
+        viajeId: 0,
+        // Clave negativa: no choca con las remesas.
+        remesaId: -Number(r.id),
+        cuadroViajeId: Number(r.id),
+        sinManifiesto: true,
+        faltan: d.faltan,
+        remision: r.remision ?? null,
+        remisionUrl: r.remisionUrl ?? null,
+        facturaUrl: r.facturaUrl ?? null,
+        orden: 1,
+        fechaPlanillada: mediodia(r.fecha) as Date,
+        placa: r.placa ?? null,
+        cliente: d.cliente?.nombre ?? r.empresa ?? null,
+        clienteNit: d.cliente?.nit || null,
+        pesoReal: aNumero(r.pesoKg),
+        valorManifiesto: null,
+        valorFacturar: aNumero(r.valorFacturar),
+        retencionFopat: null,
+        valorAnticipo: null,
+        citaCargue: mediodia(r.fecha) as Date,
+        citaDescargue: (mediodia(r.fechaDescargue) ?? mediodia(r.fecha)) as Date,
+        consecutivoManifiesto: null,
+        radicadoManifiesto: null,
+        consecutivoRemesa: null,
+        radicadoRemesa: null,
+        estadoViaje: "SIN_MANIFIESTO",
+        estadoRemesa: "",
+        codMunicipioCargue: d.codMunicipioCargue,
+        municipioCargue: d.codMunicipioCargue ? (nombreDe.get(d.codMunicipioCargue) ?? null) : null,
+        producto: d.producto,
+        codMercancia: null,
+        remitenteTipoId: d.remitente?.tipoId ?? null,
+        remitenteNit: d.remitente?.nit ?? null,
+        remitenteNombre: d.remitente?.nombre ?? null,
+        codMunicipioDescargue: d.codMunicipioDescargue,
+        municipioDescargue: d.codMunicipioDescargue ? (nombreDe.get(d.codMunicipioDescargue) ?? null) : null,
+        destinatarioTipoId: d.destinatario?.tipoId ?? null,
+        destinatarioNit: d.destinatario?.nit ?? null,
+        destinatarioNombre: d.destinatario?.nombre ?? null,
+        conductor: r.conductor ?? null,
+        creadoPor: r.creadoPor ?? null,
+      });
+    }
+    return filas;
   },
 };
