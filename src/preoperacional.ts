@@ -40,6 +40,8 @@ export interface Preoperacional {
   /** Cuando la oficina reviso lo que reporto el conductor (null: sin revisar). */
   revisadoEn: string | null;
   revisadoPor: string | null;
+  /** Copia de la revision del dia de otro viaje del mismo vehiculo y conductor (no es otra inspeccion). */
+  copiaDeId: number | null;
 }
 
 /** Un viaje con manifiesto que aun no tiene inspeccion. */
@@ -125,6 +127,7 @@ const mapear = (r: RowDataPacket): Preoperacional => ({
   origen: r.origen === "CONDUCTOR" ? "CONDUCTOR" : "OFICINA",
   revisadoEn: r.revisadoEn ? new Date(r.revisadoEn).toISOString() : null,
   revisadoPor: r.revisadoPor ?? null,
+  copiaDeId: r.copiaDeId === null || r.copiaDeId === undefined ? null : Number(r.copiaDeId),
 });
 
 const SELECT = `
@@ -174,7 +177,14 @@ export const preoperacional = {
    * Respuestas sugeridas para un viaje ({ viajeId }) o una placa y conductor
    * ({ placa, conductor }). Ver el comentario del archivo.
    */
-  async sugerido(d: { viajeId?: number | null; placa?: string | null; conductor?: string | null }): Promise<Respuestas> {
+  async sugerido(d: {
+    viajeId?: number | null;
+    placa?: string | null;
+    conductor?: string | null;
+    /** Sin viaje (orden de carga): la cedula del conductor (EPS, ARL, pension) y el municipio de cargue. */
+    cedula?: string | null;
+    origenCodigo?: string | null;
+  }): Promise<Respuestas> {
     let placa = d.placa ?? null;
     let conductor = d.conductor ?? null;
     let cedula: string | null = null;
@@ -217,6 +227,12 @@ export const preoperacional = {
       );
       vencSoat = dia(rows[0]?.fechaVencSoat) ?? null;
       vencTecno = dia(rows[0]?.fechaVencTecnomecanica) ?? null;
+      cedula = d.cedula ?? null;
+      if (d.origenCodigo) {
+        origenCodigo = String(d.origenCodigo).padStart(8, "0");
+        const [m] = await pool.query<RowDataPacket[]>("SELECT nombre FROM municipios WHERE codigo = ?", [origenCodigo]);
+        origen = m[0]?.nombre ?? null;
+      }
     }
     const clavePlaca = placaComparable(placa);
 

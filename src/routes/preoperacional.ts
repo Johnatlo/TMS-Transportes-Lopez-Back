@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { responder } from "./cuadro";
 import { preoperacional } from "../preoperacional";
+import { repartirPreopDelDia } from "../preopConductor";
 import { filtroVehiculos, rolDePeticion } from "../accesos";
 
 /**
@@ -39,7 +40,12 @@ preoperacionalRouter.put("/base", async (req, res) => {
 
 /** POST /api/preoperacional: guarda una inspeccion ({ viajeId?, respuestas }). */
 preoperacionalRouter.post("/", async (req, res) => {
-  await responder(res, () => preoperacional.guardar(req.body ?? {}, req.usuario?.id ?? null));
+  await responder(res, async () => {
+    const p = await preoperacional.guardar(req.body ?? {}, req.usuario?.id ?? null);
+    // La inspeccion es diaria: sirve tambien para los demas manifiestos del dia del mismo vehiculo y conductor.
+    await repartirPreopDelDia(p.id).catch((exc) => console.error(`Preoperacional del dia ${p.id}: ${(exc as Error).message}`));
+    return p;
+  });
 });
 
 /** PUT /api/preoperacional/:id: corrige una inspeccion ({ viajeId?, respuestas }). */

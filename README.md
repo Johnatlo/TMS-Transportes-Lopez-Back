@@ -577,7 +577,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1660 funciones, componentes, métodos y rutas en 103 archivos._
+_1694 funciones, componentes, métodos y rutas en 105 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -620,9 +620,10 @@ _1660 funciones, componentes, métodos y rutas en 103 archivos._
 - [`src/liquidacionDuenos.ts`](#srcliquidacionduenosts) (15)
 - [`src/nomina.ts`](#srcnominats) (48)
 - [`src/nominaVehiculos.ts`](#srcnominavehiculosts) (4)
+- [`src/ordenesCarga.ts`](#srcordenescargats) (16)
 - [`src/perfilVehiculos.ts`](#srcperfilvehiculosts) (3)
 - [`src/plataSacada.ts`](#srcplatasacadats) (8)
-- [`src/preopConductor.ts`](#srcpreopconductorts) (16)
+- [`src/preopConductor.ts`](#srcpreopconductorts) (23)
 - [`src/preoperacional.ts`](#srcpreoperacionalts) (14)
 - [`src/prorrateo.ts`](#srcprorrateots) (13)
 - [`src/proteccion.ts`](#srcproteccionts) (5)
@@ -655,13 +656,14 @@ _1660 funciones, componentes, métodos y rutas en 103 archivos._
 - [`src/routes/cuadro.ts`](#srcroutescuadrots) (63)
 - [`src/routes/cuentasPagar.ts`](#srcroutescuentaspagarts) (17)
 - [`src/routes/despacho.ts`](#srcroutesdespachots) (63)
-- [`src/routes/firma.ts`](#srcroutesfirmats) (9)
+- [`src/routes/firma.ts`](#srcroutesfirmats) (10)
 - [`src/routes/gastos.ts`](#srcroutesgastosts) (46)
 - [`src/routes/gps.ts`](#srcroutesgpsts) (4)
 - [`src/routes/inicio.ts`](#srcroutesiniciots) (1)
 - [`src/routes/inventario.ts`](#srcroutesinventariots) (17)
 - [`src/routes/nomina.ts`](#srcroutesnominats) (23)
-- [`src/routes/preopPublico.ts`](#srcroutespreoppublicots) (6)
+- [`src/routes/ordenesCarga.ts`](#srcroutesordenescargats) (9)
+- [`src/routes/preopPublico.ts`](#srcroutespreoppublicots) (7)
 - [`src/routes/preoperacional.ts`](#srcroutespreoperacionalts) (8)
 - [`src/routes/seguimiento.ts`](#srcroutesseguimientots) (33)
 - [`src/routes/usuarios.ts`](#srcroutesusuariosts) (5)
@@ -4138,6 +4140,87 @@ _1660 funciones, componentes, métodos y rutas en 103 archivos._
 - **`nominaDeVehiculos(cascadas)`** · _función_
   La nomina desglosada de cada vehiculo (por id) a partir de las partidas del paso 4 de su cascada.
 
+### `src/ordenesCarga.ts`
+
+> Ordenes de carga (30/12/2026).
+>
+> Antes del manifiesto, la empresa asigna un vehiculo y un conductor a un
+> lugar de cargue con su cita. La carga (la plantilla del despacho: cliente
+> y destino) es opcional: en sitios que cargan para varios clientes (Corame,
+> Cartones America, Aburra...) el destino se sabe solo cuando salen los
+> papeles. En el despacho todo se puede cambiar (plantilla, peso, citas) y la
+> orden se junta igual. La orden es un documento que dice que el vehiculo va
+> enviado por la empresa y a donde va a cargar: se le manda al conductor por
+> WhatsApp (junto con el enlace del preoperacional, que asi se hace ANTES de
+> salir y no en carretera) y su enlace se le puede pasar al cliente para que
+> verifique el vehiculo.
+>
+> Al expedir el manifiesto, la orden se junta con el viaje (la elegida en el
+> despacho o la pendiente mas reciente del mismo vehiculo y conductor) y el
+> preoperacional que el conductor lleno desde la orden en las 24 horas antes
+> queda como el del viaje: el manifiesto sale sin bloqueo (solo si el viaje
+> sale con el mismo vehiculo y conductor de la orden). Si ese manifiesto
+> falla en el RNDC o se anula, la orden vuelve a contar como pendiente y se
+> junta con el siguiente, con su preoperacional.
+
+- **`codigoOrden(n)`** · _función_
+  "OC-0007".
+
+- **`citaValida(v)`** · _función_
+  "2026-12-30T14:30" o "2026-12-30 14:30" -> "2026-12-30 14:30:00" (hora de Colombia, como se guardan las citas).
+
+- **`validarOrden(d)`** · _función_
+  Valida una orden nueva. Exportado para las pruebas.
+
+- **`aOrden(f)`** · _función_
+  Fila -> orden.
+
+- **`ordenesCarga`** · _módulo_
+  Lectura y escritura de las ordenes de carga.
+
+  - **`ordenesCarga.listar()`** · _método_
+    Las ultimas 300, las mas recientes primero.
+
+  - **`ordenesCarga.porId(id)`** · _método_
+    Una orden (null si no existe).
+
+  - **`ordenesCarga.porToken(token)`** · _método_
+    Una orden por el codigo de su enlace publico (null si no existe).
+
+  - **`ordenesCarga.codigoPublico(id)`** · _método_
+    El codigo del enlace publico de la orden (para volver a mandarlo).
+
+  - **`ordenesCarga.crear(d, usuarioId)`** · _método_
+    Crea una orden (vehiculo de cualquier flota). Devuelve su id.
+
+  - **`ordenesCarga.anular(id)`** · _método_
+    Anula una orden pendiente (su enlace del preoperacional deja de servir).
+
+  - **`ordenesCarga.pendientes()`** · _método_
+    Las pendientes (para elegirlas en el despacho).
+
+  - **`ordenesCarga.juntarConViaje(d)`** · _método_
+    Junta un viaje recien guardado con su orden de carga: la elegida en el
+    despacho o, si no se eligio, la pendiente mas reciente del mismo vehiculo
+    y conductor de los ultimos dias. Cuenta como pendiente tambien la orden
+    cuyo manifiesto fallo en el RNDC o se anulo (asi se vuelve a despachar).
+    La orden queda DESPACHADA con el viaje. Si el viaje sale con el mismo
+    vehiculo y conductor de la orden, su enlace del preoperacional pasa al
+    viaje (si el conductor no lo ha llenado, el mismo enlace sirve) y el
+    preoperacional que ya lleno en las 24 horas antes queda como el del viaje.
+    Devuelve la orden juntada (null si no habia).
+
+- **`citaEnTexto(cita)`** · _función_
+  "30/12/2026 a las 2:30 p. m."
+
+- **`documentoOrdenHtml(o, e, logo)`** · _función_
+  La orden de carga como documento: membrete, a quien va (el sitio de
+  cargue), que vehiculo y conductor envia la empresa, la cita, la carga y el
+  destino. `anulada` la marca como no valida.
+
+- **`mensajeOrdenConductor(d)`** · _función_
+  Mensaje de WhatsApp para el conductor: la orden y, si aplica, el enlace del preoperacional.
+
 ### `src/perfilVehiculos.ts`
 
 > Perfil de los vehiculos de los socios y la flota propia (no los terceros):
@@ -4249,6 +4332,14 @@ _1660 funciones, componentes, métodos y rutas en 103 archivos._
   - **`enlacesPreop.crear(viajeId, celular, usuarioId)`** · _método_
     Crea el enlace de un viaje (anula los anteriores). Devuelve el codigo para la URL.
 
+  - **`enlacesPreop.crearParaOrden(ordenCargaId, celular, usuarioId)`** · _método_
+    Crea el enlace de una orden de carga, antes del manifiesto (anula los
+    anteriores de la orden). Al expedir, ordenesCarga.juntarConViaje lo pasa
+    al viaje. Devuelve el codigo para la URL.
+
+  - **`enlacesPreop.deOrden(ordenCargaId)`** · _método_
+    El ultimo enlace de una orden de carga (null si nunca se mando).
+
   - **`enlacesPreop.porToken(token)`** · _método_
     El enlace por su codigo (null si no existe).
 
@@ -4263,6 +4354,26 @@ _1660 funciones, componentes, métodos y rutas en 103 archivos._
 
 - **`preopDelViaje(viajeId)`** · _función_
   El preoperacional guardado del viaje (null si no tiene).
+
+- **`preopDeOrden(ordenCargaId)`** · _función_
+  El preoperacional que lleno el conductor desde una orden de carga (null si no tiene).
+
+- **`diaColombia(d)`** · _función_
+  "AAAA-MM-DD" en Colombia de un momento.
+
+- **`copiarPreop(origenId, viajeId)`** · _función_
+  Copia un preoperacional a un viaje (mismo dia, mismo vehiculo y conductor): no es otra inspeccion, copiaDeId dice cual es la original.
+
+- **`asegurarPreopDelDia(viajeId)`** · _función_
+  Viajes del mismo dia (30/12/2026): la inspeccion es diaria, asi que si el
+  viaje no tiene preoperacional y su vehiculo y conductor ya hicieron uno ese
+  dia (en otro viaje o desde una orden de carga), se le copia. Devuelve true
+  si el viaje quedo con preoperacional.
+
+- **`repartirPreopDelDia(preopId)`** · _función_
+  Al llenar un preoperacional: se copia a los demas viajes de ese dia del
+  mismo vehiculo y conductor que aun no tienen (asi se desbloquean todos sus
+  manifiestos con una sola revision).
 
 - **`bloqueoManifiesto(v)`** · _función_
   Mensaje si el manifiesto del viaje no se puede entregar todavia (null si si).
@@ -7377,6 +7488,10 @@ _1660 funciones, componentes, métodos y rutas en 103 archivos._
 - **`paginaContrato(req, res, c, texto, error)`** · _función_
   El contrato con el recuadro de firma (o firmado, con su constancia).
 
+- **`GET /o/:codigo`** · _ruta HTTP_
+  GET /f/o/:codigo: la orden de carga (para el conductor y para que el cliente
+  verifique que el vehiculo lo envia la empresa). Solo lectura.
+
 - **`GET /logo.png`** · _ruta HTTP_
   GET /f/logo.png: el logo del membrete.
 
@@ -7689,6 +7804,41 @@ _1660 funciones, componentes, métodos y rutas en 103 archivos._
   en un mes ({ mes, valor }; vacio = no se descuenta). Es el mismo dato que en
   Cuentas vehiculos > Liquidacion.
 
+### `src/routes/ordenesCarga.ts`
+
+> API de las ordenes de carga (ver src/ordenesCarga.ts). Los mismos que
+> despachan. El documento publico (para el conductor y el cliente) va en
+> /f/o/:codigo (routes/firma.ts).
+
+- **`empresaOrden()`** · _función_
+  Datos de la empresa para el membrete.
+
+- **`baseEnlaces(req)`** · _función_
+  Base de los enlaces publicos (la de la firma de contratos).
+
+- **`GET /`** · _ruta HTTP_
+  GET /api/ordenes-carga: las ultimas ordenes (con su preoperacional y su manifiesto).
+
+- **`GET /pendientes`** · _ruta HTTP_
+  GET /api/ordenes-carga/pendientes: las que aun no tienen manifiesto (para el despacho).
+
+- **`POST /`** · _ruta HTTP_
+  POST /api/ordenes-carga { vehiculoId, conductorId, remolqueId?, plantillaId, citaCargue, observaciones? }: crea la orden.
+
+- **`POST /:id/enviar`** · _ruta HTTP_
+  POST /api/ordenes-carga/:id/enviar { celular }: arma el mensaje para el
+  conductor con su orden y el enlace del preoperacional (uno nuevo, salvo que
+  ya lo haya llenado). Guarda el celular en la ficha del conductor.
+
+- **`GET /:id/enlace`** · _ruta HTTP_
+  GET /api/ordenes-carga/:id/enlace: el enlace publico de la orden (para pasarselo al cliente).
+
+- **`POST /:id/anular`** · _ruta HTTP_
+  POST /api/ordenes-carga/:id/anular: anula una orden pendiente.
+
+- **`GET /:id/documento`** · _ruta HTTP_
+  GET /api/ordenes-carga/:id/documento: la orden para leer o imprimir.
+
 ### `src/routes/preopPublico.ts`
 
 > Pagina publica del preoperacional del conductor (ver preopConductor.ts).
@@ -7696,28 +7846,35 @@ _1660 funciones, componentes, métodos y rutas en 103 archivos._
 > encabezados, la misma CSP con nonce y el mismo limite de pedidos por IP
 > (los pone routes/firma.ts antes de montar este router).
 >
+> El enlace es de un viaje o, desde el 30/12/2026, de una orden de carga
+> (antes del manifiesto): asi el conductor hace la revision antes de salir y
+> al expedir queda como la del viaje (ordenesCarga.juntarConViaje).
+>
 > - GET  /f/p/:codigo  las tarjetas de la revision (o "ya esta hecha").
 > - POST /f/p/:codigo  guarda la revision: { salud, descanso, problemas, nota_* }.
 >
 > La pagina no dice nada de la oficina: el conductor tiene que llenarla.
 
-- **`datosViaje(viajeId)`** · _función_
-  Datos del viaje que se muestran al conductor.
+- **`destinoDe(e)`** · _función_
+  Datos del viaje o de la orden que se muestran al conductor (null si ya no esta vigente).
 
 - **`mensaje(res, estado, icono, titulo, texto, cabeza)`** · _función_
   Pagina con un solo mensaje grande.
 
 - **`enlaceDe(req, res)`** · _función_
-  El enlace si se puede usar, con el viaje; si no, responde y devuelve null.
+  El enlace si se puede usar, con su viaje u orden; si no, responde y devuelve null.
 
-- **`hecha(res, cabeza)`** · _función_
+- **`yaHecha(v)`** · _función_
+  Ya hay revision: la del viaje o, antes del manifiesto, la de la orden.
+
+- **`hecha(res, v, cabeza)`** · _función_
   Pagina de "ya esta hecha".
 
 - **`GET /:codigo`** · _ruta HTTP_
   GET /f/p/:codigo: las tarjetas de la revision.
 
 - **`POST /:codigo`** · _ruta HTTP_
-  POST /f/p/:codigo: guarda la revision del conductor.
+  POST /f/p/:codigo: guarda la revision del conductor (del viaje o, antes del manifiesto, de la orden de carga).
 
 ### `src/routes/preoperacional.ts`
 

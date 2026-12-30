@@ -19,6 +19,7 @@ import { controlRouter } from "./routes/control";
 import { inicioRouter } from "./routes/inicio";
 import { catalogoRouter } from "./routes/catalogo";
 import { despachoRouter } from "./routes/despacho";
+import { ordenesCargaRouter } from "./routes/ordenesCarga";
 import { authRouter } from "./routes/auth";
 import { firmaRouter } from "./routes/firma";
 import { usuariosRouter } from "./routes/usuarios";
@@ -93,6 +94,7 @@ async function main() {
   // Todo lo demas exige una sesion valida.
   app.use("/api/catalogo", exigirSesion, catalogoRouter);
   app.use("/api/despacho", exigirSesion, despachoRouter);
+  app.use("/api/ordenes-carga", exigirSesion, ordenesCargaRouter);
   app.use("/api/usuarios", exigirSesion, exigirArea("USUARIOS"), usuariosRouter);
   app.use("/api/cuadro", exigirSesion, accesoCuadro, cuadroRouter);
   app.use("/api/seguimiento", exigirSesion, accesoSeguimiento, seguimientoRouter);

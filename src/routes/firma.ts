@@ -34,6 +34,8 @@ import type { ContratoViaje, EmpresaContrato } from "../contratosTerceros";
 import { config } from "../config";
 import { rutaLogo } from "../rndc/estampado";
 import { preopPublicoRouter } from "./preopPublico";
+import { documentoOrdenHtml, ordenesCarga } from "../ordenesCarga";
+import { empresaOrden } from "./ordenesCarga";
 
 export const firmaRouter = Router();
 
@@ -146,6 +148,17 @@ ${error ? `<div class="caja mal">${esc(error)}</div>` : ""}
 
 // Preoperacional del conductor (/f/p/:codigo), con los mismos encabezados y limite.
 firmaRouter.use("/p", preopPublicoRouter);
+
+/**
+ * GET /f/o/:codigo: la orden de carga (para el conductor y para que el cliente
+ * verifique que el vehiculo lo envia la empresa). Solo lectura.
+ */
+firmaRouter.get("/o/:codigo", async (req, res) => {
+  const o = await ordenesCarga.porToken(String(req.params.codigo ?? ""));
+  if (!o)
+    return res.status(404).type("html").send(pagina("Orden de carga", '<div class="caja mal">Enlace no válido: revise que abrió el enlace completo.</div>'));
+  res.type("html").send(pagina(`Orden de carga ${o.codigo}`, documentoOrdenHtml(o, empresaOrden(), `${req.baseUrl}/logo.png`)));
+});
 
 /** GET /f/logo.png: el logo del membrete. */
 firmaRouter.get("/logo.png", (_req, res) => {

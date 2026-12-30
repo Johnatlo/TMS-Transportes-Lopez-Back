@@ -24,6 +24,8 @@ import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { pool } from "./db";
 import { esc, hashToken, nuevoToken } from "./contratosTerceros";
 import type { Respuestas } from "./preoperacional";
+import { mismoConductor } from "./preoperacional";
+import { dia as diaDe } from "./cuadro";
 import { config } from "./config";
 
 /** Dias que sirve el enlace del conductor. */
@@ -268,7 +270,10 @@ export function mensajeConductor(d: { conductor: string; placa: string; empresa:
 /** Un enlace del preoperacional del conductor. */
 export interface EnlacePreop {
   id: number;
-  viajeId: number;
+  /** null mientras la orden de carga no se junte con su manifiesto. */
+  viajeId: number | null;
+  /** La orden de carga que lo disparo (null si se mando desde el viaje). */
+  ordenCargaId: number | null;
   celular: string | null;
   creadoEn: Date;
   venceEn: Date;
@@ -288,6 +293,27 @@ export const enlacesPreop = {
     return token;
   },
 
+  /**
+   * Crea el enlace de una orden de carga, antes del manifiesto (anula los
+   * anteriores de la orden). Al expedir, ordenesCarga.juntarConViaje lo pasa
+   * al viaje. Devuelve el codigo para la URL.
+   */
+  async crearParaOrden(ordenCargaId: number, celular: string | null, usuarioId: number | null): Promise<string> {
+    const { token, hash } = nuevoToken();
+    await pool.query("UPDATE preoperacional_enlaces SET anulado = 1 WHERE ordenCargaId = ? AND anulado = 0", [ordenCargaId]);
+    await pool.query<ResultSetHeader>(
+      "INSERT INTO preoperacional_enlaces (ordenCargaId, tokenHash, celular, creadoEn, venceEn, creadoPorId) VALUES (?, ?, ?, UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? DAY), ?)",
+      [ordenCargaId, hash, celular, DIAS_ENLACE_PREOP, usuarioId],
+    );
+    return token;
+  },
+
+  /** El ultimo enlace de una orden de carga (null si nunca se mando). */
+  async deOrden(ordenCargaId: number): Promise<EnlacePreop | null> {
+    const [[f]] = await pool.query<RowDataPacket[]>("SELECT * FROM preoperacional_enlaces WHERE ordenCargaId = ? ORDER BY id DESC LIMIT 1", [ordenCargaId]);
+    return f ? aEnlace(f) : null;
+  },
+
   /** El enlace por su codigo (null si no existe). */
   async porToken(token: string): Promise<EnlacePreop | null> {
     if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
@@ -305,7 +331,8 @@ export const enlacesPreop = {
 /** Fila -> enlace. */
 const aEnlace = (f: RowDataPacket): EnlacePreop => ({
   id: Number(f.id),
-  viajeId: Number(f.viajeId),
+  viajeId: f.viajeId === null ? null : Number(f.viajeId),
+  ordenCargaId: f.ordenCargaId === null || f.ordenCargaId === undefined ? null : Number(f.ordenCargaId),
   celular: f.celular ?? null,
   creadoEn: new Date(f.creadoEn),
   venceEn: new Date(f.venceEn),
@@ -338,10 +365,78 @@ export async function preopDelViaje(viajeId: number): Promise<{ id: number; orig
     : null;
 }
 
+/** El preoperacional que lleno el conductor desde una orden de carga (null si no tiene). */
+export async function preopDeOrden(ordenCargaId: number): Promise<{ id: number; creadoEn: Date } | null> {
+  const [[f]] = await pool.query<RowDataPacket[]>("SELECT id, creadoEn FROM preoperacionales WHERE ordenCargaId = ? ORDER BY id DESC LIMIT 1", [ordenCargaId]);
+  return f ? { id: Number(f.id), creadoEn: new Date(f.creadoEn) } : null;
+}
+
+/** "AAAA-MM-DD" en Colombia de un momento. */
+const diaColombia = (d: Date) => new Date(d.getTime() - 5 * 3_600_000).toISOString().slice(0, 10);
+
+/** Copia un preoperacional a un viaje (mismo dia, mismo vehiculo y conductor): no es otra inspeccion, copiaDeId dice cual es la original. */
+async function copiarPreop(origenId: number, viajeId: number): Promise<void> {
+  await pool.query(
+    `INSERT INTO preoperacionales (viajeId, fecha, placa, conductor, aprobo, respuestas, creadoPorId, origen, enlaceIp, enlaceAgente, revisadoEn, revisadoPorId, copiaDeId)
+     SELECT ?, fecha, placa, conductor, aprobo, respuestas, creadoPorId, origen, enlaceIp, enlaceAgente, revisadoEn, revisadoPorId, id
+       FROM preoperacionales WHERE id = ? AND NOT EXISTS (SELECT 1 FROM (SELECT viajeId FROM preoperacionales WHERE viajeId = ?) x)`,
+    [viajeId, origenId, viajeId],
+  );
+}
+
+/**
+ * Viajes del mismo dia (30/12/2026): la inspeccion es diaria, asi que si el
+ * viaje no tiene preoperacional y su vehiculo y conductor ya hicieron uno ese
+ * dia (en otro viaje o desde una orden de carga), se le copia. Devuelve true
+ * si el viaje quedo con preoperacional.
+ */
+export async function asegurarPreopDelDia(viajeId: number): Promise<boolean> {
+  if (await preopDelViaje(viajeId)) return true;
+  const [[v]] = await pool.query<RowDataPacket[]>(
+    `SELECT v.fechaCreacion, v.estado, COALESCE(ve.placa, v.placaRndc) AS placa, COALESCE(c.nombre, v.conductorRndc) AS conductor
+       FROM viajes v LEFT JOIN vehiculos ve ON ve.id = v.vehiculoId LEFT JOIN conductores c ON c.id = v.conductorId WHERE v.id = ?`,
+    [viajeId],
+  );
+  if (!v || v.estado === "ANULADO" || !v.placa) return false;
+  const [f] = await pool.query<RowDataPacket[]>(
+    "SELECT id, conductor FROM preoperacionales WHERE REPLACE(placa, '-', '') = ? AND fecha = ? AND copiaDeId IS NULL ORDER BY id DESC LIMIT 10",
+    [String(v.placa).replace(/-/g, "").toUpperCase(), diaColombia(new Date(v.fechaCreacion))],
+  );
+  const origen = f.find((p) => mismoConductor(p.conductor, v.conductor));
+  if (!origen) return false;
+  await copiarPreop(Number(origen.id), viajeId);
+  return !!(await preopDelViaje(viajeId));
+}
+
+/**
+ * Al llenar un preoperacional: se copia a los demas viajes de ese dia del
+ * mismo vehiculo y conductor que aun no tienen (asi se desbloquean todos sus
+ * manifiestos con una sola revision).
+ */
+export async function repartirPreopDelDia(preopId: number): Promise<void> {
+  const [[p]] = await pool.query<RowDataPacket[]>("SELECT id, fecha, placa, conductor, viajeId FROM preoperacionales WHERE id = ? AND copiaDeId IS NULL", [
+    preopId,
+  ]);
+  if (!p) return;
+  const dia = diaDe(p.fecha) ?? "";
+  if (!dia) return;
+  const [vs] = await pool.query<RowDataPacket[]>(
+    `SELECT v.id, v.fechaCreacion, COALESCE(c.nombre, v.conductorRndc) AS conductor FROM viajes v
+       LEFT JOIN vehiculos ve ON ve.id = v.vehiculoId LEFT JOIN conductores c ON c.id = v.conductorId
+      WHERE REPLACE(COALESCE(ve.placa, v.placaRndc), '-', '') = ? AND v.estado <> 'ANULADO' AND v.id <> COALESCE(?, 0)
+        AND v.fechaCreacion >= DATE_SUB(?, INTERVAL 1 DAY) AND v.fechaCreacion < DATE_ADD(?, INTERVAL 2 DAY)
+        AND NOT EXISTS (SELECT 1 FROM preoperacionales x WHERE x.viajeId = v.id)`,
+    [String(p.placa).replace(/-/g, "").toUpperCase(), p.viajeId, dia, dia],
+  );
+  for (const v of vs)
+    if (diaColombia(new Date(v.fechaCreacion)) === dia && mismoConductor(v.conductor, p.conductor)) await copiarPreop(Number(p.id), Number(v.id));
+}
+
 /** Mensaje si el manifiesto del viaje no se puede entregar todavia (null si si). */
 export async function bloqueoManifiesto(v: ViajePreop): Promise<string | null> {
   if (!aplicaPreop(v)) return null;
-  if (await preopDelViaje(v.id)) return null;
+  // La revision del dia del mismo vehiculo y conductor tambien sirve.
+  if (await asegurarPreopDelDia(v.id)) return null;
   return "El conductor aun no ha llenado el preoperacional de este viaje: el manifiesto se entrega cuando lo llene. Mandale el enlace por WhatsApp.";
 }
 
@@ -349,7 +444,7 @@ export async function bloqueoManifiesto(v: ViajePreop): Promise<string | null> {
 export async function novedadesSinRevisar(): Promise<Array<{ id: number; placa: string; conductor: string; fecha: string; problemas: string[] }>> {
   const [f] = await pool.query<RowDataPacket[]>(
     `SELECT id, placa, conductor, fecha, respuestas FROM preoperacionales
-      WHERE origen = 'CONDUCTOR' AND aprobo = 0 AND revisadoEn IS NULL AND fecha >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
+      WHERE origen = 'CONDUCTOR' AND aprobo = 0 AND revisadoEn IS NULL AND copiaDeId IS NULL AND fecha >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
       ORDER BY fecha DESC, id DESC LIMIT 50`,
   );
   return f.map((r) => {
@@ -415,10 +510,10 @@ export function paginaConductor(titulo: string, cuerpo: string, script?: { nonce
 }
 
 /** Encabezado con el logo, el saludo y la placa. */
-export function cabezaConductor(d: { logo: string; conductor: string; placa: string; manifiesto: string | null }): string {
+export function cabezaConductor(d: { logo: string; conductor: string; placa: string; manifiesto: string | null; documento?: string | null }): string {
   const nombre = d.conductor.split(" ").slice(0, 2).join(" ");
   return `<div class="cabeza"><img src="${esc(d.logo)}" alt=""><div class="hola">Hola, ${esc(nombre)}</div><div class="placa">${esc(d.placa)}</div>${
-    d.manifiesto ? `<div class="sub">Manifiesto ${esc(d.manifiesto)}</div>` : ""
+    d.manifiesto ? `<div class="sub">Manifiesto ${esc(d.manifiesto)}</div>` : d.documento ? `<div class="sub">${esc(d.documento)}</div>` : ""
   }</div>`;
 }
 

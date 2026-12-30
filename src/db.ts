@@ -986,6 +986,36 @@ export async function initSchema(): Promise<void> {
       INDEX idx_preop_enlace_viaje (viajeId)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  // Desde la orden de carga (30/12/2026) el enlace nace antes del viaje: viajeId llega al juntarse con el manifiesto.
+  await pool.query("ALTER TABLE preoperacional_enlaces MODIFY viajeId INT NULL").catch(() => undefined);
+  // Ordenes de carga (ordenesCarga.ts): antes del manifiesto, la empresa asigna
+  // vehiculo y conductor a una carga y le avisa al cliente que lo envia ella.
+  // Disparan el preoperacional del conductor y se juntan con el viaje al
+  // expedir el manifiesto. El codigo publico va cifrado (para volver a darlo)
+  // y se busca por su hash. El lugar de cargue (un tercero) es obligatorio; la
+  // plantilla (cliente y destino) no, porque a veces se sabe solo al salir.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ordenes_carga (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      numero INT NOT NULL UNIQUE,
+      vehiculoId INT NOT NULL,
+      remolqueId INT,
+      conductorId INT NOT NULL,
+      remitenteId INT NOT NULL,
+      plantillaId INT,
+      citaCargue DATETIME NOT NULL,
+      observaciones VARCHAR(300),
+      estado VARCHAR(12) NOT NULL DEFAULT 'PENDIENTE',
+      viajeId INT,
+      despachadaEn DATETIME,
+      tokenHash CHAR(64) NOT NULL UNIQUE,
+      tokenCifrado VARCHAR(400) NOT NULL,
+      creadoPorId INT,
+      creadoEn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_orden_vehiculo (vehiculoId, estado),
+      INDEX idx_orden_viaje (viajeId)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   // Copias de seguridad diarias: cada corrida de scripts/respaldo-diario.sh
   // (cron del servidor). "Sofi te cuenta" avisa si falla (respaldos.ts).
   await pool.query(`
@@ -1327,6 +1357,10 @@ export async function initSchema(): Promise<void> {
     ["preoperacionales", "enlaceAgente", "VARCHAR(300)"],
     ["preoperacionales", "revisadoEn", "DATETIME"],
     ["preoperacionales", "revisadoPorId", "INT"],
+    ["preoperacionales", "ordenCargaId", "INT"],
+    // Viajes del mismo dia (30/12/2026): el preoperacional de la manana se copia a los demas manifiestos del dia; copiaDeId es el original.
+    ["preoperacionales", "copiaDeId", "INT"],
+    ["preoperacional_enlaces", "ordenCargaId", "INT"],
     ["vehiculos", "rndcRadicado", "VARCHAR(30)"],
     ["vehiculos", "rndcEn", "DATETIME"],
     ["vehiculos", "rndcError", "TEXT"],

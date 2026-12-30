@@ -107,6 +107,7 @@ import { estadoSincronizacion, sincronizarConRndc } from "../rndc/sincronizacion
 import { aCabeceraMunicipal, calcularPisoSicetac, horasPactadasTotales, pisoSicetacEnVivo } from "../rndc/sicetac";
 import { descargarPdfManifiesto } from "../rndc/pdf";
 import { estamparLogo, logoComoDataUri } from "../rndc/estampado";
+import { ordenesCarga } from "../ordenesCarga";
 import { construirHtmlRemesa } from "../rndc/remesa-impresion";
 import { construirHtmlManifiestoContingencia } from "../rndc/manifiesto-contingencia";
 import { contingencia, datosContingencia } from "../contingencia";
@@ -126,7 +127,7 @@ import {
   tipoDocumento,
 } from "../contratosTerceros";
 import type { ContratoViaje, OrdenViaje, ValoresContrato } from "../contratosTerceros";
-import { aplicaPreop, bloqueoManifiesto, enlacesPreop, mensajeConductor, preopDelViaje, resumenProblemas } from "../preopConductor";
+import { aplicaPreop, asegurarPreopDelDia, bloqueoManifiesto, enlacesPreop, mensajeConductor, preopDelViaje, resumenProblemas } from "../preopConductor";
 import { pool } from "../db";
 import { sqlFlota } from "../flota";
 import { hoyColombia } from "../cuadro";
@@ -512,6 +513,14 @@ despachoRouter.post("/", async (req, res) => {
     return res.status(422).json({ error: numerado.error });
   }
   const { viaje } = numerado;
+
+  // La orden de carga (la elegida o la pendiente del mismo vehiculo y conductor) se junta con el viaje,
+  // con el preoperacional que el conductor ya lleno desde ella. Si falla, el despacho sigue igual.
+  await ordenesCarga
+    .juntarConViaje({ viajeId: viaje.id, vehiculoId: vehiculo.id, conductorId: conductor.id, ordenId: b.ordenCargaId ? Number(b.ordenCargaId) : null })
+    .catch((exc) => console.error(`Orden de carga del viaje ${viaje.id}: ${(exc as Error).message}`));
+  // Si no trajo revision de la orden, sirve la que ya hizo el mismo vehiculo y conductor ese dia.
+  await asegurarPreopDelDia(viaje.id).catch((exc) => console.error(`Preoperacional del dia del viaje ${viaje.id}: ${(exc as Error).message}`));
 
   const resultado = await procesarViaje(viaje.id);
   res.status(resultado.status).json(resultado.cuerpo);
@@ -2487,6 +2496,7 @@ despachoRouter.get("/:id/preoperacional-conductor", async (req, res) => {
   const viaje = await viajes.findById(Number(req.params.id));
   if (!viaje) return res.status(404).json({ error: "Viaje no encontrado" });
   const aplica = aplicaPreop(viaje);
+  if (aplica) await asegurarPreopDelDia(viaje.id);
   const p = await preopDelViaje(viaje.id);
   const enlace = await enlacesPreop.delViaje(viaje.id);
   const [[c]] = viaje.conductorId
