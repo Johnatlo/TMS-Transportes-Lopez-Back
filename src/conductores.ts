@@ -215,6 +215,8 @@ export interface LiquidacionMesConductor extends LiquidacionConductor {
   empresa: EmpresaVehiculo;
   pctSalarial: number;
   pctViaticos: number;
+  /** Carros con la liquidacion del mes anterior hecha (0 = toda la del mes); vacio si no esta liquidado. */
+  liquidadoAnterior?: number[];
   /**
    * Lo de la nomina que cubre el producido del mes. Si aun no hay nomina, el
    * calculo provisional (provisional: true, nominaId null): la liquidacion no
@@ -779,17 +781,29 @@ export const conductores = {
   },
 
   /**
-   * Viajes cerca del cierre de un mes que se pueden traer a su liquidacion o
-   * que se sacaron de ella: los de la ultima semana del periodo anterior y de
-   * la primera del siguiente que cuentan en otro mes, y los del mes que se
-   * pasaron a otro.
+   * Viajes que se pueden traer a la liquidacion de un mes o que se sacaron de
+   * ella: los de los periodos del mes anterior y del siguiente que cuentan en
+   * otro mes, y los del mes que se pasaron a otro. mesPropio: el mes de su
+   * fecha (con el corte); problemaTraer: por que no se puede pasar a este mes
+   * (la liquidacion de donde sale ya esta hecha, ver problemaAlMover) o null.
    */
-  async viajesCercanos(mes: unknown, empresa: EmpresaVehiculo | null): Promise<ViajeConductor[]> {
+  async viajesCercanos(mes: unknown, empresa: EmpresaVehiculo | null): Promise<Array<ViajeConductor & { mesPropio: string; problemaTraer: string | null }>> {
     const m = mesDe(mes);
-    const p = periodoConductores(m);
-    const correr = (f: string, dias: number) => new Date(Date.parse(f) + dias * 86_400_000).toISOString().slice(0, 10);
-    const todos = await viajesEntre(correr(p.desde, -7), correr(p.hasta, 7), empresa);
-    return todos.filter((v) => v.mesConductor !== m && (v.fecha < correr(p.desde, 0) || v.fecha > p.hasta || v.mesMovido !== null));
+    const { anterior, siguiente } = mesesDelViaje(`${m}-15`);
+    const todos = await viajesEntre(periodoConductores(anterior).desde, periodoConductores(siguiente).hasta, empresa);
+    const otros = todos.filter((v) => v.mesConductor !== m);
+    const ids = [...new Set(otros.map((v) => v.empleadoId).filter((x): x is number => !!x))];
+    const [hechas] = ids.length
+      ? await pool.query<RowDataPacket[]>("SELECT empleadoId, mes, vehiculoId FROM liquidaciones_conductor WHERE empleadoId IN (?)", [ids])
+      : [[] as RowDataPacket[]];
+    return otros.map((v) => {
+      const suyas = hechas.filter((x) => Number(x.empleadoId) === v.empleadoId && (!Number(x.vehiculoId) || Number(x.vehiculoId) === v.vehiculoId));
+      return {
+        ...v,
+        mesPropio: mesConductores(v.fecha),
+        problemaTraer: v.empleadoId ? problemaAlMover(v.mesConductor, m, new Set(suyas.map((x) => String(x.mes)))) : null,
+      };
+    });
   },
 
   /**
@@ -1269,6 +1283,11 @@ export const conductores = {
       }
       conductores.push(fila);
     }
+    // Lo ya liquidado del mes anterior de cada uno (para "Quitar de este mes": si se le pago ahi o se le pagara).
+    const [previas] = await pool.query<RowDataPacket[]>("SELECT empleadoId, vehiculoId FROM liquidaciones_conductor WHERE mes = ?", [
+      mesesDelViaje(`${m}-15`).anterior,
+    ]);
+    for (const c of conductores) c.liquidadoAnterior = previas.filter((x) => Number(x.empleadoId) === c.empleadoId).map((x) => Number(x.vehiculoId) || 0);
     // Por que quedan viajes sin conductor (los motivos que mas se repiten primero).
     const motivos = new Map<string, number>();
     for (const v of viajes)

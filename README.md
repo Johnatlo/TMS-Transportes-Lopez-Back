@@ -1823,10 +1823,11 @@ _1707 funciones, componentes, métodos y rutas en 106 archivos._
     cuenta del vehiculo en Rentabilidad).
 
   - **`conductores.viajesCercanos(mes, empresa)`** · _método_
-    Viajes cerca del cierre de un mes que se pueden traer a su liquidacion o
-    que se sacaron de ella: los de la ultima semana del periodo anterior y de
-    la primera del siguiente que cuentan en otro mes, y los del mes que se
-    pasaron a otro.
+    Viajes que se pueden traer a la liquidacion de un mes o que se sacaron de
+    ella: los de los periodos del mes anterior y del siguiente que cuentan en
+    otro mes, y los del mes que se pasaron a otro. mesPropio: el mes de su
+    fecha (con el corte); problemaTraer: por que no se puede pasar a este mes
+    (la liquidacion de donde sale ya esta hecha, ver problemaAlMover) o null.
 
   - **`conductores.moverDeMes(cuadroViajeId, d, usuarioId, empresa)`** · _método_
     Pasa un viaje a la liquidacion de otro mes ({ mes, nota }): al anterior
