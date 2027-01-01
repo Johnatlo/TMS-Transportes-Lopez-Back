@@ -620,6 +620,17 @@ async function exigirSinNominaAprobada(fecha: string): Promise<void> {
  */
 const mesProducido = (n: { producidoHasta: string }) => n.producidoHasta.slice(0, 7);
 
+/**
+ * true si el conductor estaba contratado en algun dia del periodo (ingreso
+ * antes del fin y sin retiro o con retiro despues del inicio). Fechas "AAAA-MM-DD" o Date.
+ */
+export function trabajabaEn(ingreso: unknown, retiro: unknown, periodo: { desde: string; hasta: string }): boolean {
+  const d = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : v ? String(v).slice(0, 10) : null);
+  const i = d(ingreso);
+  const r = d(retiro);
+  return (!i || i <= periodo.hasta) && (!r || r >= periodo.desde);
+}
+
 /** Repositorio del modulo Cuentas vehiculos. */
 export const conductores = {
   /** La matriz: cada tarifa de la empresa con su flete conductor vigente y su historial. */
@@ -1142,7 +1153,7 @@ export const conductores = {
     const nominaDelMes = (await nomina.nominas({})).find((n) => mesProducido(n) === m) ?? null;
     const deVisibles = [...new Set(viajes.map((v) => v.empleadoId).filter((x): x is number => !!x))];
     const [empleados] = await pool.query<RowDataPacket[]>(
-      `SELECT id, nombre, empresa, pctSalarial, pctViaticos FROM empleados WHERE tipo = 'CONDUCTOR' ${empresa ? "AND (empresa = ? OR id IN (?))" : ""} ORDER BY nombre`,
+      `SELECT id, nombre, empresa, pctSalarial, pctViaticos, fechaIngreso, fechaRetiro FROM empleados WHERE tipo = 'CONDUCTOR' ${empresa ? "AND (empresa = ? OR id IN (?))" : ""} ORDER BY nombre`,
       empresa ? [empresa, deVisibles.length ? deVisibles : [0]] : [],
     );
     const prestamos = await this.prestamos(null);
@@ -1151,6 +1162,7 @@ export const conductores = {
       [m],
     );
     const conductores: LiquidacionMesConductor[] = [];
+    const periodo = periodoConductores(m);
     // Los carros de cada empleado con fechas (para los dias de cada carro), si hacen falta.
     let asignaciones: Map<number, Array<{ vehiculoId: number; desde: string; hasta: string | null }>> | null = null;
     for (const e of empleados) {
@@ -1159,7 +1171,8 @@ export const conductores = {
       const susPrestamos = prestamos.filter((p) => p.empleadoId === e.id);
       const descuento = (p: Prestamo) => p.descuentos.find((x) => x.mes === m)?.valor ?? null;
       const visibles = susPrestamos.filter((p) => p.saldo > 0 || descuento(p) !== null);
-      if (!suyos.length && !linea && !visibles.length) continue;
+      // Salen todos los que trabajaban en el periodo, aunque no tengan viajes (asi se les pueden traer viajes de otro mes).
+      if (!suyos.length && !linea && !visibles.length && !trabajabaEn(e.fechaIngreso, e.fechaRetiro, periodo)) continue;
       // Sin nomina del mes: el calculo provisional con su producido (no espera la nomina).
       const viajesLiq = suyos.map((v) => ({ producido: v.producido, saldo: v.cuenta?.saldo ?? null, integro: v.integro }));
       let calculo = linea?.calculo ?? null;

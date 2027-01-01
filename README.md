@@ -578,7 +578,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1706 funciones, componentes, métodos y rutas en 106 archivos._
+_1707 funciones, componentes, métodos y rutas en 106 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -592,7 +592,7 @@ _1706 funciones, componentes, métodos y rutas en 106 archivos._
 - [`src/cargaSinManifiesto.ts`](#srccargasinmanifiestots) (6)
 - [`src/cifrado.ts`](#srccifradots) (4)
 - [`src/clientesCobro.ts`](#srcclientescobrots) (3)
-- [`src/conductores.ts`](#srcconductorests) (47)
+- [`src/conductores.ts`](#srcconductorests) (48)
 - [`src/config.ts`](#srcconfigts) (3)
 - [`src/consecutivos.ts`](#srcconsecutivosts) (5)
 - [`src/contexto.ts`](#srccontextots) (1)
@@ -1789,6 +1789,10 @@ _1706 funciones, componentes, métodos y rutas en 106 archivos._
   Mes de las cuentas de los conductores que cubre una nomina: el de su
   producidoHasta (sirve con el producido del mes calendario o con el corte
   del 27 al 26).
+
+- **`trabajabaEn(ingreso, retiro, periodo)`** · _función_
+  true si el conductor estaba contratado en algun dia del periodo (ingreso
+  antes del fin y sin retiro o con retiro despues del inicio). Fechas "AAAA-MM-DD" o Date.
 
 - **`conductores`** · _módulo_
   Repositorio del modulo Cuentas vehiculos.
