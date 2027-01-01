@@ -156,6 +156,21 @@ const c2 = (v: number) => Math.round(v * 100 + Number.EPSILON) / 100;
 /** Suma a centavos. */
 const sumar = (xs: number[]) => c2(xs.reduce((s, x) => s + x, 0));
 
+/**
+ * Las filas del Cuadro pagos cuyo viaje tiene cuenta de viaje. El viaje es el trayecto
+ * (manifiesto y placa), no la remesa: si un manifiesto tiene varias remesas (o clientes) y una
+ * de ellas lleva la cuenta de viaje, esa cuenta ya carga lo del viaje completo, asi que ninguna
+ * de sus filas cuenta sus anticipos aparte (seria contar dos veces la plata del viaje).
+ */
+export function filasConCuentaDelViaje(
+  filas: ReadonlyArray<{ id: number; manifiesto: string | null; placa: string }>,
+  conCuenta: ReadonlySet<number>,
+): Set<number> {
+  const clave = (f: { manifiesto: string | null; placa: string }) => `${(f.manifiesto ?? "").trim()}|${f.placa.toUpperCase().replace(/[^A-Z0-9]/g, "")}`;
+  const viajes = new Set(filas.filter((f) => conCuenta.has(f.id) && (f.manifiesto ?? "").trim()).map(clave));
+  return new Set(filas.filter((f) => conCuenta.has(f.id) || ((f.manifiesto ?? "").trim() && viajes.has(clave(f)))).map((f) => f.id));
+}
+
 /** Cascada de cada vehiculo con los viajes y las partidas del libro del periodo. */
 export function cascadas(vehiculos: number[], viajes: ViajeCascada[], partidas: PartidaGasto[]): Cascada[] {
   return vehiculos.map((vehiculoId) => {

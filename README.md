@@ -578,7 +578,7 @@ entrada indica la firma, el tipo (función, método, componente, ruta) y qué
 hace y cómo.
 
 <!-- REFERENCIA:INICIO -->
-_1707 funciones, componentes, métodos y rutas en 106 archivos._
+_1709 funciones, componentes, métodos y rutas en 106 archivos._
 
 - [`src/accesos.ts`](#srcaccesosts) (7)
 - [`src/alertas.ts`](#srcalertasts) (5)
@@ -588,7 +588,7 @@ _1707 funciones, componentes, métodos y rutas en 106 archivos._
 - [`src/calculoConductores.ts`](#srccalculoconductorests) (24)
 - [`src/calculoDeudas.ts`](#srccalculodeudasts) (3)
 - [`src/calculoNomina.ts`](#srccalculonominats) (19)
-- [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (17)
+- [`src/calculoUtilidades.ts`](#srccalculoutilidadests) (18)
 - [`src/cargaSinManifiesto.ts`](#srccargasinmanifiestots) (6)
 - [`src/cifrado.ts`](#srccifradots) (4)
 - [`src/clientesCobro.ts`](#srcclientescobrots) (3)
@@ -599,7 +599,7 @@ _1707 funciones, componentes, métodos y rutas en 106 archivos._
 - [`src/contingencia.ts`](#srccontingenciats) (9)
 - [`src/contratosTerceros.ts`](#srccontratostercerosts) (32)
 - [`src/correo.ts`](#srccorreots) (9)
-- [`src/cuadro.ts`](#srccuadrots) (49)
+- [`src/cuadro.ts`](#srccuadrots) (50)
 - [`src/cuentasPagar.ts`](#srccuentaspagarts) (26)
 - [`src/cuentasRepuestos.ts`](#srccuentasrepuestosts) (3)
 - [`src/cuentasVehiculo.ts`](#srccuentasvehiculots) (2)
@@ -1542,6 +1542,12 @@ _1707 funciones, componentes, métodos y rutas en 106 archivos._
 - **`sumar(xs)`** · _función_
   Suma a centavos.
 
+- **`filasConCuentaDelViaje(filas, conCuenta)`** · _función_
+  Las filas del Cuadro pagos cuyo viaje tiene cuenta de viaje. El viaje es el trayecto
+  (manifiesto y placa), no la remesa: si un manifiesto tiene varias remesas (o clientes) y una
+  de ellas lleva la cuenta de viaje, esa cuenta ya carga lo del viaje completo, asi que ninguna
+  de sus filas cuenta sus anticipos aparte (seria contar dos veces la plata del viaje).
+
 - **`cascadas(vehiculos, viajes, partidas)`** · _función_
   Cascada de cada vehiculo con los viajes y las partidas del libro del periodo.
 
@@ -1750,11 +1756,12 @@ _1707 funciones, componentes, métodos y rutas en 106 archivos._
 
 - **`unaFilaPorViaje(viajes)`** · _función_
   Un viaje con varios clientes (mismo manifiesto y placa) es una sola fila en
-  las cuentas de los conductores: los gastos se llevan por viaje. Las filas en
-  0 de un manifiesto consolidado no se muestran y sus anticipos (efectivo,
-  combustible, transferencias) se suman en la fila que cuenta, con su cuenta
-  de viaje recalculada (ACPM y saldo). Si una de esas filas ya tiene su propia
-  cuenta de viaje, sigue aparte (no se pierde lo anotado).
+  las cuentas de los conductores: las cuentas se llevan por viaje (el trayecto),
+  no por remesa. La fila que lleva el viaje es la que tiene la cuenta de viaje
+  (si ninguna la tiene, la del mayor producido); las demas no se muestran y sus
+  anticipos (efectivo, combustible, transferencias) y su producido se suman en
+  ella, con su cuenta de viaje recalculada (ACPM y saldo). Si dos filas del
+  manifiesto tienen cada una su cuenta de viaje, siguen aparte (no se pierde lo anotado).
 
 - **`tarifasDeducidas(ids, fletes)`** · _función_
   Tarifa del flete conductor de los viajes que no tienen tarifa en el Cuadro
@@ -2464,6 +2471,11 @@ _1707 funciones, componentes, métodos y rutas en 106 archivos._
     Un viaje con sus anticipos (cada tramo con efectivo, combustible y bomba;
     ver src/anticipos.ts) y sus notas (con autor), la mas reciente primero.
     null si no existe.
+
+  - **`cuadro.mismoViaje(id)`** · _método_
+    Las otras filas del mismo viaje que una (las demas remesas del manifiesto en la misma placa
+    y los reconocidos del viaje) y si esta fila tiene la cuenta de viaje: el Cuadro pagos avisa
+    que las cuentas del viaje se llevan juntas (en la fila de la cuenta de viaje).
 
   - **`cuadro.crear(datos, usuarioId)`** · _método_
     Viaje sin manifiesto (urbano o planillado por el generador de carga).

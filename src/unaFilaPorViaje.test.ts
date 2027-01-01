@@ -43,9 +43,20 @@ describe("un viaje con varios clientes es una sola fila en Cuentas conductores",
     expect(r.cuenta).toMatchObject({ acpm: 1_000_000, total: 1_300_000 });
   });
 
-  test("una fila en 0 que ya tiene su propia cuenta de viaje sigue aparte", () => {
-    const cuenta = { id: 3, acpm: 0, acpmManual: true, total: 0, saldo: 0 } as unknown as ViajeConductor["cuenta"];
-    const r = unaFilaPorViaje([fila({}), fila({ cuadroViajeId: 2, producido: 0, consolidado: true, cuenta })]);
+  test("si la cuenta de viaje esta en la fila en 0, esa fila lleva el viaje: recibe los anticipos y el producido de la otra", () => {
+    const cuenta = { id: 3, acpm: 0, acpmManual: true, otros: 2_000_000, total: 2_000_000, saldo: 0 } as unknown as ViajeConductor["cuenta"];
+    const r = unaFilaPorViaje([
+      fila({ cuadroViajeId: 1, cliente: "CARTONES AMERICA", combustible: 1_000_000, efectivo: 500_000, recibido: 1_500_000 }),
+      fila({ cuadroViajeId: 2, producido: 0, consolidado: true, efectivo: 700_000, recibido: 700_000, cuenta }),
+    ]);
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ cuadroViajeId: 2, producido: 4_300_000, consolidado: false, recibido: 2_200_000 });
+    expect(r[0].cuenta).toMatchObject({ total: 2_000_000, saldo: -200_000 });
+  });
+
+  test("dos filas del manifiesto, cada una con su cuenta de viaje: siguen aparte (no se pierde lo anotado)", () => {
+    const cuenta = (id: number) => ({ id, acpm: 0, acpmManual: true, total: 0, saldo: 0 }) as unknown as ViajeConductor["cuenta"];
+    const r = unaFilaPorViaje([fila({ cuenta: cuenta(3) }), fila({ cuadroViajeId: 2, producido: 0, consolidado: true, cuenta: cuenta(4) })]);
     expect(r.map((x) => x.cuadroViajeId)).toEqual([1, 2]);
   });
 });

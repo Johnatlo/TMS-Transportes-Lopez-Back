@@ -3,6 +3,7 @@ import {
   cascadas,
   cuentaSocio,
   estadoEmpresa,
+  filasConCuentaDelViaje,
   finDeMes,
   mesInicioReparto,
   participacionesEn,
@@ -250,5 +251,18 @@ describe("mes de inicio del reparto", () => {
   test("si los gastos empiezan el primer dia de un periodo, arranca en ese mes", () => {
     expect(mesInicioReparto("2026-07-31", new Map([["2026-07", "2026-07-30"]]))).toBe("2026-08");
     expect(mesInicioReparto("2026-10-01", new Map([["2026-09", "2026-09-30"]]))).toBe("2026-10");
+  });
+});
+
+describe("anticipos por viaje (trayecto), no por remesa", () => {
+  test("si una remesa del manifiesto tiene la cuenta de viaje, ninguna fila del viaje cuenta anticipos aparte", () => {
+    const filas = [
+      { id: 1, manifiesto: "00001234", placa: "AAA111" },
+      { id: 2, manifiesto: "00001234 ", placa: "AAA-111" },
+      { id: 3, manifiesto: "00001234", placa: "BBB222" },
+      { id: 4, manifiesto: null, placa: "AAA111" },
+    ];
+    expect([...filasConCuentaDelViaje(filas, new Set([1]))].sort()).toEqual([1, 2]);
+    expect([...filasConCuentaDelViaje(filas, new Set([4]))]).toEqual([4]);
   });
 });

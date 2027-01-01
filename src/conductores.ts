@@ -448,32 +448,40 @@ async function viajesEntre(desde: string, hasta: string, empresa: EmpresaVehicul
 
 /**
  * Un viaje con varios clientes (mismo manifiesto y placa) es una sola fila en
- * las cuentas de los conductores: los gastos se llevan por viaje. Las filas en
- * 0 de un manifiesto consolidado no se muestran y sus anticipos (efectivo,
- * combustible, transferencias) se suman en la fila que cuenta, con su cuenta
- * de viaje recalculada (ACPM y saldo). Si una de esas filas ya tiene su propia
- * cuenta de viaje, sigue aparte (no se pierde lo anotado).
+ * las cuentas de los conductores: las cuentas se llevan por viaje (el trayecto),
+ * no por remesa. La fila que lleva el viaje es la que tiene la cuenta de viaje
+ * (si ninguna la tiene, la del mayor producido); las demas no se muestran y sus
+ * anticipos (efectivo, combustible, transferencias) y su producido se suman en
+ * ella, con su cuenta de viaje recalculada (ACPM y saldo). Si dos filas del
+ * manifiesto tienen cada una su cuenta de viaje, siguen aparte (no se pierde lo anotado).
  */
 export function unaFilaPorViaje(viajes: ViajeConductor[]): ViajeConductor[] {
   const clave = (v: ViajeConductor) => `${(v.manifiesto ?? "").trim()}|${v.placa.toUpperCase().replace(/[^A-Z0-9]/g, "")}`;
   const principal = new Map<string, ViajeConductor>();
   for (const v of viajes) {
-    if (v.consolidado || !(v.manifiesto ?? "").trim()) continue;
+    if (!(v.manifiesto ?? "").trim()) continue;
     const otra = principal.get(clave(v));
-    if (!otra || (v.producido ?? -1) > (otra.producido ?? -1)) principal.set(clave(v), v);
+    // Gana la de la cuenta de viaje; entre iguales, la del mayor producido (no la que quedo en 0).
+    const mejor = !otra || (!!v.cuenta && !otra.cuenta) || (!!v.cuenta === !!otra.cuenta && (v.producido ?? -1) > (otra.producido ?? -1));
+    if (mejor) principal.set(clave(v), v);
   }
   const ocultas = new Set<number>();
   const sumado = new Map<number, ViajeConductor>();
   for (const v of viajes) {
-    if (!v.consolidado || v.cuenta || v.producidoManual) continue;
+    if (v.cuenta || !(v.manifiesto ?? "").trim()) continue;
     const base = principal.get(clave(v));
-    if (!base) continue;
+    if (!base || base === v) continue;
     const p = sumado.get(base.cuadroViajeId) ?? { ...base, otrosClientes: [...(base.otrosClientes ?? [])] };
     p.efectivo = c2(p.efectivo + v.efectivo);
     p.combustible = c2(p.combustible + v.combustible);
     p.transferencia = c2(p.transferencia + v.transferencia);
     p.transferenciasGerente = [...p.transferenciasGerente, ...v.transferenciasGerente];
     p.recibido = c2(p.recibido + v.recibido);
+    // El producido del viaje: el de la fila que lo conserva (las demas estan en 0), aunque la cuenta este en otra.
+    if (v.producido !== null) p.producido = c2((p.producido ?? 0) + v.producido);
+    if (v.producidoMatriz !== null) p.producidoMatriz = c2((p.producidoMatriz ?? 0) + v.producidoMatriz);
+    p.integro = p.integro || v.integro;
+    p.consolidado = p.consolidado && v.consolidado;
     // El flete de todo el viaje (lo que cobra la empresa por todos sus clientes).
     if (v.flete !== null) p.flete = c2((p.flete ?? 0) + v.flete);
     p.otrosClientes!.push({ cuadroViajeId: v.cuadroViajeId, cliente: v.cliente, remision: v.remision });

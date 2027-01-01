@@ -241,6 +241,23 @@ export function esUrbano(f: {
 }
 
 /** Estado del viaje por sus papeles; ANULADO y PAGADO (todo pagado) reemplazan a los demas. */
+/**
+ * Otra fila del Cuadro pagos del mismo viaje (trayecto): otra remesa del manifiesto en la
+ * misma placa o un reconocido del viaje. Las cuentas del viaje (anticipos y cuenta de viaje)
+ * se llevan juntas para todas sus filas, no por remesa.
+ */
+export interface FilaMismoViaje {
+  id: number;
+  remesa: string | null;
+  remision: string | null;
+  empresa: string | null;
+  reconocido: boolean;
+  /** Lo anotado en los anticipos de esa fila. */
+  anticipos: number;
+  /** Tiene la cuenta de viaje (Cuentas conductores). */
+  cuentaViaje: boolean;
+}
+
 export type EstadoCuadro = "ANULADO" | "PAGADO" | "RADICADOS" | "RADICADO" | "SIN_RADICAR" | "EN_RUTA";
 /** Estado de la factura, aparte del de los papeles. */
 export type EstadoFactura = "SIN_FACTURAR" | "FACTURADO_SIN_DATOS" | "FACTURADO";
@@ -1233,7 +1250,45 @@ export const cuadro = {
     return {
       ...fila,
       anticipos: await anticipos.delViaje(id),
+      ...(await this.mismoViaje(id)),
       listaNotas: notas.map((n) => ({ ...n, creadaEn: new Date(n.creadaEn).toISOString() })),
+    };
+  },
+
+  /**
+   * Las otras filas del mismo viaje que una (las demas remesas del manifiesto en la misma placa
+   * y los reconocidos del viaje) y si esta fila tiene la cuenta de viaje: el Cuadro pagos avisa
+   * que las cuentas del viaje se llevan juntas (en la fila de la cuenta de viaje).
+   */
+  async mismoViaje(id: number): Promise<{ mismoViaje: FilaMismoViaje[]; cuentaViajeAqui: boolean }> {
+    const [[c]] = await pool.query<RowDataPacket[]>(
+      `SELECT c.placa, TRIM(COALESCE(c.manifiesto, '')) AS manifiesto, COALESCE(c.viajeId, c.reconocidoDeViajeId) AS viaje,
+              EXISTS(SELECT 1 FROM cuentas_viaje cv WHERE cv.cuadroViajeId = c.id) AS cuenta
+         FROM cuadro_viajes c WHERE c.id = ?`,
+      [id],
+    );
+    if (!c) return { mismoViaje: [], cuentaViajeAqui: false };
+    const [filas] = await pool.query<RowDataPacket[]>(
+      `SELECT c.id, c.remesa, c.remision, c.empresa, (c.reconocidoDeViajeId IS NOT NULL OR c.empresa LIKE '%RECONOCID%') AS reconocido,
+              (SELECT COALESCE(SUM(a.valor), 0) FROM cuadro_anticipos a WHERE a.cuadroViajeId = c.id) AS anticipos,
+              EXISTS(SELECT 1 FROM cuentas_viaje cv WHERE cv.cuadroViajeId = c.id) AS cuentaViaje
+         FROM cuadro_viajes c
+        WHERE c.anulado = 0 AND c.id <> ? AND REPLACE(c.placa, '-', '') = REPLACE(?, '-', '')
+          AND ((? <> '' AND TRIM(c.manifiesto) = ?) OR (? IS NOT NULL AND (c.viajeId = ? OR c.reconocidoDeViajeId = ?)))
+        ORDER BY c.id`,
+      [id, c.placa, c.manifiesto, c.manifiesto, c.viaje, c.viaje, c.viaje],
+    );
+    return {
+      cuentaViajeAqui: !!Number(c.cuenta),
+      mismoViaje: filas.map((f) => ({
+        id: f.id,
+        remesa: f.remesa ?? null,
+        remision: f.remision ?? null,
+        empresa: f.empresa ?? null,
+        reconocido: !!Number(f.reconocido),
+        anticipos: Number(f.anticipos),
+        cuentaViaje: !!Number(f.cuentaViaje),
+      })),
     };
   },
 

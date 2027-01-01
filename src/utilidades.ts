@@ -50,6 +50,7 @@ import {
   cierreDe,
   cuentaSocio,
   estadoEmpresa,
+  filasConCuentaDelViaje,
   liquidadoPorVehiculo,
   mesDelReparto,
   mesInicioReparto,
@@ -506,7 +507,8 @@ export const utilidades = {
     // Viajes con cuenta de viaje (modulo Cuentas vehiculos): su costo es lo gastado, que llega por el libro de gastos
     // como gasto directo del vehiculo; su anticipo ya no se cuenta (seria contar dos veces la plata del viaje).
     const [conCuenta] = await pool.query<RowDataPacket[]>("SELECT cuadroViajeId FROM cuentas_viaje WHERE gastoId IS NOT NULL");
-    const viajesConCuenta = new Set(conCuenta.map((c) => c.cuadroViajeId as number));
+    // Por viaje (trayecto), no por remesa: las demas remesas del manifiesto tampoco cuentan anticipos.
+    const viajesConCuenta = filasConCuentaDelViaje(filasRent, new Set(conCuenta.map((c) => c.cuadroViajeId as number)));
     const delMes = filasRent.filter((f) => f.fecha >= desde && f.fecha <= hasta);
     // 1 y 2 (y los anticipos del 3): los viajes de Rentabilidad de la flota propia en el mes (sin los reconocidos: son de la empresa).
     const viajes: ViajeCascada[] = delMes
